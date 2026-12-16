@@ -148,6 +148,6 @@ export async function createPool(connectionString) {
     max: 3,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
-    ssl: process.env.PGSSLMODE === 'disable' ? false : { rejectUnauthorized: false },
+    ssl: process.env.PGSSLMODE === 'disable' ? false : { rejectUnauthorized: true },
   });
 }
