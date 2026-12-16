@@ -1,75 +1,120 @@
-// Evidence-based reward-value review. This computes a ceiling; the owner must approve a fixed value.
+// Evidence-based reward review. It calculates constraints from recorded activity; it never activates or changes the program.
 export function rewardReview(state, today) {
-  const start = new Date(today + 'T00:00:00Z');
+  const todayDate = new Date(today + 'T00:00:00Z');
   const months = [];
   for (let i = 2; i >= 0; i--) {
-    const d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() - i, 1));
+    const d = new Date(Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth() - i, 1));
     months.push(d.toISOString().slice(0, 7));
   }
   const qualifying = (state.loyaltyOrders ?? []).filter(
     (o) => o.closed && o.customerId && o.amount >= 10000,
   );
-  const byMonth = new Map(months.map((m) => [m, 0]));
-  for (const o of qualifying) {
-    const month = (o.closedDate ?? '').slice(0, 7);
-    if (byMonth.has(month)) byMonth.set(month, byMonth.get(month) + 1);
+  const monthlyCounts = new Map(months.map((m) => [m, 0]));
+  for (const order of qualifying) {
+    const month = (order.closedDate ?? '').slice(0, 7);
+    if (monthlyCounts.has(month)) monthlyCounts.set(month, monthlyCounts.get(month) + 1);
   }
-  const salesByOrder = new Map();
+  const avgMonthlyOrders = [...monthlyCounts.values()].reduce((a, b) => a + b, 0) / 3;
+  const grossProfitByOrder = new Map();
   for (const sale of state.sales ?? []) {
-    const key = sale.orderId;
-    if (!key) continue;
-    const row = salesByOrder.get(key) ?? { revenue: 0, cogs: 0, saleCredits: 0 };
+    if (!sale.orderId) continue;
+    const row = grossProfitByOrder.get(sale.orderId) ?? { revenue: 0, cogs: 0, saleCredits: 0 };
     row.revenue += sale.revenue;
     row.cogs += sale.cost;
-    salesByOrder.set(key, row);
+    grossProfitByOrder.set(sale.orderId, row);
   }
   for (const credit of state.customerCredits ?? []) {
-    if (credit.type === 'sale' && credit.sourceSale) {
-      const sale = (state.sales ?? []).find((x) => x.id === credit.sourceSale);
-      const row = sale && salesByOrder.get(sale.orderId);
-      if (row) row.saleCredits += credit.original;
-    }
+    if (credit.type !== 'sale' || !credit.sourceSale) continue;
+    const source = (state.sales ?? []).find((sale) => sale.id === credit.sourceSale);
+    if (source?.orderId && grossProfitByOrder.has(source.orderId))
+      grossProfitByOrder.get(source.orderId).saleCredits += credit.original;
   }
-  const grossProfits = qualifying.map((o) => {
-    const row = salesByOrder.get(o.id) ?? [...salesByOrder.entries()].find(([id]) => id === o.id)?.[1];
-    // Order ID is carried by each sale; an order record can include multiple sale lines.
-    const aggregate = [...(state.sales ?? [])].filter((sale) => sale.orderId === o.id)
-      .reduce((v, sale) => v + sale.revenue - sale.cost, 0);
-    const credits = (state.customerCredits ?? []).filter((c) => c.type === 'sale' &&
-      (state.sales ?? []).some((sale) => sale.id === c.sourceSale && sale.orderId === o.id))
-      .reduce((v, c) => v + c.original, 0);
-    return aggregate - credits;
+  const grossProfits = qualifying.map((order) => {
+    const row = grossProfitByOrder.get(order.id) ?? { revenue: 0, cogs: 0, saleCredits: 0 };
+    return row.revenue - row.cogs - row.saleCredits;
   }).sort((a, b) => a - b);
-  const avgMonthlyOrders = [...byMonth.values()].reduce((a, b) => a + b, 0) / 3;
-  const sustainable = state.summary?.sustainable;
-  const unvaluedEntitlements = (state.loyaltyEntitlements ?? []).filter((e) => e.status === 'unissued' && !e.accrued).length;
+  const marginCeiling = grossProfits.length
+    ? grossProfits[Math.floor((grossProfits.length - 1) * 0.25)] : null;
+  const sustainable = state.summary?.sustainable ?? null;
+  const businessCash = state.summary?.businessCash ?? null;
+  const reserve = state.settings?.businessReserve ?? null;
+  const issuedCreditLiability = state.summary?.customerCreditLiability ?? 0;
+  const pendingRewardPayable = state.summary?.loyaltyRewardPayable ?? 0;
+  const cashHeadroom = businessCash === null || reserve === null
+    ? null : Math.max(0, businessCash - reserve - issuedCreditLiability - pendingRewardPayable);
+  const unvaluedEntitlements = (state.loyaltyEntitlements ?? []).filter(
+    (e) => e.status === 'unissued' && !e.accrued,
+  ).length;
   const missing = [];
   if (!qualifying.length) missing.push('closed, named-customer orders of at least $100');
-  if (sustainable === null || sustainable === undefined) missing.push('six verified months and the sustainable-income calculation');
-  if (!avgMonthlyOrders) missing.push('recent qualifying-order frequency');
-  if (!grossProfits.length || grossProfits.every((x) => x <= 0)) missing.push('positive realized gross profit on qualifying orders');
-  const marginCeiling = grossProfits.length ? grossProfits[Math.floor((grossProfits.length - 1) * 0.25)] : null;
-  const incomeHeadroom = sustainable === null || sustainable === undefined ? null : Math.max(0, sustainable - 240000);
-  const incomeCeiling = incomeHeadroom === null || !avgMonthlyOrders ? null :
-    Math.floor(incomeHeadroom * 10 / avgMonthlyOrders);
-  const maxReward = marginCeiling === null || incomeCeiling === null ? null :
-    Math.max(0, Math.min(marginCeiling, incomeCeiling));
+  if (avgMonthlyOrders <= 0) missing.push('recent qualifying-order frequency across the last three months');
+  if (sustainable === null) missing.push('six verified months and the sustainable-income calculation');
+  if (marginCeiling === null || marginCeiling <= 0) missing.push('positive realized gross profit on qualifying orders');
+  if (reserve === null) missing.push('configured business operating reserve');
+  const incomeCeilings = [240000, 300000, 350000].map((target) => {
+    const headroom = sustainable === null ? null : Math.max(0, sustainable - target);
+    return {
+      target,
+      headroom,
+      maximum: headroom === null || avgMonthlyOrders <= 0 || marginCeiling === null
+        ? null : Math.max(0, Math.min(marginCeiling, Math.floor(headroom * 10 / avgMonthlyOrders))),
+    };
+  });
+  const incomeCeiling = incomeCeilings[0].maximum;
+  const cashDenominator = unvaluedEntitlements + avgMonthlyOrders * 3 / 10;
+  const cashCeiling = cashHeadroom === null || cashDenominator <= 0
+    ? null : Math.floor(cashHeadroom / cashDenominator);
+  const recommendedMaximum = missing.length || incomeCeiling === null || cashCeiling === null || marginCeiling === null
+    ? null : Math.max(0, Math.min(marginCeiling, incomeCeiling, cashCeiling));
+  const candidate = state.rewardValue ?? recommendedMaximum ?? 0;
+  const sensitivity = [0.5, 1, 1.5].map((volume) => ({
+    qualifyingOrderVolume: volume,
+    expectedMonthlyRewardAccrual: Math.round(candidate * avgMonthlyOrders * volume / 10),
+    redemption: [0.5, 0.75, 1].map((rate) => ({
+      rate,
+      expectedMonthlyCreditUse: Math.round(candidate * avgMonthlyOrders * volume / 10 * rate),
+    })),
+  }));
+  const rewardCredits = (state.customerCredits ?? []).filter((credit) => credit.type === 'reward');
+  const valueSet = new Set(rewardCredits.map((credit) => credit.original));
+  for (const entitlement of state.loyaltyEntitlements ?? [])
+    if (entitlement.value !== null && entitlement.value !== undefined) valueSet.add(entitlement.value);
+  const fairness = {
+    uniformRewardValue: valueSet.size <= 1,
+    observedRewardValues: [...valueSet],
+    exceptions: (state.loyaltyExceptions ?? []).filter((x) => !x.acknowledged).length,
+  };
+  const monthly = [...(state.monthly ?? [])].sort((a, b) => a.month.localeCompare(b.month)).slice(-3);
+  const trendPerMonth = monthly.length >= 3 ? (monthly[2].netProfit - monthly[0].netProfit) / 2 : null;
+  const milestoneTiming = [240000, 300000, 350000].map((target) => ({
+    target,
+    estimatedMonthsAtObservedTrend: sustainable === null || sustainable >= target || trendPerMonth === null || trendPerMonth <= 0
+      ? (sustainable !== null && sustainable >= target ? 0 : null)
+      : Math.ceil((target - sustainable) / trendPerMonth),
+  }));
   return {
     qualifyingOrders: qualifying.length,
     monthlyQualifyingOrders: avgMonthlyOrders,
     observedGrossProfitP25: marginCeiling,
-    sustainableIncome: sustainable ?? null,
-    incomeHeadroomAbove2400: incomeHeadroom,
+    sustainableIncome: sustainable,
+    incomeHeadroomAbove2400: incomeCeilings[0].headroom,
+    cashHeadroom,
     incomeCeilingPerReward: incomeCeiling,
-    recommendedMaximum: maxReward,
-    milestoneCeilings: [240000, 300000, 350000].map((target) => ({
-      target,
-      headroom: sustainable == null ? null : Math.max(0, sustainable - target),
-      maximum: sustainable == null || !avgMonthlyOrders ? null :
-        Math.max(0, Math.min(marginCeiling ?? 0, Math.floor(Math.max(0, sustainable - target) * 10 / avgMonthlyOrders))),
-    })),
+    cashCeilingPerReward: cashCeiling,
+    recommendedMaximum,
+    milestoneCeilings: incomeCeilings,
+    milestoneTiming,
+    sensitivity,
+    issuedCreditLiability,
+    pendingRewardPayable,
     unvaluedEntitlements,
+    currentRewardValue: state.rewardValue ?? null,
+    monitoringStatus: state.rewardValue === null ? 'Not activated' :
+      recommendedMaximum === null ? 'Insufficient evidence to assess the approved value' :
+        state.rewardValue > recommendedMaximum ? 'Approved value now exceeds the evidence-based ceiling; review prospectively without changing earned rewards' :
+          'Approved value remains within the current evidence-based ceiling',
+    fairness,
     missing,
-    note: 'Ceiling uses the lower quartile of realized gross profit on qualifying orders and the three-month qualifying-order rate. It is not a forecast; overhead that is not recorded remains unknown. Owner approval is required.',
+    note: 'The ceiling is the minimum of the lower-quartile realized gross profit, income headroom above the $2,400 milestone, and conservative cash headroom after reserves and recorded customer-credit liabilities. Sensitivity scenarios use observed qualifying-order frequency; they are not forecasts. Debt balances and unrecorded overhead remain explicit uncertainties. Owner approval is required.',
   };
 }
