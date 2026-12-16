@@ -63,6 +63,7 @@ export class TelegramApi {
       { command: 'creditissue', description: 'Issue customer credit' },
       { command: 'rewardvalue', description: 'Approve fixed reward value' },
       { command: 'rewardissue', description: 'Issue earned reward credit' },
+      { command: 'loyaltyadjust', description: 'Acknowledge loyalty exception' },
       { command: 'orderclose', description: 'Close a multi-line order' },
       { command: 'history', description: 'Recent ledger entries' },
       { command: 'backup', description: 'Encrypted ledger backup' },
