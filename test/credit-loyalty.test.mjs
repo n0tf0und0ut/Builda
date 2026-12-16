@@ -301,5 +301,5 @@ test('sale-credit adjustment reverses unused contra-revenue but never reopens th
   const overCap = [...rows, { seq: rows.length + 1, id: 'sale-credit-over-cap',
     event: { kind: 'creditIssue', date, customer: 'Jordan', customerId: 'customer-1', creditType: 'sale',
       amount: '0.01', reason: 'Over cap', sourceSale: 'source-sale' } }];
-  assert.throws(() => replay(overCap, date), /original settled sale amount/);
+  assert.throws(() => replay(overCap, date), /Cumulative sale-related credit cannot exceed the original sale value/);
 });
