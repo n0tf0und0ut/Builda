@@ -5,7 +5,8 @@ import { seal, unsealAuthenticated as unseal } from './builda-crypto.mjs';
 
 const encoder = new TextEncoder();
 const mapNames = Object.keys(newBooks()).filter((name) => newBooks()[name] instanceof Map);
-const scalarNames = ['accountCount', 'methods', 'tracked', 'firstDate', 'settings', 'delivery', 'pickup'];
+const scalarNames = ['accountCount', 'methods', 'tracked', 'firstDate', 'settings', 'delivery', 'pickup',
+  'customerCreditLiability', 'loyaltyRewardPayable', 'rewardValue'];
 export const atom = (admin, generation, tag, kind) => ({
   admin,
   id: 'books-v1/' + generation + '/' + tag + '/' + kind,
