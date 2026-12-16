@@ -105,6 +105,13 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'void':
       requireFields(2, '/void Event-ID | reason');
       return append({ kind: 'correct', date: today, target: values[0], replacement: null, reason: values.slice(1).join(' | ') });
+    case 'correct': {
+      requireFields(3, '/correct Event-ID | reason | replacement-event-JSON');
+      let replacement;
+      try { replacement = JSON.parse(values.slice(2).join(' | ')); } catch { throw new BuildaError('Replacement must be valid JSON for one complete ledger event.'); }
+      if (!replacement || typeof replacement !== 'object' || Array.isArray(replacement)) throw new BuildaError('Replacement must be one complete ledger event object.');
+      return append({ kind: 'correct', date: today, target: values[0], replacement, reason: values[1] });
+    }
     case 'report': {
       const { state } = await stateResult();
       const s = state.summary;
