@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { replay } from '../builda-engine.mjs';
+import { rewardReview } from '../builda-loyalty.mjs';
+
+const date = '2026-12-16';
+const base = () => [
+  { seq: 1, id: 'cash', event: { kind: 'account', date, name: 'Cash', domain: 'business', amount: '1000.00' } },
+  { seq: 2, id: 'product', event: { kind: 'product', date, name: 'Flower' } },
+  { seq: 3, id: 'stock', event: { kind: 'openingStock', date, product: 'Flower', quantity: '1000', unit: 'g', amount: '1000.00' } },
+  { seq: 4, id: 'customer', event: { kind: 'customer', date, customerId: 'customer-1', name: 'Jordan' } },
+];
+function append(rows, kind, fields, id) {
+  rows.push({ seq: rows.length + 1, id: id ?? 'event-' + (rows.length + 1), event: { kind, date, ...fields } });
+  return rows.at(-1).id;
+}
+function sale(rows, id, amount, options = {}) {
+  return append(rows, 'sale', {
+    product: 'Flower', quantity: '1', unit: 'g', amount, received: options.received ?? amount,
+    settled: true, method: 'pickup', account: 'Cash', customer: 'Jordan', customerId: 'customer-1',
+    orderId: options.orderId ?? id, closeOrder: options.closeOrder ?? true,
+    ...(options.creditId ? { creditId: options.creditId, creditApplied: options.creditApplied } : {}),
+  }, id);
+}
+function assertBalanced(state) {
+  for (const entry of state.journal) {
+    for (const domain of ['business', 'personal']) {
+      const lines = entry.lines.filter((line) => line.domain === domain);
+      assert.equal(lines.reduce((v, line) => v + line.debit - line.credit, 0), 0, entry.kind + ' ' + domain);
+    }
+  }
+}
+
+test('loyalty stamps use the inclusive $100 order threshold and award once per closed order', () => {
+  const rows = base();
+  sale(rows, 'under', '99.99');
+  sale(rows, 'exact', '100.00');
+  sale(rows, 'over', '100.01');
+  const state = replay(rows, date);
+  const customer = state.customers[0];
+  assert.equal(customer.stamps, 2);
+  assert.equal(customer.rewardsEarned, 0);
+  assert.equal(state.loyaltyOrders.length, 3);
+});
+
+test('ten stamps earn one permanent entitlement and stamps roll over at eleven and twenty', () => {
+  for (const [count, stamps, rewards] of [[10, 0, 1], [11, 1, 1], [20, 0, 2]]) {
+    const rows = base();
+    for (let i = 1; i <= count; i++) sale(rows, 'sale-' + i, '100.00');
+    const state = replay(rows, date);
+    assert.equal(state.customers[0].stamps, stamps);
+    assert.equal(state.customers[0].rewardsEarned, rewards);
+    assert.equal(state.loyaltyEntitlements.length, rewards);
+    assert.ok(state.loyaltyEntitlements.every((x) => x.status === 'unissued' && x.value === null));
+    assert.equal(state.summary.customerCreditLiability, 0);
+  }
+});
+
+test('multi-line orders aggregate before earning one stamp and cannot be closed twice', () => {
+  const rows = base();
+  sale(rows, 'line-1', '50.00', { orderId: 'multi', closeOrder: false });
+  sale(rows, 'line-2', '50.00', { orderId: 'multi', closeOrder: false });
+  append(rows, 'orderClose', { orderId: 'multi' }, 'close-multi');
+  const state = replay(rows, date);
+  assert.equal(state.customers[0].stamps, 1);
+  assert.equal(state.loyaltyOrders[0].amount, 10000);
+  assert.throws(() => replay([...rows, { seq: rows.length + 1, id: 'close-again', event: { kind: 'orderClose', date, orderId: 'multi' } }], date), /already closed/);
+});
+
+test('goodwill credit creates a liability, is applied to a fully settled sale, and cannot be over-applied', () => {
+  const rows = base();
+  append(rows, 'creditIssue', { customer: 'Jordan', customerId: 'customer-1', creditType: 'goodwill', amount: '20.00', reason: 'Service recovery' }, 'goodwill');
+  sale(rows, 'redeem', '100.00', { received: '80.00', creditId: 'goodwill', creditApplied: '20.00' });
+  const state = replay(rows, date);
+  assert.equal(state.summary.customerCreditLiability, 0);
+  assert.equal(state.customers[0].creditBalance, 0);
+  assert.equal(state.customerCredits[0].remaining, 0);
+  assert.equal(state.monthly[0].expenses, 2000);
+  assertBalanced(state);
+
+  const over = base();
+  append(over, 'creditIssue', { customer: 'Jordan', customerId: 'customer-1', creditType: 'goodwill', amount: '20.00', reason: 'Goodwill' }, 'goodwill');
+  sale(over, 'redeem', '100.00', { received: '79.99', creditId: 'goodwill', creditApplied: '20.01' });
+  assert.throws(() => replay(over, date), /available balance/);
+});
+
+test('sale-related credits are capped cumulatively at original sale value', () => {
+  const rows = base();
+  const source = sale(rows, 'source-sale', '100.00');
+  append(rows, 'creditIssue', { customer: 'Jordan', customerId: 'customer-1', creditType: 'sale', amount: '60.00', reason: 'Price adjustment', sourceSale: source }, 'credit-a');
+  append(rows, 'creditIssue', { customer: 'Jordan', customerId: 'customer-1', creditType: 'sale', amount: '40.00', reason: 'Final adjustment', sourceSale: source }, 'credit-b');
+  const state = replay(rows, date);
+  assert.equal(state.summary.customerCreditLiability, 10000);
+  assert.equal(state.customers[0].revenue, 0);
+  assertBalanced(state);
+  const over = [...rows, { seq: rows.length + 1, id: 'credit-c', event: { kind: 'creditIssue', date, customer: 'Jordan', customerId: 'customer-1', creditType: 'sale', amount: '0.01', reason: 'Over cap', sourceSale: source } }];
+  assert.throws(() => replay(over, date), /cannot exceed the original sale value/);
+});
+
+test('unpriced earned rewards are disclosed, then accrued exactly once when value is approved', () => {
+  const rows = base();
+  for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
+  let state = replay(rows, date);
+  assert.equal(state.loyaltyEntitlements.length, 1);
+  assert.equal(state.loyaltyEntitlements[0].accrued, false);
+  assert.equal(state.summary.customerCreditLiability, 0);
+  append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved after economic review' }, 'reward-value');
+  state = replay(rows, date);
+  assert.equal(state.rewardValue, 500);
+  assert.equal(state.summary.customerCreditLiability, 500);
+  assert.equal(state.monthly[0].expenses, 500);
+  assert.equal(state.loyaltyEntitlements[0].accrued, true);
+  assertBalanced(state);
+  assert.throws(() => replay([...rows, { seq: rows.length + 1, id: 'change-value', event: { kind: 'rewardValueApproved', date, amount: '6.00', note: 'Attempt to change' } }], date), /cannot be changed/);
+});
+
+test('reward issuance reclassifies no liability and redemption releases the liability', () => {
+  const rows = base();
+  for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
+  append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved after review' }, 'reward-value');
+  const entitlement = 'sale-10:reward:1';
+  append(rows, 'rewardIssue', { entitlement }, 'reward-credit');
+  let state = replay(rows, date);
+  assert.equal(state.summary.customerCreditLiability, 500);
+  assert.equal(state.customers[0].creditBalance, 500);
+  assert.equal(state.customerCredits[0].remaining, 500);
+  sale(rows, 'redeem-reward', '100.00', { received: '95.00', creditId: 'reward-credit', creditApplied: '5.00' });
+  state = replay(rows, date);
+  assert.equal(state.summary.customerCreditLiability, 0);
+  assert.equal(state.customers[0].creditBalance, 0);
+  assertBalanced(state);
+});
+
+test('customer identity is stable across case and whitespace variants and rejects duplicate IDs', () => {
+  const rows = base();
+  const state = replay([...rows, { seq: rows.length + 1, id: 'sale', event: { kind: 'sale', date, product: 'Flower', quantity: '1', unit: 'g', amount: '10.00', received: '10.00', settled: true, method: 'pickup', account: 'Cash', customer: '  jordan  ', customerId: 'customer-1', orderId: 'single', closeOrder: true } }], date);
+  assert.equal(state.customers.length, 1);
+  assert.equal(state.customers[0].id, 'customer-1');
+  const duplicate = [...rows, { seq: rows.length + 1, id: 'other-customer', event: { kind: 'customer', date, name: '  JORDAN ', customerId: 'customer-2' } }];
+  assert.throws(() => replay(duplicate, date), /same normalized identity/);
+});
+
+test('reward review does not invent a value without verified sustainable income and qualifying history', () => {
+  const state = replay(base(), date);
+  const review = rewardReview(state, date);
+  assert.equal(review.recommendedMaximum, null);
+  assert.ok(review.missing.length > 0);
+});
