@@ -41,7 +41,7 @@ Record activity (use | between fields)
 /newcustomer Name | contact (optional) | note (optional)
 /opening Product | quantity | g or oz | total cost
 /purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier
-/sale Product | quantity | g or oz | sale amount | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional)
+/sale Product | quantity | g or oz | sale amount | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
 /orderclose Order-ID — close a multi-line order and award its stamp
 /creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
 /rewardvalue amount | reason — permanently approve the fixed reward value after /rewardreview
@@ -115,10 +115,12 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         if (existing) { customer = existing.name; customerId = existing.id; }
         else customerId = randomUUID();
       }
+      if (values[11] && !['yes', 'no'].includes(values[11].toLowerCase())) throw new BuildaError('Close order must be yes or no.');
       const orderId = values[10] || randomUUID();
+      const closeOrder = !values[10] || values[11]?.toLowerCase() === 'yes';
       return append({ kind: 'sale', date: today, product: values[0], quantity: values[1], unit: values[2],
         amount: values[3], received: values[4], settled: true, method: values[5], account: values[6],
-        customer, customerId, creditId: values[8] ?? '', creditApplied, orderId, closeOrder: !values[10] });
+        customer, customerId, creditId: values[8] ?? '', creditApplied, orderId, closeOrder });
     }
     case 'orderclose':
       requireFields(1, '/orderclose Order-ID');
