@@ -32,6 +32,8 @@ EthioDeploy with managed PostgreSQL.
 The original browser/D1 tests are not represented as passing tests here. They
 must be ported to PostgreSQL integration tests before production use.
 
+The copied `builda-checkpoint.mjs`, `builda-validation.mjs`, `builda-report.mjs`, and `builda-overview.mjs` still contain Cloudflare D1-shaped persistence interfaces. They are retained as migration references, not approved production storage adapters. Only the deterministic domain suite is currently portable; its 13 tests pass under Node 22 in GitHub Actions. The original D1/browser integration tests have not been ported and are not counted as passing.
+
 ## Required migration gates
 
 1. Build a Telegram-only bot interface; no web dashboard or Mini App.
