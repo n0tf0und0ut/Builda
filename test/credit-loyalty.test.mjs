@@ -157,6 +157,8 @@ test('unused customer credit can only be reduced through a reasoned adjustment e
   assert.equal(state.summary.customerCreditLiability, 1500);
   assert.equal(state.customers[0].creditBalance, 1500);
   assert.equal(state.monthly[0].expenses, 1500);
+  const adjustmentEntry = state.journal.find((entry) => entry.id === 'adjustment');
+  assert.ok(adjustmentEntry.lines.some((line) => line.group === 'Expense' && line.name === 'Goodwill customer credit adjustment' && line.credit === 500));
   assertBalanced(state);
   const corrected = [...rows, { seq: rows.length + 1, id: 'illegal-void', event: { kind: 'correct', date, target: 'goodwill', replacement: null, reason: 'erase credit' } }];
   assert.throws(() => replay(corrected, date), /explicit, reasoned adjustment/);
@@ -198,6 +200,8 @@ test('correcting an order after reward redemption preserves the issued credit an
   assert.equal(state.summary.customerCreditLiability, 0);
   assert.equal(state.loyaltyExceptions.length, 1);
   assert.equal(state.loyaltyExceptions[0].acknowledged, false);
+  const preservedRewardEntry = state.journal.find((entry) => entry.id === 'reward-credit');
+  assert.ok(preservedRewardEntry.lines.some((line) => line.group === 'Expense' && line.name === 'Loyalty rewards' && line.debit === 500));
   assertBalanced(state);
   append(rows, 'loyaltyAdjustment', { entitlement, reason: 'Reviewed; preserve redeemed reward as an owner-approved exception' }, 'exception-review');
   state = replay(rows, date);
