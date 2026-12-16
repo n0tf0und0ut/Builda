@@ -30,6 +30,24 @@ See `migrations/001_initial.sql`. `builda_ledger_heads` serializes writes per ow
 
 The application currently replays the full owner ledger on each append and report. This is intentionally simple and auditable for the initial single-owner deployment. It is not an infinite-scale architecture; checkpointing can be added later only if it preserves replay equivalence and is covered by tests.
 
+## Customer credit and loyalty
+
+Customer and order identities are stable ledger data. Customer creation assigns an immutable `customerId`; matching display names are normalized for case, Unicode compatibility and repeated whitespace. Every sale line stores the resolved customer ID and an order ID. A single-line sale gets an automatic order ID and closes immediately; multi-line orders share an ID and close explicitly. Only a closed, fully settled, named-customer order with at least $100.00 of merchandise subtotal earns one stamp.
+
+The engine projects these subledgers from immutable events:
+- `credits`: sale-related, goodwill and loyalty credit issuance with original amount and remaining balance.
+- `creditApplications`: credit ID, customer ID, order ID, sale event and applied amount.
+- `creditAdjustments`: reasoned cancellation of unused credit; reward credit can only be cancelled in full before redemption.
+- `loyaltyOrders` and `loyaltyStamps`: aggregate eligible order totals and one stamp per qualifying order.
+- `loyaltyEntitlements`: permanent ten-stamp rewards, including unvalued entitlements.
+- `loyaltyExceptions`: redeemed rewards preserved after a later sale correction invalidates their qualifying order.
+
+The general ledger separates issued customer-credit liability from pending loyalty-reward payable. Goodwill credit debits expense; sale-related credit debits contra-revenue; reward earning debits loyalty expense and credits pending payable; reward issuance reclassifies pending payable to customer-credit liability without a second expense; redemption reduces issued liability. Both liability balances reduce business equity. The journal is rebuilt from the same event stream.
+
+New sales are validated at the PostgreSQL write boundary: cash plus one customer credit must settle the full sale amount. Legacy partial sales, refund events and physical-return events remain replayable for history, but new entries cannot create them. Corrections cannot directly erase or replace credit issuance, adjustments, reward issuance, reward-value approval or loyalty-exception events; dedicated reasoned commands are required.
+
+The fixed reward value is a one-time owner-approved configuration. Both the Telegram command and PostgreSQL write boundary require an evidence-based ceiling from recorded gross profit, recent qualifying-order frequency, sustainable-income headroom, operating reserve, open payables and recorded customer-credit liabilities. If the data is insufficient or fairness/correction exceptions remain unresolved, approval is rejected. The review reports sensitivity scenarios and trend-based milestone timing, explicitly labelled as estimates rather than forecasts.
+
 ## Known boundaries
 
 - No bank feeds, payment processing, automatic purchasing, settlement, checkout, or customer-facing product recommendations.
