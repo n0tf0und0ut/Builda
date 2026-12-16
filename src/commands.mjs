@@ -270,7 +270,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Average qualifying orders/month (last 3 months): ${review.monthlyQualifyingOrders.toFixed(2)}`,
         `25th-percentile realized gross profit/order: ${review.observedGrossProfitP25 === null ? 'Not established' : dollars(review.observedGrossProfitP25)}`,
         `Sustainable monthly amount: ${review.sustainableIncome === null ? 'Not established' : dollars(review.sustainableIncome)}`,
-        ...review.milestoneCeilings.map((x) => `Ceiling preserving ${(x.target / 100).toFixed(0)}/month: ${x.maximum === null ? 'Not established' : dollars(x.maximum)}`),
+        ...review.milestoneCeilings.map((x) => `Ceiling preserving $${(x.target / 100).toFixed(0)}/month: ${x.maximum === null ? 'Not established' : dollars(x.maximum)}`),
         `Maximum preserving the $2,400 milestone: ${review.recommendedMaximum === null ? 'Not established' : dollars(review.recommendedMaximum)}`,
         `Cash headroom after reserves, open payables and credit liabilities: ${review.cashHeadroom === null ? 'Not established' : dollars(review.cashHeadroom)}`,
         `Open business payables: ${dollars(review.businessPayables)}; business debt balance: ${dollars(review.businessDebt)}`,
@@ -282,7 +282,9 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Uniform stamp-treatment check: ${review.fairness.uniformStampTreatment ? 'Pass' : 'EXCEPTION'}`,
         `Unacknowledged fairness/correction exceptions: ${review.fairness.exceptions}`,
         ...review.sensitivity.map((x) => `Order volume ${Math.round(x.qualifyingOrderVolume * 100)}%: expected monthly accrual ${dollars(x.expectedMonthlyRewardAccrual)}; 50/75/100% redemption ${x.redemption.map((r) => dollars(r.expectedMonthlyCreditUse)).join('/')}`),
-        `Estimated months to milestones at observed trend: ${review.milestoneTiming.map((x) => '
+        `Estimated months to milestones after candidate reward accrual (trend-based, not a forecast): ${review.milestoneTiming.map((x) => '$' + (x.target / 100).toFixed(0) + ': ' + (x.estimatedMonthsAtObservedTrend === null ? 'not established' : x.estimatedMonthsAtObservedTrend + ' months')).join('; ')}`,
+        review.missing.length ? 'Missing evidence: ' + review.missing.join('; ') : 'Evidence threshold met; owner approval is still required.',
+        review.note,
       ].join('\n'), keyboard: mainMenu };
     }
     case 'recommend': {
