@@ -112,6 +112,7 @@ export const kinds = [
   'product',
   'customer',
   'creditIssue',
+  'creditAdjustment',
   'rewardValueApproved',
   'rewardIssue',
   'orderClose',
@@ -180,6 +181,7 @@ export function newBooks() {
     customerIds = new Map(),
     credits = new Map(),
     creditApplications = new Map(),
+    creditAdjustments = new Map(),
     loyaltyOrders = new Map(),
     loyaltyEntitlements = new Map(),
     loyaltyStamps = new Map(),
@@ -215,6 +217,7 @@ export function newBooks() {
     customerIds,
     credits,
     creditApplications,
+    creditAdjustments,
     loyaltyOrders,
     loyaltyEntitlements,
     loyaltyStamps,
@@ -611,6 +614,7 @@ export function applyRow(books, { event: e, id }, today) {
       if (type === 'sale') {
         sourceSale = entity(sales, e.sourceSale, 'Sale');
         check(sourceSale.customerId === cust.id, 'Sale-related credit must belong to this customer.');
+        check(sourceSale.settled === true, 'Sale-related credit requires a fully settled original sale.');
         const cap = Math.min(sourceSale.remainingSaleCredit ?? sourceSale.revenue, sourceSale.remainingRefund ?? sourceSale.revenue);
         check(amount <= cap, 'Cumulative sale-related credit cannot exceed the original sale value.');
         sourceSale.remainingSaleCredit = cap - amount;
@@ -625,6 +629,40 @@ export function applyRow(books, { event: e, id }, today) {
       books.credits.set(id, { id, customer: cust.name, customerId: cust.id, type, sourceSale: sourceSale?.id || null,
         reason, original: amount, remaining: amount, issuedDate: e.date });
       cust.creditBalance = add(cust.creditBalance ?? 0, amount);
+      break;
+    }
+    case 'creditAdjustment': {
+      const credit = entity(books.credits, e.creditId, 'Customer credit');
+      const cust = customers.get(books.customerIds.get(credit.customerId));
+      check(cust, 'Customer credit identity is missing.');
+      const amount = money(e.amount);
+      name(e.reason);
+      check(amount <= credit.remaining, 'Credit adjustment exceeds the unused balance.');
+      if (credit.type === 'reward') {
+        check(amount === credit.remaining && credit.remaining === credit.original,
+          'A loyalty reward can only be cancelled in full before any part is redeemed.');
+        const entitlement = entity(books.loyaltyEntitlements, credit.entitlementId, 'Reward entitlement');
+        entitlement.status = 'unissued';
+        entitlement.creditId = null;
+        entitlement.issuedDate = null;
+        cust.rewardsIssued = Math.max(0, (cust.rewardsIssued ?? 0) - 1);
+        books.loyaltyRewardPayable = add(books.loyaltyRewardPayable, amount);
+      } else if (credit.type === 'sale') {
+        const source = entity(sales, credit.sourceSale, 'Source sale');
+        m.revenue = add(m.revenue, amount);
+        products.get(source.product).revenue = add(products.get(source.product).revenue, amount);
+        methods[source.method].revenue = add(methods[source.method].revenue, amount);
+        cust.revenue = add(cust.revenue, amount);
+      } else {
+        m.expenses = add(m.expenses, -amount);
+      }
+      if (credit.type !== 'reward')
+        books.customerCreditLiability = add(books.customerCreditLiability, -amount);
+      else
+        books.customerCreditLiability = add(books.customerCreditLiability, -amount);
+      credit.remaining -= amount;
+      cust.creditBalance = add(cust.creditBalance ?? 0, -amount);
+      books.creditAdjustments.set(id, { id, creditId: credit.id, customerId: cust.id, amount, reason: e.reason, date: e.date });
       break;
     }
     case 'rewardValueApproved': {
@@ -1003,7 +1041,10 @@ export function replay(rows, today) {
     if (edits) {
       for (const { target, replacement } of edits) {
         check(originals.has(target), 'Correction target does not exist.');
-        const old = revisions.has(target) ? revisions.get(target) : originals.get(target).event;
+        const targetEvent = originals.get(target).event;
+        check(!['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(targetEvent.kind),
+          'Credit and loyalty liability events require an explicit, reasoned adjustment; they cannot be voided or replaced directly.');
+        const old = revisions.has(target) ? revisions.get(target) : targetEvent;
         touched(old, row.seq);
         touched(replacement, row.seq);
         revisions.set(target, replacement);
@@ -1324,6 +1365,7 @@ export function reportBooks(
     customers: [...customers.values()],
     customerCredits: [...books.credits.values()],
     creditApplications: [...books.creditApplications.values()],
+    creditAdjustments: [...books.creditAdjustments.values()],
     loyaltyOrders: [...books.loyaltyOrders.values()],
     loyaltyEntitlements: [...books.loyaltyEntitlements.values()],
     loyaltyStamps: [...books.loyaltyStamps.values()],
