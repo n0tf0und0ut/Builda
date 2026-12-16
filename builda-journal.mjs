@@ -26,7 +26,8 @@ export function beginEntry(event, id, books, month) {
   watch('Payable', payables, e.payable ?? id, 'balance', -1);
   watch('Debt', debts, e.name, 'balance', -1);
   watch('Asset', assets, e.name, 'value', 1);
-  const prior = { revenue: month.revenue, cogs: month.cogs, expenses: month.expenses };
+  const prior = { revenue: month.revenue, cogs: month.cogs, expenses: month.expenses,
+    customerCreditLiability: books.customerCreditLiability ?? 0 };
   return () => {
     const lines = [];
     function post(domain, group, name, delta) {
@@ -40,7 +41,9 @@ export function beginEntry(event, id, books, month) {
       'business',
       'Expense',
       (typeof e.category === 'string' && e.category.trim()) ||
-        (e.kind === 'sale' ? 'Distribution' : 'Inventory loss'),
+        (e.kind === 'sale' ? 'Distribution' :
+          e.kind === 'creditIssue' ? 'Goodwill customer credit' :
+            ['rewardValueApproved', 'orderClose'].includes(e.kind) ? 'Loyalty rewards' : 'Inventory loss'),
       month.expenses - prior.expenses,
     );
     if (e.kind === 'expense' && accounts.get(e.account.trim()).domain === 'personal') {
@@ -48,6 +51,8 @@ export function beginEntry(event, id, books, month) {
     }
     if (e.kind === 'bill' && e.domain === 'personal')
       post('personal', 'Expense', e.category.trim(), lines.find((l) => l.group === 'Payable').credit);
+    const liabilityDelta = (books.customerCreditLiability ?? 0) - prior.customerCreditLiability;
+    if (liabilityDelta) post('business', 'Customer credit liability', 'Customer credits and earned rewards', -liabilityDelta);
     if (e.kind === 'assetDisposal') {
       const domain = assets.get(e.name.trim()).domain;
       const proceeds = lines.find((l) => l.group === 'Cash')?.debit ?? 0;
