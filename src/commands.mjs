@@ -44,6 +44,7 @@ Record activity (use | between fields)
 /sale Product | quantity | g or oz | sale amount | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
 /orderclose Order-ID — close a multi-line order and award its stamp
 /creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
+/creditadjust Credit-ID | amount | reason — cancel unused customer credit with an audit record
 /rewardvalue amount | reason — permanently approve the fixed reward value after /rewardreview
 /rewardissue entitlement ID — issue the earned reward as customer credit
 /loyaltyadjust entitlement ID | reason — acknowledge a correction-related loyalty exception
@@ -136,6 +137,10 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'creditIssue', date: today, customer: cust.name, customerId: cust.id,
         creditType: values[1], amount: values[2], reason: values[3], sourceSale: values[4] ?? '' });
     }
+    case 'creditadjust':
+      requireFields(3, '/creditadjust Credit-ID | amount | reason');
+      if (!amount(values[1])) throw new BuildaError('Enter a valid USD amount.');
+      return append({ kind: 'creditAdjustment', date: today, creditId: values[0], amount: values[1], reason: values.slice(2).join(' | ') });
     case 'rewardvalue': {
       requireFields(2, '/rewardvalue amount | reason');
       if (!amount(values[0]) || Number(values[0]) <= 0) throw new BuildaError('Enter a positive fixed reward amount.');
@@ -230,7 +235,11 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'creditbalance': {
       const { state } = await stateResult();
       const rows = state.customerCredits.filter((c) => c.remaining > 0 && (!raw.trim() || customerKey(c.customer) === customerKey(raw)));
-      return { text: rows.length ? 'AVAILABLE CUSTOMER CREDITS\n' + rows.map((c) => `${safe(c.customer)} — ID ${safe(c.id)} — ${dollars(c.remaining)} remaining — ${c.type}`).join('\n') : 'No available customer credits match that request.', keyboard: mainMenu };
+      const applications = state.creditApplications ?? [];
+      return { text: rows.length ? 'AVAILABLE CUSTOMER CREDITS\n' + rows.map((c) => {
+        const used = applications.filter((a) => a.creditId === c.id).reduce((n, a) => n + a.amount, 0);
+        return `${safe(c.customer)} — ID ${safe(c.id)} — ${dollars(c.remaining)} remaining of ${dollars(c.original)} — ${c.type}\nIssued: ${c.issuedDate}; applied: ${dollars(used)}; source sale: ${c.sourceSale ?? 'None'}; reason: ${safe(c.reason)}`;
+      }).join('\n') : 'No available customer credits match that request.', keyboard: mainMenu };
     }
     case 'loyalty': {
       const { state } = await stateResult();
@@ -244,6 +253,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Pending loyalty reward payable: ${dollars(state.summary.loyaltyRewardPayable ?? 0)}`,
         `Unissued reward entitlements: ${pending.length}`,
         ...state.customers.map((c) => `${safe(c.name)} — ${c.stamps ?? 0}/10 stamps; ${c.rewardsEarned ?? 0} earned; ${c.rewardsIssued ?? 0} issued; ${dollars(c.creditBalance ?? 0)} available credit`),
+        ...(state.loyaltyStamps ?? []).map((stamp) => `Stamp: ${safe(stamp.customer)} — ${stamp.date} — order ${safe(stamp.orderId)} — ${dollars(stamp.amount)}`),
         pending.length ? 'Pending entitlement IDs: ' + pending.map((e) => e.id).join(', ') : 'No pending reward entitlements.',
         state.loyaltyExceptions.length ? 'Correction exceptions requiring owner review: ' + state.loyaltyExceptions.filter((e) => !e.acknowledged).map((e) => e.entitlementId).join(', ') : 'No correction-related loyalty exceptions.',
       ].join('\n'), keyboard: mainMenu };
