@@ -54,14 +54,17 @@ test('liquidity reserve shortfall and open obligations are surfaced without allo
   assert.equal(rows.find((item) => item.type === 'debt_review').amountCents, 10000);
 });
 
-test('replenishment reports stock coverage and withholds quantity until constraints are known', () => {
+test('replenishment works without supplier MOQ or known lead time and treats lead time as optional', () => {
   const row = replenishmentAssessment(sampleState(), '2026-12-01')[0];
   assert.equal(row.currentStockGrams, 850);
   assert.equal(row.recentSoldGrams, 150);
   assert.equal(row.estimatedDaysOfStock, 340);
-  assert.match(row.recommendation, /PLAN A REORDER ONLY AFTER/);
+  assert.match(row.recommendation, /PLAN REORDER USING RECORDED SALES AND STOCK/);
   assert.equal(row.automaticAction, false);
-  assert.ok(row.missingInputs.includes('supplier lead time'));
+  assert.ok(row.missingInputs.includes('supplier lead time (optional; improves reorder timing)'));
+  assert.ok(!row.missingInputs.some((input) => /minimum order|MOQ/i.test(input)));
+  assert.match(row.reason, /minimum order is assumed to be one unit for every product/);
+  assert.match(row.reason, /does not block a stock-coverage recommendation/);
 });
 
 test('no recent demand does not produce a reorder quantity or a fabricated markdown price', () => {
