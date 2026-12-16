@@ -115,6 +115,7 @@ export const kinds = [
   'rewardValueApproved',
   'rewardIssue',
   'orderClose',
+  'loyaltyAdjustment',
   'openingStock',
   'purchase',
   'sale',
@@ -155,6 +156,7 @@ const nonfinancial = new Set([
   'strategyOutcome',
   'customerFeedback',
   'resolveFeedback',
+  'loyaltyAdjustment',
   'monthClose',
   'time',
   'reconcile',
@@ -181,6 +183,7 @@ export function newBooks() {
     loyaltyOrders = new Map(),
     loyaltyEntitlements = new Map(),
     loyaltyStamps = new Map(),
+    loyaltyExceptions = new Map(),
     assets = new Map(),
     months = new Map(),
     observations = [],
@@ -215,6 +218,7 @@ export function newBooks() {
     loyaltyOrders,
     loyaltyEntitlements,
     loyaltyStamps,
+    loyaltyExceptions,
     customerCreditLiability: 0,
     loyaltyRewardPayable: 0,
     rewardValue: null,
@@ -643,11 +647,28 @@ export function applyRow(books, { event: e, id }, today) {
       break;
     }
     case 'rewardIssue': {
-      const entitlement = entity(books.loyaltyEntitlements, e.entitlement, 'Reward entitlement');
+      let entitlement = books.loyaltyEntitlements.get(e.entitlement);
+      const exception = !entitlement;
+      const amount = money(e.amount);
+      check(books.rewardValue !== null && amount === books.rewardValue,
+        'Reward issuance must use the approved fixed program value.');
+      if (exception) {
+        const cust = customer(record(e, 'customer'), record(e, 'customerId'));
+        entitlement = { id: e.entitlement, customer: cust.name, customerId: cust.id,
+          earnedDate: e.earnedDate || e.date, status: 'unissued', value: amount, accrued: false, correctionException: true };
+        books.loyaltyEntitlements.set(entitlement.id, entitlement);
+        books.loyaltyExceptions.set(entitlement.id, { entitlementId: entitlement.id, customer: cust.name,
+          customerId: cust.id, date: e.date, acknowledged: false,
+          reason: 'A later correction invalidated the original qualifying order after reward issuance.' });
+        books.loyaltyRewardPayable = add(books.loyaltyRewardPayable, amount);
+        m.expenses = add(m.expenses, amount);
+        entitlement.accrued = true;
+      }
       check(entitlement.status === 'unissued', 'Reward entitlement has already been issued.');
-      check(books.rewardValue !== null && entitlement.accrued && entitlement.value === books.rewardValue,
+      check(entitlement.accrued && entitlement.value === books.rewardValue,
         'Approve a fixed reward value before issuing reward credit.');
       const cust = customer(entitlement.customer, entitlement.customerId);
+      if (e.customerId) check(e.customerId === cust.id, 'Reward customer identity does not match the entitlement.');
       entitlement.status = 'issued';
       entitlement.issuedDate = e.date;
       entitlement.creditId = id;
@@ -658,6 +679,14 @@ export function applyRow(books, { event: e, id }, today) {
         remaining: books.rewardValue, issuedDate: e.date });
       cust.creditBalance = add(cust.creditBalance ?? 0, books.rewardValue);
       cust.rewardsIssued = (cust.rewardsIssued ?? 0) + 1;
+      break;
+    }
+    case 'loyaltyAdjustment': {
+      const exception = entity(books.loyaltyExceptions, e.entitlement, 'Loyalty exception');
+      check(!exception.acknowledged, 'Loyalty exception has already been acknowledged.');
+      exception.acknowledged = true;
+      exception.acknowledgedDate = e.date;
+      exception.ownerReason = name(e.reason);
       break;
     }
     case 'orderClose': {
@@ -1298,6 +1327,7 @@ export function reportBooks(
     loyaltyOrders: [...books.loyaltyOrders.values()],
     loyaltyEntitlements: [...books.loyaltyEntitlements.values()],
     loyaltyStamps: [...books.loyaltyStamps.values()],
+    loyaltyExceptions: [...books.loyaltyExceptions.values()],
     rewardValue: books.rewardValue,
     assets: av,
     orders: [...orders.values()],
