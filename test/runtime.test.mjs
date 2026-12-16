@@ -109,3 +109,20 @@ test('correction commands cannot reintroduce partial sales, refunds or physical 
     /refund and physical-return records are disabled/i,
   );
 });
+
+test('customer-credit commands resolve immutable identities and reject unsupported reward approval without evidence', async () => {
+  const calls = [];
+  const store = {
+    state: async () => ({ state: { customers: [{ id: 'customer-1', name: 'Jordan' }], customerCredits: [],
+      loyaltyEntitlements: [], loyaltyOrders: [], loyaltyStamps: [], loyaltyExceptions: [],
+      summary: { sustainable: null, businessCash: 0, customerCreditLiability: 0, loyaltyRewardPayable: 0 },
+      settings: null, monthly: [], sales: [], rewardValue: null } }),
+    append: async (_owner, event) => { calls.push(event); return { seq: calls.length, id: 'credit-1' }; },
+  };
+  const ctx = { store, ownerId: '42', updateId: 999, today: '2026-12-16' };
+  await executeText('/creditissue jordan | goodwill | 5.00 | Service recovery', ctx);
+  assert.equal(calls[0].kind, 'creditIssue');
+  assert.equal(calls[0].customerId, 'customer-1');
+  await assert.rejects(executeText('/rewardvalue 1.00 | approve', ctx), /insufficient business evidence/i);
+  assert.equal(calls.length, 1);
+});
