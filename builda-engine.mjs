@@ -1,0 +1,1257 @@
+import { progressHistory, forecast } from './builda-progression.mjs';
+import { beginEntry } from './builda-journal.mjs';
+import { strategyState, capitalPlan } from './builda-strategy.mjs';
+// Builda: deterministic, replayable USD/weight ledger. No external financial actions.
+export class BuildaError extends Error {}
+const check = (ok, msg) => {
+  if (!ok) throw new BuildaError(msg);
+};
+const name = (x) => {
+  check(
+    typeof x === 'string' && x.trim().length > 0 && x.trim().length <= 100,
+    'Enter a name (1–100 characters).',
+  );
+  return x.trim();
+};
+const int = (x) => {
+  check(Number.isSafeInteger(x), 'Value exceeds supported precision.');
+  return x;
+};
+const add = (a, b) => int(a + b);
+const money = (x, zero = false) => {
+  check(
+    typeof x === 'string' && /^\d{1,9}(\.\d{1,2})?$/.test(x),
+    'Enter a USD amount with at most two decimals.',
+  );
+  const n = Number(x.split('.')[0]) * 100 + Number((x.split('.')[1] || '').padEnd(2, '0'));
+  check(zero || n > 0, 'Amount must be positive.');
+  return n;
+};
+const rounded = (n, d) => Number((n + d / 2n) / d);
+const hourly = (profit, minutes) =>
+  minutes
+    ? int(
+        Number(
+          BigInt(profit < 0 ? -1 : 1) *
+            ((BigInt(Math.abs(profit)) * 60n + BigInt(minutes) / 2n) / BigInt(minutes)),
+        ),
+      )
+    : null;
+export function weight(value, unit) {
+  check(
+    typeof value === 'string' && /^\d{1,6}(\.\d{1,6})?$/.test(value),
+    'Enter weight with up to six decimal places.',
+  );
+  check(unit === 'g' || unit === 'oz', 'Choose grams or ounces.');
+  const [a, b = ''] = value.split('.');
+  const millionths = BigInt(a) * 1000000n + BigInt(b.padEnd(6, '0'));
+  const n = rounded(millionths * (unit === 'g' ? 1000000000n : 28349523125n), 1000000n);
+  check(n > 0 && Number.isSafeInteger(n), 'Weight outside supported range.');
+  return n;
+}
+export const validDate = (x) =>
+  typeof x === 'string' &&
+  /^\d{4}-\d{2}-\d{2}$/.test(x) &&
+  Number.isFinite(Date.parse(x + 'T00:00:00Z')) &&
+  new Date(x + 'T00:00:00Z').toISOString().slice(0, 10) === x;
+export const dayAt = (now) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(now));
+const entity = (map, k, label) => {
+  const n = name(k);
+  check(map.has(n), label + ' does not exist: ' + n);
+  return map.get(n);
+};
+const fresh = (map, k, v) => {
+  const n = name(k);
+  check(!map.has(n), 'Name already exists: ' + n);
+  map.set(n, v);
+  return n;
+};
+const domain = (x) => {
+  check(['personal', 'business'].includes(x), 'Choose personal or business.');
+  return x;
+};
+const monthRow = (months, date) => {
+  const m = date.slice(0, 7);
+  if (!months.has(m))
+    months.set(m, {
+      month: m,
+      revenue: 0,
+      cogs: 0,
+      expenses: 0,
+      businessCashFlow: 0,
+      debtRepaid: 0,
+      minutes: 0,
+    });
+  return months.get(m);
+};
+const cash = (a, delta) => {
+  a.balance = add(a.balance, delta);
+  check(a.balance >= 0, 'Insufficient recorded cash in ' + a.name + '.');
+};
+const record = (e, k) => {
+  check(typeof e[k] === 'string' && e[k].trim().length <= 500, 'Invalid ' + k + '.');
+  return e[k].trim();
+};
+const optional = (e, k) => (e[k] == null || e[k] === '' ? '' : record(e, k));
+const sum = (rows, fn) => rows.reduce((a, r) => add(a, fn(r)), 0);
+const fraction = (c, q, total) => rounded(BigInt(c) * BigInt(q), BigInt(total));
+export const kinds = [
+  'account',
+  'inflow',
+  'expense',
+  'transfer',
+  'debt',
+  'repay',
+  'product',
+  'openingStock',
+  'purchase',
+  'sale',
+  'collect',
+  'stockLoss',
+  'reconcile',
+  'time',
+  'demand',
+  'decision',
+  'outcome',
+  'order',
+  'supplierNote',
+  'asset',
+  'assetPurchase',
+  'assetDisposal',
+  'borrow',
+  'bill',
+  'assetAdjustment',
+  'settings',
+  'monthClose',
+  'payable',
+  'openingReceivable',
+  'payPayable',
+  'refund',
+  'returnStock',
+  'customerFeedback',
+  'resolveFeedback',
+  'strategyDecision',
+  'strategyOutcome',
+];
+const nonfinancial = new Set([
+  'order',
+  'demand',
+  'decision',
+  'outcome',
+  'supplierNote',
+  'strategyDecision',
+  'strategyOutcome',
+  'customerFeedback',
+  'resolveFeedback',
+  'monthClose',
+  'time',
+  'reconcile',
+  'product',
+]);
+export const financialMonth = (e) =>
+  e && validDate(e.date) && (!nonfinancial.has(e.kind) ||
+    (e.kind === 'reconcile' && typeof e.statementRef === 'string' && e.statementRef.trim()))
+    ? e.date.slice(0, 7) : '';
+export const hasVerifiedCashStatements = (m) =>
+  (m?.statementAccounts ?? 0) > 0 && m.statementMatched === m.statementAccounts;
+export function newBooks() {
+  const accounts = new Map(),
+    products = new Map(),
+    debts = new Map(),
+    receivables = new Map(),
+    payables = new Map(),
+    sales = new Map(),
+    customers = new Map(),
+    assets = new Map(),
+    months = new Map(),
+    observations = [],
+    orders = new Map();
+
+  const journal = [],
+    batches = [],
+    movements = [],
+    stockDays = new Map();
+
+  const feedback = new Map(),
+    decisions = new Map();
+  const methods = {
+      delivery: { count: 0, revenue: 0, cogs: 0, cost: 0, minutes: 0 },
+      pickup: { count: 0, revenue: 0, cogs: 0, cost: 0, minutes: 0 },
+    },
+    suppliers = new Map();
+  const tracked = { businessCash: 0, debt: 0, receivables: 0, inventory: 0 };
+  return {
+    accounts,
+    accountCount: 0,
+    products,
+    debts,
+    receivables,
+    payables,
+    sales,
+    customers,
+    assets,
+    months,
+    observations,
+    orders,
+    journal,
+    batches,
+    movements,
+    stockDays,
+    feedback,
+    decisions,
+    methods,
+    suppliers,
+    tracked,
+    settings: null,
+    firstDate: null,
+    delivery: 0,
+    pickup: 0,
+  };
+}
+const dayNumber = (date) => BigInt(Date.parse(date + 'T00:00:00Z') / 86400000);
+export function applyRow(books, { event: e, id }, today) {
+  check(kinds.includes(e.kind) && validDate(e.date) && e.date <= today, 'Invalid historical activity.');
+  const {
+    accounts,
+    products,
+    debts,
+    receivables,
+    payables,
+    sales,
+    customers,
+    assets,
+    months,
+    observations,
+    orders,
+    journal,
+    batches,
+    movements,
+    stockDays,
+    feedback,
+    decisions,
+    methods,
+    suppliers,
+    tracked,
+  } = books;
+  const account = (x, d) => {
+    const a = entity(accounts, x, 'Account');
+    if (d) check(a.domain === d, 'Choose a ' + d + ' account.');
+    return a;
+  };
+  const customer = (x) => {
+    if (!x) return null;
+    const n = name(x);
+    if (!customers.has(n))
+      customers.set(n, { name: n, sales: 0, revenue: 0, cogs: 0, last: null, outstanding: 0 });
+    return customers.get(n);
+  };
+  const m = monthRow(months, e.date);
+  const period = m.month;
+  const monthEnd = () => new Date(Date.parse(e.date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 7) !== period;
+  if (!books.firstDate) books.firstDate = e.date;
+  const productName = (e.product ?? sales.get(e.sale)?.product)?.trim?.();
+  const product = products.get(productName);
+  const openingWeight = product?.weight ?? 0,
+    openingCost = product?.cost ?? 0;
+  const finishEntry = beginEntry(e, id, books, m);
+  switch (e.kind) {
+    case 'account': {
+      const n = name(e.name);
+      fresh(accounts, n, { name: n, domain: domain(e.domain), balance: money(e.amount, true) });
+      books.accountCount++;
+      break;
+    }
+    case 'inflow': {
+      cash(account(e.account), money(e.amount));
+      break;
+    }
+    case 'expense': {
+      const a = account(e.account),
+        c = money(e.amount);
+      name(e.category);
+      cash(a, -c);
+      if (a.domain === 'business') {
+        m.expenses = add(m.expenses, c);
+        m.businessCashFlow = add(m.businessCashFlow, -c);
+      }
+      break;
+    }
+    case 'transfer': {
+      const a = account(e.account),
+        b = account(e.to),
+        c = money(e.amount);
+      check(a !== b, 'Choose different accounts.');
+      cash(a, -c);
+      cash(b, c);
+      break;
+    }
+    case 'debt': {
+      const n = name(e.name);
+      const c = money(e.amount);
+      fresh(debts, n, { name: n, domain: domain(e.domain), original: c, balance: c });
+      break;
+    }
+    case 'repay': {
+      const d = entity(debts, e.name, 'Debt'),
+        c = money(e.amount);
+      check(c <= d.balance, 'Repayment exceeds debt.');
+      cash(account(e.account, d.domain), -c);
+      d.balance -= c;
+      if (d.domain === 'business') m.debtRepaid = add(m.debtRepaid, c);
+      break;
+    }
+    case 'product': {
+      const n = name(e.name);
+      fresh(products, n, {
+        name: n,
+        weight: 0,
+        cost: 0,
+        bought: 0,
+        sold: 0,
+        revenue: 0,
+        cogs: 0,
+        lastSale: null,
+      });
+      break;
+    }
+    case 'openingStock':
+    case 'purchase': {
+      const p = entity(products, e.product, 'Product'),
+        q = weight(e.quantity, e.unit),
+        c = money(e.amount, true);
+      p.weight = add(p.weight, q);
+      p.cost = add(p.cost, c);
+      p.bought = add(p.bought, q);
+      batches.push({
+        id,
+        date: e.date,
+        product: p.name,
+        supplier: optional(e, 'supplier') || null,
+        quantity: q,
+        cost: c,
+        source: e.kind,
+      });
+      if (e.kind === 'purchase') {
+        const paid = e.paid == null || e.paid === '' ? c : money(e.paid, true);
+        check(paid <= c, 'Paid amount exceeds purchase.');
+        if (paid) cash(account(e.account, 'business'), -paid);
+        m.businessCashFlow = add(m.businessCashFlow, -paid);
+        if (paid < c)
+          payables.set(id, {
+            id,
+            name: optional(e, 'supplier') || p.name,
+            domain: 'business',
+            balance: c - paid,
+          });
+        const supplier = optional(e, 'supplier');
+        if (supplier) {
+          if (!suppliers.has(supplier)) suppliers.set(supplier, { name: supplier, purchases: 0, cost: 0 });
+          const sup = suppliers.get(supplier);
+          sup.purchases++;
+          sup.cost = add(sup.cost, c);
+        }
+      }
+      break;
+    }
+    case 'sale': {
+      const p = entity(products, e.product, 'Product'),
+        q = weight(e.quantity, e.unit),
+        c = money(e.amount),
+        paid = money(e.received, true);
+      check(paid <= c, 'Received amount exceeds sale.');
+      check(q <= p.weight, 'Sale exceeds recorded inventory.');
+      check(['delivery', 'pickup'].includes(e.method), 'Choose delivery or pickup.');
+      const cost = fraction(p.cost, q, p.weight);
+      p.cost -= cost;
+      p.weight -= q;
+      p.sold = add(p.sold, q);
+      p.revenue = add(p.revenue, c);
+      p.cogs = add(p.cogs, cost);
+      p.lastSale = e.date;
+      if (paid) cash(account(e.account, 'business'), paid);
+      m.revenue = add(m.revenue, c);
+      m.cogs = add(m.cogs, cost);
+      m.businessCashFlow = add(m.businessCashFlow, paid);
+      const cust = customer(e.customer);
+      if (cust) {
+        cust.sales++;
+        cust.revenue = add(cust.revenue, c);
+        cust.cogs = add(cust.cogs, cost);
+        cust.last = e.date;
+        cust.outstanding = add(cust.outstanding, c - paid);
+      }
+      if (c > paid) receivables.set(id, { id, customer: cust?.name || '', balance: c - paid });
+      const distributionCost =
+        e.distributionCost == null || e.distributionCost === '' ? 0 : money(e.distributionCost, true);
+      const minutes = e.minutes == null || e.minutes === '' ? 0 : Number(e.minutes);
+      check(Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440, 'Enter 0–1440 minutes.');
+      if (distributionCost) {
+        cash(account(e.expenseAccount || e.account, 'business'), -distributionCost);
+        m.expenses = add(m.expenses, distributionCost);
+        m.businessCashFlow = add(m.businessCashFlow, -distributionCost);
+      }
+      m.minutes = add(m.minutes, minutes);
+      const method = methods[e.method];
+      method.count++;
+      if (e.minutes == null || e.minutes === '') method.unmeasuredTime = (method.unmeasuredTime ?? 0) + 1;
+      if (e.distributionCost == null || e.distributionCost === '')
+        method.unmeasuredCost = (method.unmeasuredCost ?? 0) + 1;
+      method.revenue = add(method.revenue, c);
+      method.cogs = add(method.cogs, cost);
+      method.cost = add(method.cost, distributionCost);
+      method.minutes = add(method.minutes, minutes);
+      sales.set(id, {
+        id,
+        date: e.date,
+        product: p.name,
+        customer: cust?.name || '',
+        method: e.method,
+        revenue: c,
+        remainingRefund: c,
+        quantity: q,
+        remainingQuantity: q,
+        cost,
+        remainingCost: cost,
+      });
+      if (e.method === 'delivery') books.delivery++;
+      else books.pickup++;
+      break;
+    }
+    case 'openingReceivable': {
+      receivables.set(id, {
+        id,
+        name: name(e.name),
+        domain: domain(e.domain),
+        balance: money(e.amount),
+      });
+      break;
+    }
+    case 'collect': {
+      const r = entity(receivables, e.sale, 'Receivable'),
+        c = money(e.amount);
+      check(c <= r.balance, 'Amount exceeds outstanding balance.');
+      const originDomain = r.domain ?? 'business';
+      cash(account(e.account, originDomain), c);
+      r.balance -= c;
+      if (originDomain === 'business') m.businessCashFlow = add(m.businessCashFlow, c);
+      if (r.customer) customers.get(r.customer).outstanding -= c;
+      break;
+    }
+    case 'payable': {
+      const n = name(e.name),
+        c = money(e.amount);
+      payables.set(id, { id, name: n, domain: domain(e.domain), balance: c });
+      break;
+    }
+    case 'payPayable': {
+      const p = entity(payables, e.payable, 'Payable'),
+        c = money(e.amount);
+      check(c <= p.balance, 'Payment exceeds recorded payable.');
+      cash(account(e.account, p.domain), -c);
+      p.balance -= c;
+      if (p.domain === 'business') m.businessCashFlow = add(m.businessCashFlow, -c);
+      break;
+    }
+    case 'refund': {
+      const s = entity(sales, e.sale, 'Sale'),
+        c = money(e.amount);
+      check(c <= s.remainingRefund, 'Refund exceeds remaining sale amount.');
+      const r = receivables.get(s.id);
+      const credit = e.credit == null || e.credit === '' ? 0 : money(e.credit, true);
+      check(credit <= c && credit <= (r?.balance || 0), 'Credit exceeds outstanding receivable.');
+      const paid = c - credit;
+      check(paid <= s.remainingRefund - (r?.balance || 0), 'Cash refund exceeds recorded amount received.');
+      if (paid) cash(account(e.account, 'business'), -paid);
+      if (credit) r.balance -= credit;
+      s.remainingRefund -= c;
+      methods[s.method].revenue = add(methods[s.method].revenue, -c);
+      m.revenue = add(m.revenue, -c);
+      m.businessCashFlow = add(m.businessCashFlow, -paid);
+      const p = products.get(s.product);
+      p.revenue = add(p.revenue, -c);
+      if (s.customer) {
+        const cust = customers.get(s.customer);
+        cust.revenue = add(cust.revenue, -c);
+        cust.outstanding -= credit;
+      }
+      break;
+    }
+    case 'returnStock': {
+      const s = entity(sales, e.sale, 'Sale'),
+        q = weight(e.quantity, e.unit);
+      check(q <= s.remainingQuantity, 'Return exceeds original sale quantity.');
+      const c = fraction(s.remainingCost, q, s.remainingQuantity);
+      s.remainingQuantity -= q;
+      s.remainingCost -= c;
+      const p = products.get(s.product);
+      p.weight = add(p.weight, q);
+      p.cost = add(p.cost, c);
+      p.sold -= q;
+      p.cogs -= c;
+      methods[s.method].cogs -= c;
+      m.cogs = add(m.cogs, -c);
+      if (s.customer) customers.get(s.customer).cogs -= c;
+      break;
+    }
+    case 'monthClose': {
+      check(
+        typeof e.period === 'string' &&
+          /^\d{4}-\d{2}$/.test(e.period) &&
+          validDate(e.period + '-01') &&
+          e.period < e.date.slice(0, 7),
+        'Select a completed calendar month.',
+      );
+      name(e.note);
+      monthRow(months, e.period + '-01');
+      break;
+    }
+    case 'stockLoss': {
+      const p = entity(products, e.product, 'Product'),
+        q = weight(e.quantity, e.unit);
+      check(q <= p.weight, 'Loss exceeds stock.');
+      const cost = fraction(p.cost, q, p.weight);
+      p.weight -= q;
+      p.cost -= cost;
+      m.expenses = add(m.expenses, cost);
+      name(e.note);
+      break;
+    }
+    case 'reconcile': {
+      const a = account(e.account),
+        c = money(e.amount, true);
+      name(e.note);
+      check(a.balance === c, 'Balance differs; record a documented correction before reconciling.');
+      if (optional(e, 'statementRef')) {
+        check(monthEnd(), 'Statement reconciliation must use the last calendar day of the month.');
+        if (a.statementPeriod !== period) {
+          a.statementPeriod = period;
+          m.statementMatched = (m.statementMatched ?? 0) + 1;
+        }
+      }
+      break;
+    }
+    case 'time': {
+      const n = Number(e.minutes);
+      check(Number.isSafeInteger(n) && n > 0 && n <= 1440, 'Enter 1–1440 minutes.');
+      m.minutes = add(m.minutes, n);
+      break;
+    }
+    case 'asset': {
+      const n = name(e.name);
+      fresh(assets, n, { name: n, domain: domain(e.domain), value: money(e.amount, true) });
+      break;
+    }
+    case 'borrow': {
+      const a = account(e.account),
+        n = name(e.name),
+        c = money(e.amount);
+      if (!debts.has(n)) debts.set(n, { name: n, domain: a.domain, original: 0, balance: 0 });
+      const debt = debts.get(n);
+      check(debt.domain === a.domain, 'Choose an account in the debt domain.');
+      debt.original = add(debt.original, c);
+      debt.balance = add(debt.balance, c);
+      cash(a, c);
+      break;
+    }
+    case 'bill': {
+      const c = money(e.amount),
+        d = domain(e.domain);
+      name(e.category);
+      payables.set(id, { id, name: name(e.name), domain: d, balance: c });
+      if (d === 'business') m.expenses = add(m.expenses, c);
+      break;
+    }
+    case 'assetPurchase': {
+      const a = account(e.account),
+        n = name(e.name),
+        c = money(e.amount);
+      cash(a, -c);
+      fresh(assets, n, { name: n, domain: a.domain, value: c });
+      if (a.domain === 'business') m.businessCashFlow = add(m.businessCashFlow, -c);
+      break;
+    }
+    case 'assetDisposal': {
+      const asset = entity(assets, e.name, 'Asset');
+      check(!asset.disposed, 'Asset already disposed.');
+      const c = money(e.amount, true),
+        a = account(e.account, asset.domain),
+        gain = c - asset.value;
+      cash(a, c);
+      asset.value = 0;
+      asset.disposed = true;
+      if (a.domain === 'business') {
+        m.businessCashFlow = add(m.businessCashFlow, c);
+        m.assetGain = add(m.assetGain ?? 0, gain);
+      }
+      break;
+    }
+    case 'assetAdjustment': {
+      const a = entity(assets, e.name, 'Asset');
+      check(!a.disposed, 'Asset already disposed.');
+      a.value = money(e.amount, true);
+      name(e.note);
+      break;
+    }
+    case 'settings': {
+      books.settings = {
+        businessReserve: money(e.businessReserve, true),
+        personalReserve: money(e.personalReserve, true),
+        monthlyTax: money(e.monthlyTax, true),
+        monthlyWorkingCapital: money(e.monthlyWorkingCapital, true),
+        monthlyPersonalExpenses: money(e.monthlyPersonalExpenses, true),
+        monthlyBusinessExpenses: money(e.monthlyBusinessExpenses, true),
+      };
+      break;
+    }
+    case 'order': {
+      const n = name(e.name);
+      check(['requested', 'completed', 'cancelled'].includes(e.status), 'Invalid order status.');
+      orders.set(n, {
+        name: n,
+        status: e.status,
+        customer: optional(e, 'customer'),
+        note: optional(e, 'note'),
+        date: e.date,
+      });
+      break;
+    }
+    case 'customerFeedback': {
+      check(['delivery', 'pickup', 'general'].includes(e.method), 'Choose delivery, pickup or general.');
+      check(['positive', 'issue', 'request'].includes(e.feedbackType), 'Choose a feedback type.');
+      const topic = name(e.name);
+      feedback.set(id, {
+        id,
+        date: e.date,
+        customer: optional(e, 'customer'),
+        method: e.method,
+        type: e.feedbackType,
+        topic,
+        note: optional(e, 'note'),
+        resolved: false,
+      });
+      break;
+    }
+    case 'resolveFeedback': {
+      const issue = entity(feedback, e.feedback, 'Feedback');
+      check(issue.type === 'issue' && !issue.resolved, 'Choose an unresolved issue.');
+      issue.resolved = true;
+      issue.resolvedDate = e.date;
+      issue.resolution = name(e.note);
+      break;
+    }
+    case 'strategyDecision': {
+      const title = name(e.name),
+        metric = name(e.metric),
+        baseline = optional(e, 'baseline'),
+        target = optional(e, 'target');
+      check(baseline && target, 'Record a baseline and target.');
+      check(
+        validDate(e.reviewDate) && e.reviewDate >= e.date,
+        'Choose a review date on or after the decision.',
+      );
+      const trackedMetric = e.trackedMetric || null;
+      check(
+        !trackedMetric || Object.hasOwn(tracked, trackedMetric),
+        'Choose a supported financial measure.',
+      );
+      decisions.set(id, {
+        id,
+        title,
+        metric,
+        baseline,
+        target,
+        trackedMetric,
+        recordedBaseline: trackedMetric ? tracked[trackedMetric] : null,
+        date: e.date,
+        reviewDate: e.reviewDate,
+        reason: name(e.note),
+        outcome: null,
+      });
+      break;
+    }
+    case 'strategyOutcome': {
+      const decision = entity(decisions, e.decision, 'Decision');
+      check(
+        !decision.outcome,
+        'This decision already has a recorded outcome. Correct the existing record if necessary.',
+      );
+      check(
+        ['met', 'partly met', 'not met', 'inconclusive'].includes(e.result),
+        'Choose an outcome classification.',
+      );
+      decision.outcome = {
+        date: e.date,
+        result: e.result,
+        actual: name(e.actual),
+        recordedActual: decision.trackedMetric ? tracked[decision.trackedMetric] : null,
+        note: name(e.note),
+      };
+      break;
+    }
+    case 'demand': {
+      const lost = e.lost === true || e.lost === 'yes';
+      const quantity = e.quantity ? weight(e.quantity, e.unit) : null;
+      const potentialRevenue = e.amount ? money(e.amount, true) : null;
+      observations.push({
+        id,
+        kind: e.kind,
+        date: e.date,
+        name: name(e.name),
+        note: optional(e, 'note'),
+        lost,
+        quantity,
+        potentialRevenue,
+      });
+      break;
+    }
+    case 'decision':
+    case 'outcome':
+    case 'supplierNote':
+      observations.push({
+        id,
+        kind: e.kind,
+        date: e.date,
+        name: name(e.name),
+        note: optional(e, 'note'),
+      });
+      break;
+  }
+  if (product && (product.weight !== openingWeight || product.cost !== openingCost)) {
+    if (product.weight > 0 && openingWeight === 0) product.stockedSince = e.date;
+    const day = dayNumber(e.date),
+      prior = stockDays.get(productName) ?? { first: day, last: day, area: 0n };
+    prior.area += BigInt(openingCost) * (day - prior.last);
+    prior.last = day;
+    stockDays.set(productName, prior);
+    movements.push({
+      id,
+      date: e.date,
+      product: productName,
+      kind: e.kind,
+      weightChange: product.weight - openingWeight,
+      costChange: product.cost - openingCost,
+      weight: product.weight,
+      cost: product.cost,
+    });
+  }
+  const entry = finishEntry();
+  if (entry) {
+    journal.push(entry);
+    for (const line of entry.lines) {
+      const delta = line.debit - line.credit;
+      if (line.group === 'Cash') {
+        const a = accounts.get(line.name);
+        if (a?.statementPeriod === period) {
+          delete a.statementPeriod;
+          m.statementMatched--;
+        }
+      }
+      if (line.group === 'Cash' && line.domain === 'business')
+        tracked.businessCash = add(tracked.businessCash, delta);
+      if (line.group === 'Debt') tracked.debt = add(tracked.debt, -delta);
+      if (line.group === 'Receivable') tracked.receivables = add(tracked.receivables, delta);
+      if (line.group === 'Inventory') tracked.inventory = add(tracked.inventory, delta);
+    }
+  }
+  if (m.statementMatched !== undefined && monthEnd()) m.statementAccounts = books.accountCount;
+}
+export const MAX_GROUPED_CORRECTIONS = 8;
+export function correctionEdits(event) {
+  if (event.kind !== 'correct' && event.kind !== 'correctGroup') return null;
+  const group = event.kind === 'correctGroup';
+  const edits = group ? event.edits : [event];
+  check(Array.isArray(edits) && edits.length >= (group ? 2 : 1) &&
+    edits.length <= MAX_GROUPED_CORRECTIONS, 'Choose two to eight corrections.');
+  const targets = new Set();
+  for (const edit of edits) {
+    check(edit && typeof edit.target === 'string' && edit.target.length > 0 &&
+      !targets.has(edit.target), 'Choose distinct original activities.');
+    check(edit.replacement === null ||
+      (edit.replacement && !Array.isArray(edit.replacement) && kinds.includes(edit.replacement.kind)),
+      'Invalid replacement.');
+    if (group)
+      check(typeof edit.reason === 'string' && edit.reason.trim() && edit.reason.length <= 500,
+        'Enter a reason for each correction.');
+    targets.add(edit.target);
+  }
+  return edits;
+}
+export function effectiveEvent(raw, originalId) {
+  const edits = correctionEdits(raw);
+  if (!edits) return raw;
+  const edit = edits.find(e => e.target === originalId);
+  check(edit, 'Correction does not reference the indexed activity.');
+  return edit.replacement;
+}
+
+export function replay(rows, today) {
+  check(validDate(today), 'Invalid as-of date.');
+  const originals = new Map(),
+    revisions = new Map(),
+    revisionSeq = new Map(),
+    changedMonths = new Map(),
+    closures = new Map();
+  const touched = (event, seq) => {
+    const period = financialMonth(event);
+    if (period) changedMonths.set(period, seq);
+  };
+  for (const row of rows) {
+    const e = row.event;
+    check(e && typeof e === 'object' && !Array.isArray(e), 'Invalid event.');
+    const edits = correctionEdits(e);
+    if (edits) {
+      for (const { target, replacement } of edits) {
+        check(originals.has(target), 'Correction target does not exist.');
+        const old = revisions.has(target) ? revisions.get(target) : originals.get(target).event;
+        touched(old, row.seq);
+        touched(replacement, row.seq);
+        revisions.set(target, replacement);
+        revisionSeq.set(target, row.seq);
+      }
+    } else {
+      check(kinds.includes(e.kind), 'Unknown activity.');
+      originals.set(row.id, row);
+      touched(e, row.seq);
+    }
+  }
+  const active = [];
+  for (const row of originals.values()) {
+    if (!revisions.has(row.id)) active.push(row);
+    else if (revisions.get(row.id) !== null) active.push({ ...row, event: revisions.get(row.id) });
+  }
+  originals.clear();
+  revisions.clear();
+  for (const r of active)
+    check(
+      validDate(r.event.date) && r.event.date <= today,
+      'Activity date must be valid and not in the future.',
+    );
+  active.sort((a, b) => a.event.date.localeCompare(b.event.date) || a.seq - b.seq);
+  const books = newBooks();
+  for (const row of active) applyRow(books, row, today);
+  return reportBooks(books, today, { active, revisionSeq, closures, changedMonths });
+}
+export const monthSummary = (x) => ({
+  ...x,
+  grossProfit: add(x.revenue, -x.cogs),
+  netProfit: add(add(add(x.revenue, -x.cogs), -x.expenses), x.assetGain ?? 0),
+  profitPerHour: hourly(add(x.revenue - x.cogs - x.expenses, x.assetGain ?? 0), x.minutes),
+});
+export function productMetric(product, period, today) {
+  const x = product;
+  const metric = {
+    name: x.name,
+    grossProfit: x.revenue - x.cogs,
+    grossMargin: x.revenue > 0 ? (x.revenue - x.cogs) / x.revenue : null,
+    returnOnSoldCost: x.cogs > 0 ? (x.revenue - x.cogs) / x.cogs : null,
+    costPerGram: x.weight > 0 ? x.cost / (x.weight / 1e9) : null,
+  };
+  const end = dayNumber(today) + 1n;
+  const area = period ? period.area + BigInt(product.cost) * (end - period.last) : 0n;
+  metric.turnover = area > 0n ? Number(BigInt(product.cogs) * (end - period.first)) / Number(area) : null;
+  metric.turnoverDays = period ? Number(end - period.first) : null;
+  metric.realizedPricePerGram = product.sold > 0 ? product.revenue / (product.sold / 1e9) : null;
+  return metric;
+}
+export function stockRiskDate(p) {
+  if (!(p?.weight > 0)) return null;
+  return [p.lastSale, p.stockedSince].filter(Boolean).sort().at(-1) ?? null;
+}
+export function stockRiskInsight(p, today) {
+  const date = stockRiskDate(p);
+  return date && Date.parse(today) - Date.parse(date) >= 30 * 86400000
+    ? {kind: 'inventory', text: p.name + ': no recorded sale for at least 30 days of current stock; review demand.'}
+    : null;
+}
+export function reportBooks(
+  books,
+  today,
+  {
+    active = [],
+    revisionSeq = new Map(),
+    closures = new Map(),
+    changedMonths = new Map(),
+    history,
+    totals,
+    approved,
+    customerStats,
+  } = {},
+) {
+  const {
+    accounts,
+    products,
+    debts,
+    receivables,
+    payables,
+    sales,
+    customers,
+    assets,
+    months,
+    observations,
+    orders,
+    journal,
+    batches,
+    movements,
+    stockDays,
+    feedback,
+    decisions,
+    methods,
+    suppliers,
+    tracked,
+    settings,
+    firstDate,
+    delivery,
+    pickup,
+  } = books;
+  const a = [...accounts.values()],
+    p = [...products.values()],
+    d = [...debts.values()],
+    r = [...receivables.values()],
+    ap = [...payables.values()],
+    av = [...assets.values()];
+  const personalCash = totals
+      ? (totals.personalCash ?? 0)
+      : sum(
+          a.filter((x) => x.domain === 'personal'),
+          (x) => x.balance,
+        ),
+    businessCash = totals
+      ? (totals.businessCash ?? 0)
+      : sum(
+          a.filter((x) => x.domain === 'business'),
+          (x) => x.balance,
+        );
+  const personalDebt = totals
+      ? (totals.personalDebt ?? 0)
+      : sum(
+          d.filter((x) => x.domain === 'personal'),
+          (x) => x.balance,
+        ),
+    businessDebt = totals
+      ? (totals.businessDebt ?? 0)
+      : sum(
+          d.filter((x) => x.domain === 'business'),
+          (x) => x.balance,
+        );
+  const inventory = totals ? tracked.inventory : sum(p, (x) => x.cost),
+    ar = totals ? add(totals.businessAR, totals.personalAR) : sum(r, (x) => x.balance),
+    personalReceivables =
+      totals?.personalAR ??
+      sum(
+        r.filter((x) => x.domain === 'personal'),
+        (x) => x.balance,
+      ),
+    businessReceivables = ar - personalReceivables,
+    personalAssets = totals
+      ? (totals.personalAssets ?? 0)
+      : sum(
+          av.filter((x) => x.domain === 'personal'),
+          (x) => x.value,
+        ),
+    businessAssets = totals
+      ? (totals.businessAssets ?? 0)
+      : sum(
+          av.filter((x) => x.domain === 'business'),
+          (x) => x.value,
+        );
+  const personalPayables =
+      totals?.personalAP ??
+      sum(
+        ap.filter((x) => x.domain === 'personal'),
+        (x) => x.balance,
+      ),
+    businessPayables =
+      totals?.businessAP ??
+      sum(
+        ap.filter((x) => x.domain === 'business'),
+        (x) => x.balance,
+      );
+  const personalWorth = add(
+      add(add(personalCash, personalAssets), personalReceivables),
+      -add(personalDebt, personalPayables),
+    ),
+    businessEquity = add(
+      add(add(businessCash, inventory), businessReceivables),
+      add(businessAssets, -add(businessDebt, businessPayables)),
+    );
+  const monthly = [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).map(monthSummary);
+  const lastSix = Array.from({ length: 6 }, (_, i) => {
+    const date = new Date(today + 'T00:00:00Z');
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() - 6 + i);
+    return date.toISOString().slice(0, 7);
+  });
+  // No employment income, interest or speculative estimates. A conservative indicator,
+  // not an exit-readiness assessment. Incomplete months cannot qualify.
+  for (const r of active)
+    if (r.event.kind === 'monthClose') {
+      const approval = revisionSeq.get(r.id) ?? r.seq;
+      closures.set(r.event.period, Math.max(closures.get(r.event.period) ?? 0, approval));
+    }
+  const closedMonths =
+    approved ??
+    [...closures]
+      .filter(([k, seq]) => ![...changedMonths].some(([period, changed]) => period <= k && changed >= seq))
+      .map(([k]) => k)
+      .sort();
+  const verifiedMonths = closedMonths.filter((k) => hasVerifiedCashStatements(months.get(k)));
+  const qualifying =
+    settings &&
+    firstDate &&
+    lastSix.every((k) => verifiedMonths.includes(k) && monthly.some((m) => m.month === k));
+  const sustainable = qualifying
+    ? Math.max(
+        0,
+        Math.min(
+          ...lastSix.map((k) => {
+            const m = monthly.find((x) => x.month === k);
+            return (
+              Math.min(m.netProfit - Math.max(0, m.assetGain ?? 0), m.businessCashFlow) -
+              m.debtRepaid -
+              settings.monthlyTax -
+              settings.monthlyWorkingCapital
+            );
+          }),
+          businessCash - settings.businessReserve - businessPayables,
+        ),
+      )
+    : null;
+  const deployable = settings
+    ? Math.max(
+        0,
+        businessCash -
+          settings.businessReserve -
+          settings.monthlyTax -
+          businessPayables -
+          settings.monthlyWorkingCapital,
+      )
+    : null;
+  const debt = add(personalDebt, businessDebt),
+    originalDebt = totals ? (totals.originalDebt ?? 0) : sum(d, (x) => x.original);
+  const insights = [];
+  if (!settings)
+    insights.push({
+      kind: 'data',
+      text: 'Set reserve and monthly provision assumptions before allocating capital.',
+    });
+  if (!(totals ? totals.businessAccounts : a.some((x) => x.domain === 'business')))
+    insights.push({ kind: 'data', text: 'Add a named business cash account and opening balance.' });
+  if (debt > 0)
+    insights.push({
+      kind: 'debt',
+      text: 'Review recorded debt and available surplus before making a repayment.',
+    });
+  if (settings && businessCash < settings.businessReserve)
+    insights.push({ kind: 'risk', text: 'Business cash is below your stated reserve.' });
+  const inventoryRisks = p.map(x => stockRiskInsight(x, today)).filter(Boolean);
+  for (const risk of inventoryRisks) insights.push(risk);
+  if (sustainable === null)
+    insights.push({
+      kind: 'data',
+      text: 'Sustainable income not established: requires six months with recorded cash statement reconciliation, close attestations and reserve assumptions.',
+    });
+  const customerRows = [...customers.values()],
+    totalRevenue = totals ? (totals.revenue ?? 0) : sum(p, (x) => x.revenue),
+    returning = customerRows.filter((x) => x.sales > 1).length;
+  const analytics = {
+    knownCustomers: customerRows.length,
+    returningCustomers: returning,
+    repeatCustomerRate: customerRows.length ? returning / customerRows.length : null,
+    identifiedRevenue: sum(customerRows, (x) => x.revenue),
+    totalRevenue,
+    largestCustomerRevenueShare:
+      totalRevenue > 0 && customerRows.length
+        ? customerRows.reduce((max, x) => Math.max(max, x.revenue), 0) / totalRevenue
+        : null,
+    products: p.map((x) => productMetric(x, stockDays.get(x.name), today)),
+    distribution: Object.entries(methods).map(([method, x]) => ({
+      method,
+      ...x,
+      contribution: x.revenue - x.cogs - x.cost,
+      profitPerHour: x.unmeasuredTime ? null : hourly(x.revenue - x.cogs - x.cost, x.minutes),
+    })),
+  };
+  if (customerStats) Object.assign(analytics, customerStats);
+  if (analytics.largestCustomerRevenueShare !== null && analytics.largestCustomerRevenueShare > 0.5)
+    insights.push({
+      kind: 'concentration',
+      text: 'A named customer accounts for over half of recorded net sales revenue; review concentration risk.',
+    });
+  const feedbackRows = [...feedback.values()];
+  const customerExperience = {
+    recorded: feedbackRows.length,
+    positive: feedbackRows.filter((x) => x.type === 'positive').length,
+    requests: feedbackRows.filter((x) => x.type === 'request').length,
+    openIssues: feedbackRows.filter((x) => x.type === 'issue' && !x.resolved).length,
+    resolvedIssues: feedbackRows.filter((x) => x.resolved).length,
+    feedback: feedbackRows,
+  };
+  if (totals)
+    Object.assign(customerExperience, {
+      recorded: totals.feedback ?? 0,
+      positive: totals.positive ?? 0,
+      requests: totals.request ?? 0,
+      openIssues: (totals.issue ?? 0) - (totals.resolved ?? 0),
+      resolvedIssues: totals.resolved ?? 0,
+    });
+  if (customerExperience.openIssues)
+    insights.unshift({
+      kind: 'customer',
+      text:
+        customerExperience.openIssues +
+        ' recorded customer issue(s) remain unresolved. Review service issues before prioritizing expansion.',
+    });
+  const levels = [240000, 300000, 350000].map((target) => ({
+    target,
+    progress: sustainable === null ? null : Math.min(1, sustainable / target),
+    achieved: sustainable !== null && sustainable >= target,
+  }));
+  const result = {
+    journal,
+    batches,
+    movements,
+    decisions: [...decisions.values()],
+    accounts: a,
+    products: p,
+    debts: d,
+    receivables: r,
+    payables: ap,
+    sales: [...sales.values()],
+    closedMonths,
+    verifiedMonths,
+    analytics,
+    customerExperience,
+    suppliers: [...suppliers.values()],
+    customers: [...customers.values()],
+    assets: av,
+    orders: [...orders.values()],
+    observations,
+    monthly,
+    settings,
+    summary: {
+      personalCash,
+      businessCash,
+      personalDebt,
+      businessDebt,
+      personalPayables,
+      businessPayables,
+      inventory,
+      receivables: ar,
+      personalReceivables,
+      businessReceivables,
+      personalAssets,
+      businessAssets,
+      personalWorth,
+      businessEquity,
+      netWorth: add(personalWorth, businessEquity),
+      debt,
+      originalDebt,
+      deployable,
+      sustainable,
+      delivery,
+      pickup,
+      personalRunway: settings?.monthlyPersonalExpenses
+        ? personalCash / settings.monthlyPersonalExpenses
+        : null,
+      businessRunway: settings?.monthlyBusinessExpenses
+        ? businessCash / settings.monthlyBusinessExpenses
+        : null,
+    },
+    levels,
+    insights,
+    stockRiskCount: totals ? null : inventoryRisks.length,
+  };
+  result.achievements =
+    history ??
+    progressHistory(
+      active,
+      journal,
+      new Map(verifiedMonths.map((k) => [k, closures.get(k)])),
+      monthly,
+      today,
+      revisionSeq,
+    );
+  result.forecast = forecast(result, today);
+  result.allocation = capitalPlan(
+    result,
+    today,
+    totals ? (totals.drawMonth === today.slice(0, 7) ? totals.draw : 0) : undefined,
+  );
+  result.strategy = strategyState(result, totals?.demand);
+  return result;
+}
+export function simulate(
+  state,
+  {
+    months,
+    monthlySurplus,
+    repayment,
+    reinvestment,
+    reserves,
+    personalIncome = '0',
+    monthlyShock = '0',
+    oneTimeShock = '0',
+  },
+) {
+  const n = Number(months);
+  check(Number.isInteger(n) && n >= 1 && n <= 36, 'Choose 1–36 months.');
+  const surplus = money(monthlySurplus, true),
+    repay = money(repayment, true),
+    invest = money(reinvestment, true),
+    reserve = money(reserves, true),
+    income = money(personalIncome, true);
+  check(state.summary.deployable !== null, 'Set capital provisions first.');
+  check(
+    repay + invest + reserve + income <= state.summary.deployable,
+    'Allocation exceeds deployable business capital.',
+  );
+  check(repay <= state.summary.businessDebt, 'Repayment exceeds business debt.');
+  const shock = money(monthlyShock, true),
+    one = money(oneTimeShock, true),
+    base = state.summary.businessCash - repay - invest - reserve - income;
+  const stressStart = int(base - one),
+    stressMonthly = int(surplus - shock),
+    stressEnd = int(stressStart + stressMonthly * n);
+  const firstShortfall =
+    stressStart < 0
+      ? 0
+      : stressMonthly < 0 && stressEnd < 0
+        ? Math.floor(stressStart / -stressMonthly) + 1
+        : null;
+  return {
+    assumptions: {
+      months: n,
+      monthlySurplus: surplus,
+      repayment: repay,
+      reinvestment: invest,
+      reserves: reserve,
+      personalIncome: income,
+      monthlyShock: shock,
+      oneTimeShock: one,
+    },
+    remainingBusinessDebt: state.summary.businessDebt - repay,
+    scenarios: [0.5, 1, 1.5].map((f, i) => ({
+      name: ['Conservative', 'Baseline', 'Optimistic'][i],
+      factor: f,
+      endingUnallocatedCash: int(base + Math.round(surplus * f) * n),
+    })),
+    stress: {
+      endingUnallocatedCash: stressEnd,
+      firstShortfallMonth: firstShortfall,
+      reserveFloorBreached: Math.min(stressStart, stressEnd) + reserve < state.settings.businessReserve,
+    },
+    alternatives: {
+      retainAllEndingCash: int(state.summary.businessCash + surplus * n),
+      selectedEndingCash: int(base + surplus * n),
+      cashCommitted: repay + invest + reserve + income,
+      personalCashAfterDraw: add(state.summary.personalCash, income),
+    },
+    note: 'Illustrative retained cash only; reserves remain owned, reinvestment returns are not assumed. Stress uses your entered monthly reduction and one-time cost, not a prediction.',
+  };
+}
