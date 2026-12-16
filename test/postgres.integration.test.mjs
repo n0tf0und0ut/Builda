@@ -17,7 +17,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     assert.equal(duplicate.duplicate, true);
 
     await store.append(owner, { kind: 'product', date: '2026-12-16', name: 'Flower' }, { requestKey: 'product-1' });
-    await store.append(owner, { kind: 'customer', date: '2026-12-16', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
+    await store.append(owner, { kind: 'customer', date: '2026-12-16', customerId: 'customer-jordan', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
     await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', quantity: '10', unit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
     await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '2', unit: 'g', amount: '40.00', received: '40.00', method: 'pickup', account: 'Business Cash', customer: 'Jordan' }, { requestKey: 'sale-1' });
 
