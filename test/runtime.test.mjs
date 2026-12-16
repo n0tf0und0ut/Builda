@@ -53,7 +53,7 @@ test('30-day stock review does not create arbitrary markdown prices or buy quant
   assert.match(recs[0].priceGuidance, /Insufficient realized price/);
   const replenishment = replenishmentAssessment(state);
   assert.equal(replenishment[0].recommendation, 'DO NOT REORDER: no recent demand is recorded');
-  assert.ok(replenishment[0].missingInputs.includes('supplier lead time'));
+  assert.ok(replenishment[0].missingInputs.includes('supplier lead time (optional; improves reorder timing)'));
 });
 
 test('Telegram update handler rejects non-owner and non-private contexts', async () => {
@@ -75,4 +75,15 @@ test('30-day age is evaluated privately and is not emitted as a legacy stock ale
   ], '2026-12-16');
   assert.equal(state.insights.some((x) => x.kind === 'inventory'), false);
   assert.equal(businessRecommendations(state, '2026-12-16')[0].action, 'HOLD; PAUSE REORDERING');
+});
+
+
+test('new sale commands reject partial customer payments before ledger append', async () => {
+  const calls = [];
+  const store = { append: async (...args) => { calls.push(args); return { duplicate: false, seq: 1 }; } };
+  const ctx = { store, ownerId: '42', updateId: 123, today: '2026-12-16' };
+  await assert.rejects(executeText('/sale Flower | 3.5 | g | 100.00 | 99.99 | pickup | Cash | Jane', ctx), /paid in full|Partial payments are not accepted/);
+  assert.equal(calls.length, 0);
+  await executeText('/sale Flower | 3.5 | g | 100.00 | 100.00 | pickup | Cash | Jane', ctx);
+  assert.equal(calls.length, 1);
 });
