@@ -2,6 +2,12 @@
 
 Private Telegram-native business bookkeeping, inventory analysis and decision support.
 
+## Business quality assessment
+
+Builda's product direction is to assess the quality and durability of the business behind its financial results—not merely report transactions. The framework covers economic performance, customer economics, operational efficiency, financial resilience, and competitive position. It defines evidence, assumptions, uncertainty, downside analysis, owner approval, and outcome review requirements for recommendations.
+
+See [Business Quality Assessment](docs/BUSINESS_QUALITY_ASSESSMENT.md) for the full product requirements. This is a target specification, not a claim that every assessment capability is implemented today.
+
 Builda keeps a replayable, encrypted business ledger and turns recorded activity into financial reports and owner-only recommendations. It is a standalone Node.js application backed by PostgreSQL. It does not use the Bus Stop worker, Cloudflare D1, a website dashboard, or a Telegram Mini App.
 
 ## Current implementation
