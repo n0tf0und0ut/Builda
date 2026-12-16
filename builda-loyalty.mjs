@@ -42,12 +42,15 @@ export function rewardReview(state, today) {
   const sustainable = state.summary?.sustainable ?? null;
   const businessCash = state.summary?.businessCash ?? null;
   const reserve = state.settings?.businessReserve ?? null;
+  const monthlyTaxProvision = state.settings?.monthlyTax ?? 0;
+  const workingCapitalProvision = state.settings?.monthlyWorkingCapital ?? 0;
   const issuedCreditLiability = state.summary?.customerCreditLiability ?? 0;
   const pendingRewardPayable = state.summary?.loyaltyRewardPayable ?? 0;
   const businessPayables = state.summary?.businessPayables ?? 0;
   const businessDebt = state.summary?.businessDebt ?? 0;
   const cashHeadroom = businessCash === null || reserve === null
-    ? null : Math.max(0, businessCash - reserve - issuedCreditLiability - pendingRewardPayable - businessPayables);
+    ? null : Math.max(0, businessCash - reserve - monthlyTaxProvision - workingCapitalProvision -
+      issuedCreditLiability - pendingRewardPayable - businessPayables);
   const unvaluedEntitlements = (state.loyaltyEntitlements ?? []).filter(
     (e) => e.status === 'unissued' && !e.accrued,
   ).length;
@@ -101,7 +104,9 @@ export function rewardReview(state, today) {
   if (!fairness.uniformRewardValue || !fairness.uniformStampTreatment || fairness.exceptions > 0)
     missing.push('resolve loyalty fairness or correction exceptions');
   const approvalCeiling = missing.length ? null : recommendedMaximum;
-  const monthly = [...(state.monthly ?? [])].sort((a, b) => a.month.localeCompare(b.month)).slice(-3);
+  const verifiedSet = new Set(state.verifiedMonths ?? []);
+  const monthly = [...(state.monthly ?? [])].filter((m) => verifiedSet.has(m.month))
+    .sort((a, b) => a.month.localeCompare(b.month)).slice(-3);
   const trendPerMonth = monthly.length >= 3 ? (monthly[2].netProfit - monthly[0].netProfit) / 2 : null;
   const candidateMonthlyAccrual = candidate * avgMonthlyOrders / 10;
   const sustainableAfterReward = sustainable === null ? null : sustainable - candidateMonthlyAccrual;
@@ -129,6 +134,8 @@ export function rewardReview(state, today) {
     pendingRewardPayable,
     businessPayables,
     businessDebt,
+    monthlyTaxProvision,
+    workingCapitalProvision,
     unvaluedEntitlements,
     currentRewardValue: state.rewardValue ?? null,
     candidateMonthlyAccrual,
@@ -139,6 +146,6 @@ export function rewardReview(state, today) {
           'Approved value remains within the current evidence-based ceiling',
     fairness,
     missing,
-    note: 'The ceiling is the minimum of the lower-quartile realized gross profit, income headroom above the $2,400 milestone, and conservative cash headroom after reserves, open payables and recorded customer-credit liabilities. Sensitivity scenarios use observed qualifying-order frequency; they are not forecasts. Outstanding debt is shown, but debt due dates and scheduled payments are not recorded, so debt-service timing and unrecorded overhead remain uncertainties. Owner approval is required.',
+    note: 'The ceiling is the minimum of the lower-quartile realized gross profit, income headroom above the $2,400 milestone, and conservative cash headroom after operating reserve, tax and working-capital provisions, open payables and recorded customer-credit liabilities. Sensitivity scenarios use observed qualifying-order frequency; they are not forecasts. Trend estimates use verified months only. Outstanding debt is shown, but debt due dates and scheduled payments are not recorded, so debt-service timing and unrecorded overhead remain uncertainties. Owner approval is required.',
   };
 }
