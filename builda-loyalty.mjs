@@ -96,11 +96,14 @@ export function rewardReview(state, today) {
   };
   const monthly = [...(state.monthly ?? [])].sort((a, b) => a.month.localeCompare(b.month)).slice(-3);
   const trendPerMonth = monthly.length >= 3 ? (monthly[2].netProfit - monthly[0].netProfit) / 2 : null;
+  const candidateMonthlyAccrual = candidate * avgMonthlyOrders / 10;
+  const sustainableAfterReward = sustainable === null ? null : sustainable - candidateMonthlyAccrual;
   const milestoneTiming = [240000, 300000, 350000].map((target) => ({
     target,
-    estimatedMonthsAtObservedTrend: sustainable === null || sustainable >= target || trendPerMonth === null || trendPerMonth <= 0
-      ? (sustainable !== null && sustainable >= target ? 0 : null)
-      : Math.ceil((target - sustainable) / trendPerMonth),
+    sustainableAfterReward,
+    estimatedMonthsAtObservedTrend: sustainableAfterReward === null || sustainableAfterReward >= target || trendPerMonth === null || trendPerMonth <= 0
+      ? (sustainableAfterReward !== null && sustainableAfterReward >= target ? 0 : null)
+      : Math.ceil((target - sustainableAfterReward) / trendPerMonth),
   }));
   return {
     qualifyingOrders: qualifying.length,
@@ -121,6 +124,8 @@ export function rewardReview(state, today) {
     businessDebt,
     unvaluedEntitlements,
     currentRewardValue: state.rewardValue ?? null,
+    candidateMonthlyAccrual,
+    sustainableAfterReward,
     monitoringStatus: state.rewardValue === null ? 'Not activated' :
       recommendedMaximum === null ? 'Insufficient evidence to assess the approved value' :
         state.rewardValue > recommendedMaximum ? 'Approved value now exceeds the evidence-based ceiling; review prospectively without changing earned rewards' :
