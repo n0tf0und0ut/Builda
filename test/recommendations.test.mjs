@@ -19,9 +19,9 @@ function sampleState() {
 }
 
 test('30-day stock evaluation compares price scenarios without auto-markdown or invented demand lift', () => {
-  const stock = businessRecommendations(sampleState(), '2026-12-01').find((item) => item.type === 'stock_disposition');
+  const stock = businessRecommendations(sampleState(), '2026-12-15').find((item) => item.type === 'stock_disposition');
   assert.ok(stock);
-  assert.equal(stock.daysSinceActivity, 16);
+  assert.equal(stock.daysSinceActivity, 30);
   assert.equal(stock.automaticAction, false);
   assert.deepEqual(stock.priceScenarios.map((item) => item.discountPercent), [0, 10, 20]);
   assert.match(stock.priceGuidance, /no demand lift/);
