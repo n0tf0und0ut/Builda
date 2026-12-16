@@ -21,6 +21,7 @@ export function beginEntry(event, id, books, month) {
     watch('Cash', accounts, key, 'balance', 1);
   }
   const sale = sales.get(e.sale);
+  const credit = books.credits.get(e.creditId);
   watch('Inventory', products, e.product ?? sale?.product, 'cost', 1, 'business');
   watch('Receivable', receivables, e.sale ?? id, 'balance', 1, 'business');
   watch('Payable', payables, e.payable ?? id, 'balance', -1);
@@ -43,8 +44,9 @@ export function beginEntry(event, id, books, month) {
       'Expense',
       (typeof e.category === 'string' && e.category.trim()) ||
         (e.kind === 'sale' ? 'Distribution' :
-          e.kind === 'creditIssue' ? 'Goodwill customer credit' :
-            ['rewardValueApproved', 'orderClose'].includes(e.kind) ? 'Loyalty rewards' : 'Inventory loss'),
+          e.kind === 'creditIssue' && e.creditType === 'goodwill' ? 'Goodwill customer credit' :
+            e.kind === 'creditAdjustment' && credit?.type === 'goodwill' ? 'Goodwill customer credit adjustment' :
+              ['rewardValueApproved', 'orderClose', 'rewardIssue'].includes(e.kind) ? 'Loyalty rewards' : 'Inventory loss'),
       month.expenses - prior.expenses,
     );
     if (e.kind === 'expense' && accounts.get(e.account.trim()).domain === 'personal') {
