@@ -180,6 +180,7 @@ export function newBooks() {
     creditApplications = new Map(),
     loyaltyOrders = new Map(),
     loyaltyEntitlements = new Map(),
+    loyaltyStamps = new Map(),
     assets = new Map(),
     months = new Map(),
     observations = [],
@@ -213,7 +214,9 @@ export function newBooks() {
     creditApplications,
     loyaltyOrders,
     loyaltyEntitlements,
+    loyaltyStamps,
     customerCreditLiability: 0,
+    loyaltyRewardPayable: 0,
     rewardValue: null,
     assets,
     months,
@@ -292,12 +295,16 @@ export function applyRow(books, { event: e, id }, today) {
   const finishEntry = beginEntry(e, id, books, m);
   const closeLoyaltyOrder = (order) => {
     check(order && !order.closed, 'Order does not exist or is already closed.');
+    check(order.settled === true, 'A loyalty order must be fully settled before it can be closed.');
     order.closed = true;
     order.closedDate = e.date;
     if (!order.customerId || order.amount < 10000) return;
     const cust = customers.get(books.customerIds.get(order.customerId));
     check(cust, 'Loyalty customer identity is missing.');
     cust.stamps = (cust.stamps ?? 0) + 1;
+    order.stampsAwarded = true;
+    books.loyaltyStamps.set(order.id, { orderId: order.id, customer: cust.name, customerId: cust.id,
+      amount: order.amount, date: e.date, sourceOrderId: order.id });
     while (cust.stamps >= 10) {
       cust.stamps -= 10;
       cust.rewardsEarned = (cust.rewardsEarned ?? 0) + 1;
@@ -307,7 +314,7 @@ export function applyRow(books, { event: e, id }, today) {
       if (books.rewardValue !== null) {
         entitlement.value = books.rewardValue;
         entitlement.accrued = true;
-        books.customerCreditLiability = add(books.customerCreditLiability, books.rewardValue);
+        books.loyaltyRewardPayable = add(books.loyaltyRewardPayable, books.rewardValue);
         m.expenses = add(m.expenses, books.rewardValue);
       }
       books.loyaltyEntitlements.set(entitlementId, entitlement);
@@ -440,7 +447,7 @@ export function applyRow(books, { event: e, id }, today) {
       check(!creditApplied || (cust && creditId), 'A customer and one credit ID are required to apply credit.');
       check(!creditId || creditApplied > 0, 'Credit ID supplied without a credit amount.');
       const order = books.loyaltyOrders.get(orderId) || { id: orderId, customer: cust?.name || '', customerId: cust?.id || null,
-        amount: 0, creditId: null, creditApplied: 0, closed: false, stampsAwarded: false };
+        amount: 0, creditId: null, creditApplied: 0, closed: false, settled: true, saleIds: [], stampsAwarded: false };
       check(!order.closed, 'This order is already closed.');
       check(order.customerId === (cust?.id || null), 'All sale lines in an order must belong to the same customer.');
       const orderTotal = add(order.amount, c);
@@ -462,6 +469,7 @@ export function applyRow(books, { event: e, id }, today) {
         books.creditApplications.set(id, { id, creditId, customerId: cust.id, orderId, amount: creditApplied });
       }
       order.amount = orderTotal;
+      order.settled = order.settled !== false && paid + creditApplied === c;
       books.loyaltyOrders.set(orderId, order);
       const cost = fraction(p.cost, q, p.weight);
       p.cost -= cost;
@@ -505,7 +513,9 @@ export function applyRow(books, { event: e, id }, today) {
         id, date: e.date, product: p.name, customer: cust?.name || '', customerId: cust?.id || null,
         method: e.method, revenue: c, remainingRefund: c, remainingSaleCredit: c,
         quantity: q, remainingQuantity: q, cost, remainingCost: cost, orderId,
+        settled: paid + creditApplied === c,
       });
+      order.saleIds.push(id);
       if (e.closeOrder === true) closeLoyaltyOrder(order);
       if (e.method === 'delivery') books.delivery++;
       else books.pickup++;
@@ -627,7 +637,7 @@ export function applyRow(books, { event: e, id }, today) {
             accrued = add(accrued, amount);
           }
         }
-        books.customerCreditLiability = add(books.customerCreditLiability, accrued);
+        books.loyaltyRewardPayable = add(books.loyaltyRewardPayable, accrued);
         m.expenses = add(m.expenses, accrued);
       }
       break;
@@ -641,6 +651,8 @@ export function applyRow(books, { event: e, id }, today) {
       entitlement.status = 'issued';
       entitlement.issuedDate = e.date;
       entitlement.creditId = id;
+      books.loyaltyRewardPayable = add(books.loyaltyRewardPayable, -books.rewardValue);
+      books.customerCreditLiability = add(books.customerCreditLiability, books.rewardValue);
       books.credits.set(id, { id, customer: cust.name, customerId: cust.id, type: 'reward',
         entitlementId: entitlement.id, reason: 'Ten-stamp loyalty reward', original: books.rewardValue,
         remaining: books.rewardValue, issuedDate: e.date });
@@ -1132,7 +1144,7 @@ export function reportBooks(
     ),
     businessEquity = add(
       add(add(businessCash, inventory), businessReceivables),
-      add(businessAssets, -add(add(businessDebt, businessPayables), books.customerCreditLiability ?? 0)),
+      add(businessAssets, -add(add(add(businessDebt, businessPayables), books.customerCreditLiability ?? 0), books.loyaltyRewardPayable ?? 0)),
     );
   const monthly = [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).map(monthSummary);
   const lastSix = Array.from({ length: 6 }, (_, i) => {
@@ -1285,6 +1297,7 @@ export function reportBooks(
     creditApplications: [...books.creditApplications.values()],
     loyaltyOrders: [...books.loyaltyOrders.values()],
     loyaltyEntitlements: [...books.loyaltyEntitlements.values()],
+    loyaltyStamps: [...books.loyaltyStamps.values()],
     rewardValue: books.rewardValue,
     assets: av,
     orders: [...orders.values()],
@@ -1307,6 +1320,7 @@ export function reportBooks(
       personalWorth,
       businessEquity,
       customerCreditLiability: books.customerCreditLiability ?? 0,
+      loyaltyRewardPayable: books.loyaltyRewardPayable ?? 0,
       netWorth: add(personalWorth, businessEquity),
       debt,
       originalDebt,
