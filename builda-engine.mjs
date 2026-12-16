@@ -453,9 +453,10 @@ export function applyRow(books, { event: e, id }, today) {
       const cust = customer(e.customer, optional(e, 'customerId') || null);
       check(!creditApplied || (cust && creditId), 'A customer and one credit ID are required to apply credit.');
       check(!creditId || creditApplied > 0, 'Credit ID supplied without a credit amount.');
-      const order = books.loyaltyOrders.get(orderId) || { id: orderId, customer: cust?.name || '', customerId: cust?.id || null,
+      const order = books.loyaltyOrders.get(orderId) || { id: orderId, date: e.date, customer: cust?.name || '', customerId: cust?.id || null,
         amount: 0, creditId: null, creditApplied: 0, closed: false, settled: true, saleIds: [], stampsAwarded: false };
       check(!order.closed, 'This order is already closed.');
+      check(order.date === e.date, 'All sale lines in one order must use the same business date.');
       check(order.customerId === (cust?.id || null), 'All sale lines in an order must belong to the same customer.');
       const orderTotal = add(order.amount, c);
       if (creditApplied) {
