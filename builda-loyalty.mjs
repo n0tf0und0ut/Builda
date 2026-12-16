@@ -18,20 +18,24 @@ export function rewardReview(state, today) {
   const grossProfitByOrder = new Map();
   for (const sale of state.sales ?? []) {
     if (!sale.orderId) continue;
-    const row = grossProfitByOrder.get(sale.orderId) ?? { revenue: 0, cogs: 0, saleCredits: 0 };
+    const row = grossProfitByOrder.get(sale.orderId) ?? { revenue: 0, cogs: 0, variableCost: 0, saleCredits: 0 };
     row.revenue += sale.revenue;
     row.cogs += sale.cost;
+    row.variableCost += sale.distributionCost ?? 0;
     grossProfitByOrder.set(sale.orderId, row);
   }
+  const adjustmentsByCredit = new Map();
+  for (const adjustment of state.creditAdjustments ?? [])
+    adjustmentsByCredit.set(adjustment.creditId, (adjustmentsByCredit.get(adjustment.creditId) ?? 0) + adjustment.amount);
   for (const credit of state.customerCredits ?? []) {
     if (credit.type !== 'sale' || !credit.sourceSale) continue;
     const source = (state.sales ?? []).find((sale) => sale.id === credit.sourceSale);
     if (source?.orderId && grossProfitByOrder.has(source.orderId))
-      grossProfitByOrder.get(source.orderId).saleCredits += credit.original;
+      grossProfitByOrder.get(source.orderId).saleCredits += credit.original - (adjustmentsByCredit.get(credit.id) ?? 0);
   }
   const grossProfits = qualifying.map((order) => {
-    const row = grossProfitByOrder.get(order.id) ?? { revenue: 0, cogs: 0, saleCredits: 0 };
-    return row.revenue - row.cogs - row.saleCredits;
+    const row = grossProfitByOrder.get(order.id) ?? { revenue: 0, cogs: 0, variableCost: 0, saleCredits: 0 };
+    return row.revenue - row.cogs - row.variableCost - row.saleCredits;
   }).sort((a, b) => a - b);
   const marginCeiling = grossProfits.length
     ? grossProfits[Math.floor((grossProfits.length - 1) * 0.25)] : null;
