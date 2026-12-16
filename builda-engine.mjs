@@ -1055,8 +1055,6 @@ export function reportBooks(
     });
   if (settings && businessCash < settings.businessReserve)
     insights.push({ kind: 'risk', text: 'Business cash is below your stated reserve.' });
-  const inventoryRisks = p.map(x => stockRiskInsight(x, today)).filter(Boolean);
-  for (const risk of inventoryRisks) insights.push(risk);
   if (sustainable === null)
     insights.push({
       kind: 'data',
@@ -1171,7 +1169,6 @@ export function reportBooks(
     },
     levels,
     insights,
-    stockRiskCount: totals ? null : inventoryRisks.length,
   };
   result.achievements =
     history ??
