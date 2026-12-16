@@ -4,7 +4,7 @@ import { ledgerKey, seal, unseal } from '../../builda-crypto.mjs';
 import { replay, dayAt, BuildaError, correctionEdits } from '../../builda-engine.mjs';
 
 function cents(value) {
-  if (typeof value !== 'string' || !/^\\d{1,9}(\\.\\d{1,2})?$/.test(value)) throw new BuildaError('Enter a valid USD amount.');
+  if (typeof value !== 'string' || !/^\d{1,9}(\.\d{1,2})?$/.test(value)) throw new BuildaError('Enter a valid USD amount.');
   const [whole, fraction = ''] = value.split('.');
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
