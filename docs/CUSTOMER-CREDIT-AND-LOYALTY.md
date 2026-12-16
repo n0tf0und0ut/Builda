@@ -1,6 +1,6 @@
 # Customer Credit and Loyalty Program Requirements
 
-**Status:** Approved product requirements; implementation not yet complete.  
+**Status:** Runtime implementation added; CI and staging acceptance are still required. The fixed reward amount remains owner-approved configuration, not a preselected value.  
 **Scope:** Builda's owner-operated, Telegram-first business system.
 
 This document consolidates the owner's customer-credit, loyalty, fairness, and profitability decisions. It is the source of truth for implementation and acceptance tests.
@@ -212,12 +212,32 @@ At minimum, automated tests must cover:
 
 ## 10. Implementation boundaries and open configuration
 
-This document approves the rules and design, not an assertion that the software already implements them.
+This document defines the governing rules. Runtime behavior is summarized in Section 11; production deployment and live Telegram acceptance remain separate release gates.
 
-Before enabling the loyalty program, implementation must still establish and test:
-- A stable `orderId` and explicit order-completion transition; line items aggregate to one eligible order total before one stamp is awarded.
-- The fixed dollar reward amount, calculated from actual business data and explicitly approved by the owner.
-- The exact eligible order-total definition: merchandise subtotal after discounts, before credit, excluding tax and delivery.
-- The correction policy for a qualifying sale that is corrected after its reward has already been redeemed. A redeemed reward is never silently clawed back; any resulting negative entitlement is a separately recorded owner-reviewed loyalty exception.
+Before enabling spendable reward credit:
+- The owner must review `/rewardreview` and explicitly approve a supported fixed amount using `/rewardvalue amount | reason`. No value is preselected by the software.
+- The owner must review all unacknowledged correction exceptions using `/loyalty` and acknowledge each with `/loyaltyadjust entitlement ID | reason`.
+- The live Telegram bot and PostgreSQL deployment must pass staging acceptance.
+
+The application does not model taxes or delivery charges as separate sale fields. The amount supplied to `/sale` is therefore the eligible merchandise subtotal after discounts and before customer credit; the owner must exclude tax and delivery charges when entering it. Supplier debt schedules are not currently date-scheduled, so reward review shows outstanding business debt and flags that repayment timing is unknown.
 
 No arbitrary reward amount, profitability percentage, expiration period, or customer-specific exception may be invented to fill these gaps.
+
+
+## 11. Runtime implementation
+
+The current branch implements the following replayable ledger behavior:
+
+- New customer records receive immutable internal IDs. Name matching uses Unicode normalization, whitespace folding and case folding to prevent duplicate identities created by display-name variations. Sales bind to the resolved customer ID.
+- New sales are rejected at the PostgreSQL ledger boundary unless cash received plus one customer-credit application equals the full sale amount. Legacy partial-sale events remain replayable for historical compatibility.
+- Each sale line is attached to one order ID. A single-line order closes automatically when no order ID is supplied. Multi-line orders share one order ID and are completed with `/orderclose` or by marking the final sale line `close order yes`. An order must be fully settled and named before it can earn one stamp.
+- Qualifying orders earn one stamp, regardless of order value above the threshold. Stamp records preserve order ID, customer ID, date and qualifying subtotal. Ten stamps convert to a permanent reward entitlement with rollover.
+- Sale-related and goodwill credits are immutable issuance events with per-customer balances. Sale-related issuance is tied to a fully settled source sale and is cumulatively capped at its original value. A credit application is tied to one credit ID, customer ID and sale line; it reduces the liability and is not counted as cash.
+- A credit adjustment is an explicit, reasoned event. Direct corrections to credit issuance, credit adjustment, reward issuance, reward-value approval and loyalty-exception events are rejected. Unused reward credit can be returned to pending payable only in full before redemption.
+- Earned but unpriced rewards are recorded as unvalued entitlements. Once a fixed amount is approved, outstanding unissued entitlements are accrued to a separate loyalty-reward payable and loyalty expense. Issuance reclassifies that payable to issued customer-credit liability without a second expense.
+- If a correction invalidates an order after its reward has already been issued, the reward credit is preserved, and an explicit unacknowledged loyalty exception is recorded. The owner must acknowledge it with `/loyaltyadjust`; replay does not silently claw back redeemed value.
+- Journal entries separately track issued customer-credit liability and pending loyalty-reward payable. Both are included in business equity. Goodwill credits debit expense; sale-related credits debit contra-revenue; applying credit debits the issued liability while the sale records full revenue and COGS.
+- `/rewardreview` uses the lower quartile of observed gross profit on qualifying orders, the last-three-month qualifying-order rate, sustainable-income headroom above the $2,400 milestone, configured reserve, available cash and recorded credit liabilities. It reports milestone ceilings, sensitivity to order volume and redemption rates, a trend-based time-to-milestone estimate, fairness checks and missing evidence. It is an evidence-based ceiling, not a forecast or automatic activation.
+- Telegram commands: `/creditissue`, `/creditadjust`, `/creditbalance`, `/orderclose`, `/loyalty`, `/rewardreview`, `/rewardvalue`, `/rewardissue`, and `/loyaltyadjust`.
+
+The engine remains deterministic and event-replayed. PostgreSQL stores the encrypted events; no additional mutable balance table is used. This keeps backup, restore and correction behavior on the same source of truth.
