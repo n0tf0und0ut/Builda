@@ -43,11 +43,12 @@ Builda must distinguish at least these credit types:
 - $100.00 qualifies; $99.99 does not.
 - Order size above the threshold does not increase stamps: one qualifying order = one stamp.
 - Ten stamps earn one reward-credit entitlement. Any remainder carries forward: 11 stamps = one reward plus one stamp; 20 stamps = two rewards.
-- Only a named customer can earn stamps.
+- Only a named customer can earn stamps, and the ledger must bind the program to an immutable internal `customerId`, not a free-form display name. Display names are not unique identifiers.
+- Customer identity matching must normalize whitespace and case for duplicate detection. Creating a second display-name variant must not create a second loyalty identity or reset a customer's stamps. Merging two real customer identities requires an explicit owner-approved, audited action; do not merge distinct people based only on similar names.
 - A sale must be fully settled to qualify. Customer credit used as a permitted tender counts toward settlement; an unpaid or partially settled sale does not qualify.
 - A single real-world order may contain multiple sale-line records, but all lines must share one stable `orderId` and collectively earn at most one stamp. A different event ID does not make the same order eligible for another stamp. The completed order's aggregate eligible total and settlement status determine qualification.
 - **Eligible order total** means the merchandise subtotal after item-level discounts and valid sale adjustments, before applying any customer credit or loyalty reward. Exclude taxes and delivery charges. This definition applies identically to every customer and every order. A $100.00 eligible merchandise total qualifies; $99.99 does not.
-- Use a stable `orderId` shared by every sale line belonging to the same real-world order. Aggregate eligible merchandise totals across all lines, then award at most one stamp when that order is marked complete and fully settled. Multiple sale events with the same `orderId` cannot earn multiple stamps. Retries must reuse the same order identity.
+- Use a globally unique, immutable `orderId` shared by every sale line belonging to the same real-world order, bound to exactly one `customerId`. Aggregate eligible merchandise totals across all lines, then award at most one stamp when that order is marked complete and fully settled. Multiple sale events with the same `orderId` cannot earn multiple stamps. Retries must reuse the same order identity.
 
 ### 3.2 Permanence, correction, and auditability
 
@@ -179,6 +180,7 @@ At minimum, automated tests must cover:
 - Credit-only or mixed-tender orders qualify only when fully settled and otherwise meet the same order rules.
 - Duplicate submissions, replay, and correction do not duplicate stamps.
 - Two distinct sale-line events with the same `orderId` aggregate to one order and earn at most one stamp.
+- Reusing an `orderId` for a different customer or attempting to create a second customer identity through name casing/spacing does not create additional stamps.
 - Voids/corrections recompute unredeemed entitlements; redeemed history is never silently erased.
 
 ### Credit and redemption
