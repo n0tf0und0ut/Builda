@@ -113,21 +113,22 @@ export function rewardReview(state, today) {
   if (sustainable === null) missing.push('six verified months and the sustainable-income calculation');
   if (marginCeiling === null || marginCeiling <= 0) missing.push('positive realized gross profit on qualifying orders');
   if (reserve === null) missing.push('configured business operating reserve');
+  const grossProfitRewardCeiling = marginCeiling === null ? null : Math.max(0, marginCeiling - 1);
   const incomeCeilings = [240000, 300000, 350000].map((target) => {
     const headroom = sustainable === null ? null : Math.max(0, sustainable - target);
     return {
       target,
       headroom,
-      maximum: headroom === null || avgMonthlyOrders <= 0 || marginCeiling === null
-        ? null : Math.max(0, Math.min(marginCeiling, Math.floor(headroom * 10 / avgMonthlyOrders))),
+      maximum: headroom === null || avgMonthlyOrders <= 0 || grossProfitRewardCeiling === null
+        ? null : Math.max(0, Math.min(grossProfitRewardCeiling, Math.floor(headroom * 10 / avgMonthlyOrders))),
     };
   });
   const incomeCeiling = incomeCeilings[0].maximum;
   const cashDenominator = unvaluedEntitlements + avgMonthlyOrders * 3 / 10;
   const cashCeiling = cashHeadroom === null || cashDenominator <= 0
     ? null : Math.floor(cashHeadroom / cashDenominator);
-  const recommendedMaximum = missing.length || incomeCeiling === null || cashCeiling === null || marginCeiling === null
-    ? null : Math.max(0, Math.min(marginCeiling, incomeCeiling, cashCeiling));
+  const recommendedMaximum = missing.length || incomeCeiling === null || cashCeiling === null || grossProfitRewardCeiling === null
+    ? null : Math.max(0, Math.min(grossProfitRewardCeiling, incomeCeiling, cashCeiling));
   const rewardCredits = (state.customerCredits ?? []).filter((credit) => credit.type === 'reward');
   const valueSet = new Set(rewardCredits.map((credit) => credit.original));
   for (const entitlement of state.loyaltyEntitlements ?? [])
