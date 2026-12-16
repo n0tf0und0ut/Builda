@@ -103,7 +103,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, unit, cost and paid amount.');
       return append({ kind: 'purchase', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
     case 'sale': {
-      requireFields(7, '/sale Product | quantity | g or oz | sale amount | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional)');
+      requireFields(7, '/sale Product | quantity | g or oz | sale amount | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
       if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4]) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
       const creditApplied = values[9] || '0';
       if (!amount(creditApplied) || Math.round(Number(values[3]) * 100) !== Math.round((Number(values[4]) + Number(creditApplied)) * 100))
