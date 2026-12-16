@@ -1,99 +1,157 @@
 import { stockRiskDate } from '../builda-engine.mjs';
 
 const DAY = 86400000;
+const WINDOW_DAYS = 60;
 const grams = (nanograms) => nanograms / 1e9;
 const money = (cents) => '$' + (cents / 100).toFixed(2);
+const round = (value, places = 2) => Number(value.toFixed(places));
+const dateDays = (later, earlier) => Math.floor((Date.parse(later + 'T00:00:00Z') - Date.parse(earlier + 'T00:00:00Z')) / DAY);
+const windowStart = (today, days) => new Date(Date.parse(today + 'T00:00:00Z') - days * DAY).toISOString().slice(0, 10);
+
+function unitEconomics(product) {
+  const stockGrams = grams(product.weight);
+  return {
+    stockGrams,
+    costPerGramCents: stockGrams > 0 ? product.cost / stockGrams : null,
+    historicPricePerGramCents: product.sold > 0 ? product.revenue / grams(product.sold) : null,
+  };
+}
+
+function stockDisposition(product, sales, today) {
+  const anchor = stockRiskDate(product);
+  if (!anchor || dateDays(today, anchor) < 30) return null;
+  const { stockGrams, costPerGramCents, historicPricePerGramCents } = unitEconomics(product);
+  const since = windowStart(today, WINDOW_DAYS);
+  const recent = sales.filter((sale) => sale.product === product.name && sale.date >= since && sale.date <= today);
+  const recentSoldGrams = grams(recent.reduce((sum, sale) => sum + sale.quantity, 0));
+  const dailyVelocity = recentSoldGrams / WINDOW_DAYS;
+  const daysToClear = dailyVelocity > 0 ? stockGrams / dailyVelocity : null;
+  const priceScenarios = historicPricePerGramCents === null || costPerGramCents === null ? [] :
+    [0, 10, 20].map((discountPercent) => {
+      const pricePerGramCents = historicPricePerGramCents * (1 - discountPercent / 100);
+      const contributionPerGramCents = pricePerGramCents - costPerGramCents;
+      return {
+        discountPercent,
+        pricePerGramCents: round(pricePerGramCents),
+        contributionPerGramCents: round(contributionPerGramCents),
+        grossMargin: pricePerGramCents > 0 ? round(contributionPerGramCents / pricePerGramCents, 4) : null,
+        grossContributionAtCurrentStockCents: Math.round(contributionPerGramCents * stockGrams),
+      };
+    });
+  let action, rationale;
+  if (dailyVelocity <= 0) {
+    action = 'HOLD; PAUSE REORDERING';
+    rationale = 'No sale is recorded in the last 60 days. A markdown would change price without evidence that lower pricing will create demand. Review product condition, presentation, and whether demand was recorded completely.';
+  } else if (daysToClear > 60) {
+    action = 'COMPARE HOLDING WITH A CONTROLLED MARKDOWN';
+    rationale = `At the recorded 60-day sales pace, current stock would take approximately ${Math.ceil(daysToClear)} days to clear. This is a straight-line historical-rate calculation, not a demand forecast.`;
+  } else {
+    action = 'HOLD; MONITOR SELL-THROUGH';
+    rationale = `At the recorded 60-day sales pace, current stock would take approximately ${Math.ceil(daysToClear)} days to clear. The recorded rate alone does not justify sacrificing price.`;
+  }
+  const priceGuidance = priceScenarios.length
+    ? `Historic realized price: ${money(historicPricePerGramCents)}/g. Current weighted cost: ${money(costPerGramCents)}/g. The 0%, 10%, and 20% price scenarios are comparisons only; no demand lift, carrying cost, or markdown optimum can be inferred from current records.`
+    : 'Insufficient realized selling-price or current cost history to calculate defensible price scenarios.';
+  return {
+    type: 'stock_disposition', product: product.name, stockGrams: round(stockGrams, 3),
+    stockCostCents: product.cost, daysSinceActivity: dateDays(today, anchor),
+    recentSoldGrams: round(recentSoldGrams, 3),
+    recentDailySalesGrams: dailyVelocity > 0 ? round(dailyVelocity, 3) : null,
+    estimatedDaysToClear: daysToClear === null ? null : Math.ceil(daysToClear),
+    action, rationale, priceGuidance, priceScenarios,
+    alternatives: ['Continue at current price', 'Controlled markdown', 'Bundle with another product', 'Liquidate', 'Hold and reassess'],
+    missingInputs: ['price elasticity or observed response to prior discounts', 'carrying/storage cost', 'product condition and remaining shelf life where relevant'],
+    confidence: dailyVelocity > 0 ? 'moderate: recorded sales and inventory only' : 'low: no recent sales signal',
+    automaticAction: false,
+  };
+}
+
+function customerEconomics(state) {
+  const customers = state.customers ?? [];
+  if (!customers.length) return [];
+  const sales = state.sales ?? [];
+  const totalIdentifiedRevenue = customers.reduce((sum, customer) => sum + customer.revenue, 0);
+  const rows = customers.filter((customer) => customer.sales > 0).map((customer) => {
+    const customerSales = sales.filter((sale) => sale.customer === customer.name).sort((a, b) => a.date.localeCompare(b.date));
+    const intervals = customerSales.slice(1).map((sale, index) => dateDays(sale.date, customerSales[index].date));
+    const grossProfitCents = customer.revenue - customer.cogs;
+    return {
+      name: customer.name, sales: customer.sales, revenueCents: customer.revenue,
+      cogsCents: customer.cogs, grossProfitCents,
+      grossMargin: customer.revenue > 0 ? round(grossProfitCents / customer.revenue, 4) : null,
+      outstandingCents: customer.outstanding,
+      revenueShare: totalIdentifiedRevenue > 0 ? round(customer.revenue / totalIdentifiedRevenue, 4) : null,
+      averageDaysBetweenPurchases: intervals.length ? round(intervals.reduce((sum, n) => sum + n, 0) / intervals.length, 1) : null,
+      contributionStatus: 'unknown: delivery, servicing, and other attributable costs are not allocated to individual customers',
+    };
+  }).sort((a, b) => b.grossProfitCents - a.grossProfitCents);
+  return [{
+    type: 'customer_economics', action: 'REVIEW CUSTOMER-LEVEL GROSS PROFIT AND CREDIT EXPOSURE',
+    customers: rows,
+    rationale: 'Customer revenue is shown alongside attributable product cost, gross profit, repeat interval, and outstanding balance. Gross profit is not contribution or net profit; customer-specific servicing costs are not currently recorded.',
+    confidence: 'high for ledger revenue, product cost, sale count, and outstanding balance; incomplete for contribution profitability',
+  }];
+}
+
+function financialResilience(state) {
+  const summary = state.summary ?? {}, settings = state.settings, recommendations = [];
+  const payables = (state.payables ?? []).filter((item) => item.domain === 'business' && item.balance > 0);
+  const payableCents = payables.reduce((sum, item) => sum + item.balance, 0);
+  if (settings && summary.businessCash < settings.businessReserve) {
+    recommendations.push({
+      type: 'liquidity_risk', action: 'RESTORE THE BUSINESS CASH RESERVE BEFORE DISCRETIONARY SPENDING',
+      rationale: `Recorded business cash is ${money(summary.businessCash)} against your stated reserve of ${money(settings.businessReserve)}. The shortfall is ${money(settings.businessReserve - summary.businessCash)}.`,
+      shortfallCents: settings.businessReserve - summary.businessCash,
+      confidence: 'high: recorded cash and owner-defined reserve',
+    });
+  }
+  if (payableCents > 0) recommendations.push({
+    type: 'cash_priority', action: 'ACCOUNT FOR RECORDED BUSINESS PAYABLES',
+    rationale: `${payables.length} business payable(s) remain open, totaling ${money(payableCents)}. Include these obligations before discretionary purchasing or owner draws.`,
+    amountCents: payableCents, confidence: 'high: exact recorded balances',
+  });
+  if (summary.businessDebt > 0) recommendations.push({
+    type: 'debt_review', action: 'COMPARE DEBT SERVICE WITH WORKING-CAPITAL NEEDS',
+    rationale: `Recorded business debt is ${money(summary.businessDebt)}. Compare repayment against reserve requirements, payable due dates, and the cash needed to replace inventory; debt reduction should not create a liquidity failure.`,
+    amountCents: summary.businessDebt,
+    confidence: 'high: recorded debt balance; repayment priority depends on missing interest rates and due dates',
+    missingInputs: ['interest rates', 'payment schedule and due dates'],
+  });
+  return recommendations;
+}
 
 export function businessRecommendations(state, today = new Date().toISOString().slice(0, 10)) {
-  const products = state.products ?? [];
-  const sales = state.sales ?? [];
   const recommendations = [];
-  for (const product of products) {
-    if (!(product.weight > 0)) continue;
-    const anchor = stockRiskDate(product);
-    if (!anchor || Date.parse(today) - Date.parse(anchor) < 30 * DAY) continue;
-    const recent = sales.filter((sale) => sale.product === product.name &&
-      sale.date >= new Date(Date.parse(today + 'T00:00:00Z') - 60 * DAY).toISOString().slice(0, 10) &&
-      sale.date <= today);
-    const recentSold = recent.reduce((sum, sale) => sum + sale.quantity, 0);
-    const dailyVelocity = recentSold / 60;
-    const stockGrams = grams(product.weight);
-    const costPerGramCents = product.weight > 0 ? product.cost / stockGrams : null;
-    const historicPricePerGramCents = product.sold > 0 ? product.revenue / grams(product.sold) : null;
-    const breakEvenPrice = costPerGramCents === null ? null : money(costPerGramCents);
-    let action;
-    let rationale;
-    if (dailyVelocity <= 0) {
-      action = 'HOLD AND STOP REORDERING';
-      rationale = 'No sale is recorded in the last 60 days. There is no measured demand basis for a price cut or replenishment quantity. Review product quality, presentation, and recorded customer demand before changing price.';
-    } else {
-      const daysToClear = stockGrams / grams(dailyVelocity);
-      action = daysToClear > 60 ? 'REVIEW A CONTROLLED MARKDOWN' : 'HOLD; DO NOT REORDER YET';
-      rationale = `Recorded sales imply approximately ${Math.ceil(daysToClear)} days to clear current stock at the last 60-day pace. This is a historical-rate estimate, not a demand forecast.`;
+  for (const product of state.products ?? []) {
+    if (product.weight > 0) {
+      const item = stockDisposition(product, state.sales ?? [], today);
+      if (item) recommendations.push(item);
     }
-    const priceGuidance = historicPricePerGramCents !== null && costPerGramCents !== null
-      ? `Historic realized price: ${money(historicPricePerGramCents)}/g. Current weighted cost: ${money(costPerGramCents)}/g. Do not set a markdown below ${breakEvenPrice}/g unless an explicitly approved liquidation loss is preferable to holding cost.`
-      : 'Insufficient realized price or cost history to calculate a defensible markdown price.';
-    recommendations.push({
-      type: 'stock_disposition',
-      product: product.name,
-      stockGrams: Number(stockGrams.toFixed(3)),
-      stockCostCents: product.cost,
-      daysSinceActivity: Math.floor((Date.parse(today) - Date.parse(anchor)) / DAY),
-      action,
-      rationale,
-      priceGuidance,
-      confidence: dailyVelocity > 0 ? 'moderate: based on recorded sales only' : 'low: no recent sales signal',
-      automaticAction: false,
-    });
   }
-
-  const customers = state.customers ?? [];
-  const totalRevenue = state.summary?.businessCash ?? 0;
-  const known = customers.filter((c) => c.sales > 0);
-  if (known.length) {
-    const repeat = known.filter((c) => c.sales > 1).length;
-    recommendations.push({
-      type: 'customer_analysis',
-      action: 'REVIEW CUSTOMER RETENTION',
-      rationale: `${known.length} identified customers have recorded purchases; ${repeat} have purchased more than once. These counts exclude anonymous sales.`,
-      confidence: 'high: exact ledger counts',
-    });
-  }
-
-  const payable = (state.payables ?? []).filter((x) => x.domain === 'business' && x.balance > 0);
-  if (payable.length) {
-    const amount = payable.reduce((sum, x) => sum + x.balance, 0);
-    recommendations.push({
-      type: 'cash_priority',
-      action: 'ACCOUNT FOR RECORDED BUSINESS PAYABLES',
-      rationale: `${payable.length} business payable(s) remain open, totaling ${money(amount)}. Reserve this amount before discretionary purchasing or owner draws.`,
-      amountCents: amount,
-      confidence: 'high: exact recorded balances',
-    });
-  }
+  recommendations.push(...customerEconomics(state), ...financialResilience(state));
   return recommendations;
 }
 
 export function replenishmentAssessment(state, today = new Date().toISOString().slice(0, 10)) {
-  const products = state.products ?? [];
-  const sales = state.sales ?? [];
-  const since = new Date(Date.parse(today + 'T00:00:00Z') - 60 * DAY).toISOString().slice(0, 10);
-  return products.filter((p) => p.weight > 0).map((p) => {
-    const lifetimeSold = sales.filter((s) => s.product === p.name).reduce((sum, s) => sum + s.quantity, 0);
-    const recentSold = sales.filter((s) => s.product === p.name && s.date >= since && s.date <= today)
-      .reduce((sum, s) => sum + s.quantity, 0);
-    const stockGrams = grams(p.weight);
-    const recentDailyGrams = grams(recentSold) / 60;
+  const since = windowStart(today, WINDOW_DAYS);
+  return (state.products ?? []).filter((product) => product.weight > 0).map((product) => {
+    const sales = state.sales ?? [];
+    const lifetimeSold = sales.filter((sale) => sale.product === product.name).reduce((sum, sale) => sum + sale.quantity, 0);
+    const recent = sales.filter((sale) => sale.product === product.name && sale.date >= since && sale.date <= today);
+    const recentSold = recent.reduce((sum, sale) => sum + sale.quantity, 0);
+    const stockGrams = grams(product.weight), recentDailyGrams = grams(recentSold) / WINDOW_DAYS;
+    const estimatedDaysOfStock = recentDailyGrams > 0 ? Math.ceil(stockGrams / recentDailyGrams) : null;
     return {
-      product: p.name,
-      currentStockGrams: Number(stockGrams.toFixed(3)),
-      recordedLifetimeSalesGrams: Number(grams(lifetimeSold).toFixed(3)),
-      recentDailySalesGrams: recentSold > 0 ? Number(recentDailyGrams.toFixed(3)) : null,
-      estimatedDaysOfStock: recentDailyGrams > 0 ? Math.ceil(stockGrams / recentDailyGrams) : null,
-      recommendation: recentDailyGrams > 0 ? 'Use observed sales pace for planning; quantity withheld pending supplier and cash constraints' : 'Do not reorder from unsupported demand assumptions',
+      product: product.name, currentStockGrams: round(stockGrams, 3),
+      recordedLifetimeSalesGrams: round(grams(lifetimeSold), 3), recentSoldGrams: round(grams(recentSold), 3),
+      recentDailySalesGrams: recentSold > 0 ? round(recentDailyGrams, 3) : null,
+      estimatedDaysOfStock,
+      recommendation: recentDailyGrams <= 0 ? 'DO NOT REORDER: no recent demand is recorded' :
+        'PLAN A REORDER ONLY AFTER COMPARING STOCK COVERAGE WITH VERIFIED LEAD TIME',
       missingInputs: ['supplier lead time', 'confirmed incoming quantity', 'supplier minimum order', 'owner-approved cash allocation'],
-      reason: 'A safe purchase quantity requires verified lead time, incoming orders, minimum order constraints and available capital. Those values are not inferred.',
+      reason: 'The 60-day sales pace is descriptive, not a demand forecast. A purchase quantity is withheld until lead time, incoming stock, supplier minimums, and available cash are known.',
+      confidence: recentSold > 0 ? 'moderate: 60 days of recorded sales' : 'low: no recent sales signal',
+      automaticAction: false,
     };
   });
 }
