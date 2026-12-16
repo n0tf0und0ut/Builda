@@ -13,6 +13,7 @@ const name = (x) => {
   );
   return x.trim();
 };
+const customerKey = (x) => name(x).normalize('NFKC').replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 const int = (x) => {
   check(Number.isSafeInteger(x), 'Value exceeds supported precision.');
   return x;
@@ -110,6 +111,10 @@ export const kinds = [
   'repay',
   'product',
   'customer',
+  'creditIssue',
+  'rewardValueApproved',
+  'rewardIssue',
+  'orderClose',
   'openingStock',
   'purchase',
   'sale',
@@ -169,6 +174,12 @@ export function newBooks() {
     payables = new Map(),
     sales = new Map(),
     customers = new Map(),
+    customerIndex = new Map(),
+    customerIds = new Map(),
+    credits = new Map(),
+    creditApplications = new Map(),
+    loyaltyOrders = new Map(),
+    loyaltyEntitlements = new Map(),
     assets = new Map(),
     months = new Map(),
     observations = [],
@@ -196,6 +207,14 @@ export function newBooks() {
     payables,
     sales,
     customers,
+    customerIndex,
+    customerIds,
+    credits,
+    creditApplications,
+    loyaltyOrders,
+    loyaltyEntitlements,
+    customerCreditLiability: 0,
+    rewardValue: null,
     assets,
     months,
     observations,
@@ -245,12 +264,22 @@ export function applyRow(books, { event: e, id }, today) {
     if (d) check(a.domain === d, 'Choose a ' + d + ' account.');
     return a;
   };
-  const customer = (x) => {
+  const customer = (x, customerId = null) => {
     if (!x) return null;
-    const n = name(x);
-    if (!customers.has(n))
-      customers.set(n, { name: n, sales: 0, revenue: 0, cogs: 0, last: null, outstanding: 0 });
-    return customers.get(n);
+    const n = name(x), key = customerKey(n), indexed = books.customerIndex.get(key);
+    if (indexed) {
+      const existing = customers.get(indexed);
+      if (customerId) check(existing.id === customerId, 'Customer identity does not match this name.');
+      return existing;
+    }
+    const stableId = customerId || id;
+    check(!books.customerIds.has(stableId), 'Customer ID is already assigned to another customer.');
+    const value = { id: stableId, name: n, sales: 0, revenue: 0, cogs: 0, last: null, outstanding: 0,
+      creditBalance: 0, stamps: 0, rewardsEarned: 0, rewardsIssued: 0, contact: '', note: '' };
+    customers.set(n, value);
+    books.customerIndex.set(key, n);
+    books.customerIds.set(stableId, n);
+    return value;
   };
   const m = monthRow(months, e.date);
   const period = m.month;
@@ -261,6 +290,29 @@ export function applyRow(books, { event: e, id }, today) {
   const openingWeight = product?.weight ?? 0,
     openingCost = product?.cost ?? 0;
   const finishEntry = beginEntry(e, id, books, m);
+  const closeLoyaltyOrder = (order) => {
+    check(order && !order.closed, 'Order does not exist or is already closed.');
+    order.closed = true;
+    order.closedDate = e.date;
+    if (!order.customerId || order.amount < 10000) return;
+    const cust = customers.get(books.customerIds.get(order.customerId));
+    check(cust, 'Loyalty customer identity is missing.');
+    cust.stamps = (cust.stamps ?? 0) + 1;
+    while (cust.stamps >= 10) {
+      cust.stamps -= 10;
+      cust.rewardsEarned = (cust.rewardsEarned ?? 0) + 1;
+      const entitlementId = id + ':reward:' + cust.rewardsEarned;
+      const entitlement = { id: entitlementId, customer: cust.name, customerId: cust.id,
+        orderId: order.id, earnedDate: e.date, status: 'unissued', value: null, accrued: false };
+      if (books.rewardValue !== null) {
+        entitlement.value = books.rewardValue;
+        entitlement.accrued = true;
+        books.customerCreditLiability = add(books.customerCreditLiability, books.rewardValue);
+        m.expenses = add(m.expenses, books.rewardValue);
+      }
+      books.loyaltyEntitlements.set(entitlementId, entitlement);
+    }
+  };
   switch (e.kind) {
     case 'account': {
       const n = name(e.name);
@@ -308,8 +360,15 @@ export function applyRow(books, { event: e, id }, today) {
       break;
     }
     case 'customer': {
-      const n = name(e.name);
-      fresh(customers, n, { name: n, sales: 0, revenue: 0, cogs: 0, last: null, outstanding: 0, contact: optional(e, 'contact') || '', note: optional(e, 'note') || '' });
+      const n = name(e.name), key = customerKey(n);
+      if (e.customerId) check(!books.customerIndex.has(key), 'A customer with the same normalized identity already exists.');
+      const stableId = e.customerId || id;
+      check(!books.customerIds.has(stableId), 'Customer ID is already assigned.');
+      fresh(customers, n, { id: stableId, name: n, sales: 0, revenue: 0, cogs: 0, last: null,
+        outstanding: 0, creditBalance: 0, stamps: 0, rewardsEarned: 0, rewardsIssued: 0,
+        contact: optional(e, 'contact') || '', note: optional(e, 'note') || '' });
+      if (!books.customerIndex.has(key)) books.customerIndex.set(key, n);
+      books.customerIds.set(stableId, n);
       break;
     }
     case 'product': {
@@ -369,10 +428,41 @@ export function applyRow(books, { event: e, id }, today) {
       const p = entity(products, e.product, 'Product'),
         q = weight(e.quantity, e.unit),
         c = money(e.amount),
-        paid = money(e.received, true);
-      check(paid <= c, 'Received amount exceeds sale.');
+        paid = money(e.received, true),
+        creditApplied = e.creditApplied == null || e.creditApplied === '' ? 0 : money(e.creditApplied, true),
+        creditId = optional(e, 'creditId'),
+        orderId = optional(e, 'orderId') || id;
+      check(paid + creditApplied <= c, 'Cash plus customer credit exceeds sale amount.');
+      if (e.settled === true) check(paid + creditApplied === c, 'New customer sales must be fully settled by cash and/or one customer credit.');
       check(q <= p.weight, 'Sale exceeds recorded inventory.');
       check(['delivery', 'pickup'].includes(e.method), 'Choose delivery or pickup.');
+      const cust = customer(e.customer, optional(e, 'customerId') || null);
+      check(!creditApplied || (cust && creditId), 'A customer and one credit ID are required to apply credit.');
+      check(!creditId || creditApplied > 0, 'Credit ID supplied without a credit amount.');
+      const order = books.loyaltyOrders.get(orderId) || { id: orderId, customer: cust?.name || '', customerId: cust?.id || null,
+        amount: 0, creditId: null, creditApplied: 0, closed: false, stampsAwarded: false };
+      check(!order.closed, 'This order is already closed.');
+      check(order.customerId === (cust?.id || null), 'All sale lines in an order must belong to the same customer.');
+      const orderTotal = add(order.amount, c);
+      if (creditApplied) {
+        const credit = entity(books.credits, creditId, 'Customer credit');
+        check(credit.customerId === cust.id, 'Customer credit belongs to a different customer.');
+        check(creditApplied <= credit.remaining, 'Customer credit application exceeds its available balance.');
+        check(!order.creditId || order.creditId === creditId, 'Only one customer credit may be used on an order.');
+        if (credit.type === 'reward') {
+          check(e.closeOrder === true, 'A loyalty reward must be redeemed on a single-line order.');
+          check(creditApplied === credit.original && orderTotal >= credit.original,
+            'A loyalty reward must be used in full on an order at least equal to its face value.');
+        }
+        credit.remaining -= creditApplied;
+        cust.creditBalance = add(cust.creditBalance ?? 0, -creditApplied);
+        books.customerCreditLiability = add(books.customerCreditLiability, -creditApplied);
+        order.creditId = creditId;
+        order.creditApplied = add(order.creditApplied, creditApplied);
+        books.creditApplications.set(id, { id, creditId, customerId: cust.id, orderId, amount: creditApplied });
+      }
+      order.amount = orderTotal;
+      books.loyaltyOrders.set(orderId, order);
       const cost = fraction(p.cost, q, p.weight);
       p.cost -= cost;
       p.weight -= q;
@@ -384,15 +474,14 @@ export function applyRow(books, { event: e, id }, today) {
       m.revenue = add(m.revenue, c);
       m.cogs = add(m.cogs, cost);
       m.businessCashFlow = add(m.businessCashFlow, paid);
-      const cust = customer(e.customer);
       if (cust) {
         cust.sales++;
         cust.revenue = add(cust.revenue, c);
         cust.cogs = add(cust.cogs, cost);
         cust.last = e.date;
-        cust.outstanding = add(cust.outstanding, c - paid);
+        cust.outstanding = add(cust.outstanding, c - paid - creditApplied);
       }
-      if (c > paid) receivables.set(id, { id, customer: cust?.name || '', balance: c - paid });
+      if (c > paid + creditApplied) receivables.set(id, { id, customer: cust?.name || '', balance: c - paid - creditApplied });
       const distributionCost =
         e.distributionCost == null || e.distributionCost === '' ? 0 : money(e.distributionCost, true);
       const minutes = e.minutes == null || e.minutes === '' ? 0 : Number(e.minutes);
@@ -413,18 +502,11 @@ export function applyRow(books, { event: e, id }, today) {
       method.cost = add(method.cost, distributionCost);
       method.minutes = add(method.minutes, minutes);
       sales.set(id, {
-        id,
-        date: e.date,
-        product: p.name,
-        customer: cust?.name || '',
-        method: e.method,
-        revenue: c,
-        remainingRefund: c,
-        quantity: q,
-        remainingQuantity: q,
-        cost,
-        remainingCost: cost,
+        id, date: e.date, product: p.name, customer: cust?.name || '', customerId: cust?.id || null,
+        method: e.method, revenue: c, remainingRefund: c, remainingSaleCredit: c,
+        quantity: q, remainingQuantity: q, cost, remainingCost: cost, orderId,
       });
+      if (e.closeOrder === true) closeLoyaltyOrder(order);
       if (e.method === 'delivery') books.delivery++;
       else books.pickup++;
       break;
@@ -503,6 +585,71 @@ export function applyRow(books, { event: e, id }, today) {
       methods[s.method].cogs -= c;
       m.cogs = add(m.cogs, -c);
       if (s.customer) customers.get(s.customer).cogs -= c;
+      break;
+    }
+    case 'creditIssue': {
+      const cust = customer(e.customer, record(e, 'customerId'));
+      const amount = money(e.amount);
+      const type = e.creditType;
+      check(['sale', 'goodwill'].includes(type), 'Choose sale-related or goodwill customer credit.');
+      const reason = name(e.reason);
+      let sourceSale = null;
+      if (type === 'sale') {
+        sourceSale = entity(sales, e.sourceSale, 'Sale');
+        check(sourceSale.customerId === cust.id, 'Sale-related credit must belong to this customer.');
+        const cap = Math.min(sourceSale.remainingSaleCredit ?? sourceSale.revenue, sourceSale.remainingRefund ?? sourceSale.revenue);
+        check(amount <= cap, 'Cumulative sale-related credit cannot exceed the original sale value.');
+        sourceSale.remainingSaleCredit = cap - amount;
+        m.revenue = add(m.revenue, -amount);
+        products.get(sourceSale.product).revenue = add(products.get(sourceSale.product).revenue, -amount);
+        cust.revenue = add(cust.revenue, -amount);
+      } else {
+        m.expenses = add(m.expenses, amount);
+      }
+      books.customerCreditLiability = add(books.customerCreditLiability, amount);
+      books.credits.set(id, { id, customer: cust.name, customerId: cust.id, type, sourceSale: sourceSale?.id || null,
+        reason, original: amount, remaining: amount, issuedDate: e.date });
+      cust.creditBalance = add(cust.creditBalance ?? 0, amount);
+      break;
+    }
+    case 'rewardValueApproved': {
+      const amount = money(e.amount);
+      name(e.note);
+      check(books.rewardValue === null || books.rewardValue === amount, 'The fixed loyalty reward value cannot be changed after approval.');
+      if (books.rewardValue === null) {
+        books.rewardValue = amount;
+        let accrued = 0;
+        for (const entitlement of books.loyaltyEntitlements.values()) {
+          if (entitlement.status === 'unissued' && !entitlement.accrued) {
+            entitlement.value = amount;
+            entitlement.accrued = true;
+            accrued = add(accrued, amount);
+          }
+        }
+        books.customerCreditLiability = add(books.customerCreditLiability, accrued);
+        m.expenses = add(m.expenses, accrued);
+      }
+      break;
+    }
+    case 'rewardIssue': {
+      const entitlement = entity(books.loyaltyEntitlements, e.entitlement, 'Reward entitlement');
+      check(entitlement.status === 'unissued', 'Reward entitlement has already been issued.');
+      check(books.rewardValue !== null && entitlement.accrued && entitlement.value === books.rewardValue,
+        'Approve a fixed reward value before issuing reward credit.');
+      const cust = customer(entitlement.customer, entitlement.customerId);
+      entitlement.status = 'issued';
+      entitlement.issuedDate = e.date;
+      entitlement.creditId = id;
+      books.credits.set(id, { id, customer: cust.name, customerId: cust.id, type: 'reward',
+        entitlementId: entitlement.id, reason: 'Ten-stamp loyalty reward', original: books.rewardValue,
+        remaining: books.rewardValue, issuedDate: e.date });
+      cust.creditBalance = add(cust.creditBalance ?? 0, books.rewardValue);
+      cust.rewardsIssued = (cust.rewardsIssued ?? 0) + 1;
+      break;
+    }
+    case 'orderClose': {
+      const order = entity(books.loyaltyOrders, e.orderId, 'Order');
+      closeLoyaltyOrder(order);
       break;
     }
     case 'monthClose': {
@@ -984,7 +1131,7 @@ export function reportBooks(
     ),
     businessEquity = add(
       add(add(businessCash, inventory), businessReceivables),
-      add(businessAssets, -add(businessDebt, businessPayables)),
+      add(businessAssets, -add(add(businessDebt, businessPayables), books.customerCreditLiability ?? 0)),
     );
   const monthly = [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).map(monthSummary);
   const lastSix = Array.from({ length: 6 }, (_, i) => {
@@ -1133,6 +1280,11 @@ export function reportBooks(
     customerExperience,
     suppliers: [...suppliers.values()],
     customers: [...customers.values()],
+    customerCredits: [...books.credits.values()],
+    creditApplications: [...books.creditApplications.values()],
+    loyaltyOrders: [...books.loyaltyOrders.values()],
+    loyaltyEntitlements: [...books.loyaltyEntitlements.values()],
+    rewardValue: books.rewardValue,
     assets: av,
     orders: [...orders.values()],
     observations,
@@ -1153,6 +1305,7 @@ export function reportBooks(
       businessAssets,
       personalWorth,
       businessEquity,
+      customerCreditLiability: books.customerCreditLiability ?? 0,
       netWorth: add(personalWorth, businessEquity),
       debt,
       originalDebt,
