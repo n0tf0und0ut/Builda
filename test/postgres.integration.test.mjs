@@ -54,7 +54,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       /immutable customer ID/,
     );
     await assert.rejects(
-      store.append(owner, { kind: 'rewardValueApproved', date: '2026-12-16', amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
+      store.append(owner, { kind: 'rewardValueApproved', date: new Date().toISOString().slice(0, 10), amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
       /evidence-based financial ceiling|Run \/rewardreview/i,
     );
     const afterInvalid = await store.state(owner, '2026-12-16');
