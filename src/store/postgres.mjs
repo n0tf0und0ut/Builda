@@ -1,7 +1,48 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { ledgerKey, seal, unseal } from '../../builda-crypto.mjs';
-import { replay, dayAt, BuildaError } from '../../builda-engine.mjs';
+import { replay, dayAt, BuildaError, correctionEdits } from '../../builda-engine.mjs';
+import { rewardReview } from '../../builda-loyalty.mjs';
+
+function cents(value) {
+  if (typeof value !== 'string' || !/^\d{1,9}(\.\d{1,2})?$/.test(value)) throw new BuildaError('Enter a valid USD amount.');
+  const [whole, fraction = ''] = value.split('.');
+  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+}
+function validateNewEvent(input, eventId) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BuildaError('Invalid ledger event.');
+  const event = structuredClone(input);
+  const validateSale = (sale, fallbackOrderId) => {
+    if (!sale || sale.kind !== 'sale') return;
+    const received = cents(sale.received);
+    const applied = sale.creditApplied == null || sale.creditApplied === '' ? 0 : cents(sale.creditApplied);
+    if (received + applied !== cents(sale.amount))
+      throw new BuildaError('New customer sales must be fully settled by cash and/or one customer credit.');
+    sale.settled = true;
+    if (typeof sale.orderId !== 'string' || !sale.orderId.trim()) {
+      sale.orderId = fallbackOrderId;
+      sale.closeOrder = true;
+    }
+  };
+  if (['refund', 'returnStock'].includes(event.kind))
+    throw new BuildaError('New refund and physical-return records are disabled; issue customer credit instead.');
+  if (event.kind === 'sale') validateSale(event, eventId);
+  if (event.kind === 'customer' && (typeof event.customerId !== 'string' || !event.customerId.trim()))
+    throw new BuildaError('New customer records require an immutable customer ID.');
+  if (event.kind === 'correct' || event.kind === 'correctGroup') {
+    for (const edit of correctionEdits(event)) {
+      if (edit.replacement && ['refund', 'returnStock'].includes(edit.replacement.kind))
+        throw new BuildaError('Corrections cannot introduce refunds or physical returns.');
+      if (edit.replacement && ['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(edit.replacement.kind))
+        throw new BuildaError('Credit and loyalty liability events must be appended directly with their dedicated commands.');
+      if (edit.replacement?.kind === 'sale') validateSale(edit.replacement, edit.target);
+      if (edit.replacement?.kind === 'customer' &&
+        (typeof edit.replacement.customerId !== 'string' || !edit.replacement.customerId.trim()))
+        throw new BuildaError('Corrected customer records require an immutable customer ID.');
+    }
+  }
+  return event;
+}
 
 export class PostgresStore {
   constructor(pool, secret) {
@@ -62,10 +103,21 @@ export class PostgresStore {
       const seq = Number(head.rows[0].revision) + 1;
       const current = await this.events(owner, client);
       if (current.length !== Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
-      const candidate = { seq, id, created, event };
-      replay([...current, candidate], dayAt(Date.now()));
+      const validatedEvent = validateNewEvent(event, id);
+      const today = dayAt(Date.now());
+      if (validatedEvent.kind === 'rewardValueApproved') {
+        if (validatedEvent.date !== today) throw new BuildaError('Fixed reward-value approval must be recorded on the current business date.');
+        const currentState = replay(current, today);
+        if (currentState.rewardValue !== null) throw new BuildaError('The fixed reward value has already been approved and cannot be changed.');
+        const review = rewardReview(currentState, today);
+        const proposed = cents(validatedEvent.amount);
+        if (review.recommendedMaximum === null || proposed > review.recommendedMaximum)
+          throw new BuildaError('Reward value exceeds available evidence or the evidence-based financial ceiling. Run /rewardreview.');
+      }
+      const candidate = { seq, id, created, event: validatedEvent };
+      replay([...current, candidate], today);
       const key = await ledgerKey(this.secret);
-      const encrypted = await seal(key, { admin: owner, id, created }, event);
+      const encrypted = await seal(key, { admin: owner, id, created }, validatedEvent);
       await client.query(
         'INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',
         [owner, seq, id, created, requestKey, encrypted],

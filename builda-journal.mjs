@@ -21,12 +21,15 @@ export function beginEntry(event, id, books, month) {
     watch('Cash', accounts, key, 'balance', 1);
   }
   const sale = sales.get(e.sale);
+  const credit = books.credits.get(e.creditId);
   watch('Inventory', products, e.product ?? sale?.product, 'cost', 1, 'business');
   watch('Receivable', receivables, e.sale ?? id, 'balance', 1, 'business');
   watch('Payable', payables, e.payable ?? id, 'balance', -1);
   watch('Debt', debts, e.name, 'balance', -1);
   watch('Asset', assets, e.name, 'value', 1);
-  const prior = { revenue: month.revenue, cogs: month.cogs, expenses: month.expenses };
+  const prior = { revenue: month.revenue, cogs: month.cogs, expenses: month.expenses,
+    customerCreditLiability: books.customerCreditLiability ?? 0,
+    loyaltyRewardPayable: books.loyaltyRewardPayable ?? 0 };
   return () => {
     const lines = [];
     function post(domain, group, name, delta) {
@@ -40,7 +43,10 @@ export function beginEntry(event, id, books, month) {
       'business',
       'Expense',
       (typeof e.category === 'string' && e.category.trim()) ||
-        (e.kind === 'sale' ? 'Distribution' : 'Inventory loss'),
+        (e.kind === 'sale' ? 'Distribution' :
+          e.kind === 'creditIssue' && e.creditType === 'goodwill' ? 'Goodwill customer credit' :
+            e.kind === 'creditAdjustment' && credit?.type === 'goodwill' ? 'Goodwill customer credit adjustment' :
+              ['rewardValueApproved', 'orderClose', 'rewardIssue'].includes(e.kind) ? 'Loyalty rewards' : 'Inventory loss'),
       month.expenses - prior.expenses,
     );
     if (e.kind === 'expense' && accounts.get(e.account.trim()).domain === 'personal') {
@@ -48,6 +54,10 @@ export function beginEntry(event, id, books, month) {
     }
     if (e.kind === 'bill' && e.domain === 'personal')
       post('personal', 'Expense', e.category.trim(), lines.find((l) => l.group === 'Payable').credit);
+    const liabilityDelta = (books.customerCreditLiability ?? 0) - prior.customerCreditLiability;
+    if (liabilityDelta) post('business', 'Customer credit liability', 'Issued customer credits', -liabilityDelta);
+    const rewardPayableDelta = (books.loyaltyRewardPayable ?? 0) - prior.loyaltyRewardPayable;
+    if (rewardPayableDelta) post('business', 'Loyalty reward payable', 'Earned, unissued rewards', -rewardPayableDelta);
     if (e.kind === 'assetDisposal') {
       const domain = assets.get(e.name.trim()).domain;
       const proceeds = lines.find((l) => l.group === 'Cash')?.debit ?? 0;

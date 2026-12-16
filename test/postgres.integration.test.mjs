@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
+import { dayAt } from '../builda-engine.mjs';
 
 const enabled = Boolean(process.env.TEST_DATABASE_URL);
 test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted restore', { skip: !enabled }, async () => {
@@ -17,7 +18,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     assert.equal(duplicate.duplicate, true);
 
     await store.append(owner, { kind: 'product', date: '2026-12-16', name: 'Flower' }, { requestKey: 'product-1' });
-    await store.append(owner, { kind: 'customer', date: '2026-12-16', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
+    await store.append(owner, { kind: 'customer', date: '2026-12-16', customerId: 'customer-jordan', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
     await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', quantity: '10', unit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
     await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '2', unit: 'g', amount: '40.00', received: '40.00', method: 'pickup', account: 'Business Cash', customer: 'Jordan' }, { requestKey: 'sale-1' });
 
@@ -36,6 +37,26 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
 
     await assert.rejects(
       store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '999', unit: 'g', amount: '1.00', received: '1.00', method: 'pickup', account: 'Business Cash' }, { requestKey: 'invalid-sale' }),
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '1', unit: 'g', amount: '10.00', received: '9.99', method: 'pickup', account: 'Business Cash' }, { requestKey: 'partial-sale' }),
+      /fully settled/,
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'refund', date: '2026-12-16', sale: 'sale-1', amount: '1.00', account: 'Business Cash' }, { requestKey: 'new-refund' }),
+      /disabled/,
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'returnStock', date: '2026-12-16', sale: 'sale-1', quantity: '1', unit: 'g' }, { requestKey: 'new-return' }),
+      /disabled/,
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'customer', date: '2026-12-16', name: 'Missing ID' }, { requestKey: 'customer-without-id' }),
+      /immutable customer ID/,
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'rewardValueApproved', date: dayAt(Date.now()), amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
+      /evidence-based financial ceiling|Run \/rewardreview/i,
     );
     const afterInvalid = await store.state(owner, '2026-12-16');
     assert.equal(afterInvalid.version, 7);

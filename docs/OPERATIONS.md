@@ -24,7 +24,7 @@ npm test
 npm start
 ```
 
-Set `PGSSLMODE=disable` only for local PostgreSQL without TLS. Production connections require TLS certificate verification.
+Set `PGSSLMODE=disable` only for a trusted private PostgreSQL connection that does not use TLS. Leave it unset for TLS-verified connections. EthioDeploy's managed PostgreSQL is private-network accessible; follow [the EthioDeploy deployment guide](ETHIODEPLOY.md) and only disable TLS when using its internal connection string.
 
 ## Telegram behavior
 
@@ -50,3 +50,7 @@ Do not deploy until:
 7. Product, customer, sale, purchase, correction, and report flows are accepted by the owner.
 
 A green unit test suite is not a substitute for staging acceptance.
+
+## EthioDeploy
+
+Builda is a Telegram long-polling process and must run as a Background Worker, not an HTTP Web Service. The repository start command is `npm start`; the worker runs the idempotent PostgreSQL migration before acquiring its single-poller advisory lock. Follow [EthioDeploy production deployment](ETHIODEPLOY.md) for project setup, environment variables, isolated staging, backup/restore and acceptance tests. Production deployment is not complete until the owner has created the project, entered secrets and passed the live acceptance sequence.

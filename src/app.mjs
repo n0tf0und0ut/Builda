@@ -68,6 +68,22 @@ export async function handleUpdate(update, { api, store, ownerId }) {
   }
 }
 
+function waitForRetry(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    const abort = () => {
+      clearTimeout(timer);
+      done();
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
 export async function runBot({ api, store, ownerId, signal }) {
   await api.call('deleteWebhook', { drop_pending_updates: false });
   await api.setCommands();
@@ -77,10 +93,11 @@ export async function runBot({ api, store, ownerId, signal }) {
     try {
       updates = await api.getUpdates(offset, 25);
     } catch {
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await waitForRetry(3000, signal);
       continue;
     }
     for (const update of updates) {
+      if (signal?.aborted) break;
       offset = Math.max(offset, update.update_id + 1);
       try {
         await handleUpdate(update, { api, store, ownerId });
