@@ -274,6 +274,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Maximum preserving the $2,400 milestone: ${review.recommendedMaximum === null ? 'Not established' : dollars(review.recommendedMaximum)}`,
         `Cash headroom after reserves, open payables and credit liabilities: ${review.cashHeadroom === null ? 'Not established' : dollars(review.cashHeadroom)}`,
         `Open business payables: ${dollars(review.businessPayables)}; business debt balance: ${dollars(review.businessDebt)}`,
+        `Monthly tax provision: ${dollars(review.monthlyTaxProvision)}; working-capital provision: ${dollars(review.workingCapitalProvision)}`,
         `Projected sustainable monthly amount after candidate reward accrual: ${review.sustainableAfterReward === null ? 'Not established' : dollars(review.sustainableAfterReward)}`,
         `Estimated monthly reward accrual at candidate value: ${dollars(review.candidateMonthlyAccrual)}`,
         `Unvalued earned entitlements: ${review.unvaluedEntitlements}`,
