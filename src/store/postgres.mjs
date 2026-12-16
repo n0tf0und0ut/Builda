@@ -8,7 +8,7 @@ function cents(value) {
   const [whole, fraction = ''] = value.split('.');
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
-function validateNewEvent(input) {
+function validateNewEvent(input, eventId) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BuildaError('Invalid ledger event.');
   const event = structuredClone(input);
   const validateSale = (sale) => {
@@ -18,6 +18,10 @@ function validateNewEvent(input) {
     if (received + applied !== cents(sale.amount))
       throw new BuildaError('New customer sales must be fully settled by cash and/or one customer credit.');
     sale.settled = true;
+    if (!sale.orderId) {
+      sale.orderId = eventId;
+      sale.closeOrder = true;
+    }
   };
   if (['refund', 'returnStock'].includes(event.kind))
     throw new BuildaError('New refund and physical-return records are disabled; issue customer credit instead.');
@@ -93,7 +97,7 @@ export class PostgresStore {
       const seq = Number(head.rows[0].revision) + 1;
       const current = await this.events(owner, client);
       if (current.length !== Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
-      const validatedEvent = validateNewEvent(event);
+      const validatedEvent = validateNewEvent(event, id);
       const candidate = { seq, id, created, event: validatedEvent };
       replay([...current, candidate], dayAt(Date.now()));
       const key = await ledgerKey(this.secret);
