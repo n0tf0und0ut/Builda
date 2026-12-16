@@ -668,20 +668,18 @@ export function applyRow(books, { event: e, id }, today) {
     case 'rewardValueApproved': {
       const amount = money(e.amount);
       name(e.note);
-      check(books.rewardValue === null || books.rewardValue === amount, 'The fixed loyalty reward value cannot be changed after approval.');
-      if (books.rewardValue === null) {
-        books.rewardValue = amount;
-        let accrued = 0;
-        for (const entitlement of books.loyaltyEntitlements.values()) {
-          if (entitlement.status === 'unissued' && !entitlement.accrued) {
-            entitlement.value = amount;
-            entitlement.accrued = true;
-            accrued = add(accrued, amount);
-          }
+      check(books.rewardValue === null, 'The fixed loyalty reward value has already been approved and cannot be changed or reapproved.');
+      books.rewardValue = amount;
+      let accrued = 0;
+      for (const entitlement of books.loyaltyEntitlements.values()) {
+        if (entitlement.status === 'unissued' && !entitlement.accrued) {
+          entitlement.value = amount;
+          entitlement.accrued = true;
+          accrued = add(accrued, amount);
         }
-        books.loyaltyRewardPayable = add(books.loyaltyRewardPayable, accrued);
-        m.expenses = add(m.expenses, accrued);
       }
+      books.loyaltyRewardPayable = add(books.loyaltyRewardPayable, accrued);
+      m.expenses = add(m.expenses, accrued);
       break;
     }
     case 'rewardIssue': {
