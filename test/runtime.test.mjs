@@ -87,3 +87,20 @@ test('new sale commands reject partial customer payments before ledger append', 
   await executeText('/sale Flower | 3.5 | g | 100.00 | 100.00 | pickup | Cash | Jane', ctx);
   assert.equal(calls.length, 1);
 });
+
+test('correction commands cannot reintroduce partial sales, refunds or physical returns', async () => {
+  const store = { append: async () => ({ duplicate: false, seq: 1 }) };
+  const ctx = { store, ownerId: '42', updateId: 124, today: '2026-12-16' };
+  await assert.rejects(
+    executeText('/correct sale-id | fix amount | {"kind":"sale","date":"2026-12-16","product":"Flower","quantity":"1","unit":"g","amount":"100.00","received":"50.00","method":"pickup","account":"Cash"}', ctx),
+    /fully settled|Partial payments are not accepted/,
+  );
+  await assert.rejects(
+    executeText('/correct sale-id | no refunds | {"kind":"refund","date":"2026-12-16","sale":"sale-id","amount":"10.00","account":"Cash"}', ctx),
+    /refund and physical-return records are not permitted/,
+  );
+  await assert.rejects(
+    executeText('/correct sale-id | no returns | {"kind":"returnStock","date":"2026-12-16","sale":"sale-id","quantity":"1","unit":"g"}', ctx),
+    /refund and physical-return records are not permitted/,
+  );
+});
