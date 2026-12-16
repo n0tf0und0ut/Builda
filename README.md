@@ -19,7 +19,7 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 - Customer purchase history, repeat-customer analysis, outstanding balances and concentration metrics.
 - Thirty-day stock disposition evaluation compares holding, controlled markdown, bundling, liquidation and reassessment; includes 0%, 10% and 20% price sensitivity against current weighted cost. No stock alerts or automatic markdowns; no demand lift or markdown optimum is invented.
 - Customer economics shows customer-level revenue, attributable product cost, gross profit, repeat interval and outstanding balances. Contribution remains explicitly unknown until customer-specific servicing costs can be attributed.
-- Replenishment reports 60-day sales pace and estimated stock coverage, but withholds order quantities until supplier lead time, incoming stock, minimum order and owner-approved cash allocation are known.
+- Replenishment reports 60-day sales pace and estimated stock coverage. Supplier minimum order is a universal one unit, so no MOQ field is required. Unknown delivery time reduces timing confidence but does not block a recommendation; incoming stock and owner-approved cash allocation remain relevant before committing to a purchase.
 - Business recommendations surface stated-reserve shortfalls, open payables and business debt alongside inventory and customer evidence.
 - CI runs domain tests and PostgreSQL integration tests on Node 22 with PostgreSQL 16.
 
