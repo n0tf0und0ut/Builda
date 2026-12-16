@@ -229,8 +229,10 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const c = findCustomer(state, raw);
       if (!c) throw new BuildaError('Customer not found. Create one with /newcustomer Name.');
       const entitlements = state.loyaltyEntitlements.filter((e) => e.customerId === c.id && e.status === 'unissued');
-      const credits = state.customerCredits.filter((x) => x.customerId === c.id && x.remaining > 0);
-      return { text: `CUSTOMER: ${safe(c.name)}\nCustomer ID: ${safe(c.id)}\nContact: ${safe(c.contact || 'Not recorded')}\nSales: ${c.sales}\nRevenue: ${dollars(c.revenue)}\nCOGS: ${dollars(c.cogs)}\nOutstanding: ${dollars(c.outstanding)}\nAvailable credit: ${dollars(c.creditBalance ?? 0)}\nLoyalty stamps: ${c.stamps ?? 0}/10\nUnissued rewards: ${entitlements.length ? entitlements.map((e) => e.id).join(', ') : 'None'}\nCredit IDs: ${credits.length ? credits.map((x) => `${x.id} (${dollars(x.remaining)})`).join(', ') : 'None'}\nLast purchase: ${c.last ?? 'None'}\nNote: ${safe(c.note || 'None')}`, keyboard: mainMenu };
+      const credits = state.customerCredits.filter((x) => x.customerId === c.id);
+      const applications = (state.creditApplications ?? []).filter((x) => x.customerId === c.id);
+      const adjustments = (state.creditAdjustments ?? []).filter((x) => x.customerId === c.id);
+      return { text: `CUSTOMER: ${safe(c.name)}\nCustomer ID: ${safe(c.id)}\nContact: ${safe(c.contact || 'Not recorded')}\nSales: ${c.sales}\nRevenue: ${dollars(c.revenue)}\nCOGS: ${dollars(c.cogs)}\nOutstanding: ${dollars(c.outstanding)}\nAvailable credit: ${dollars(c.creditBalance ?? 0)}\nLoyalty stamps: ${c.stamps ?? 0}/10\nUnissued rewards: ${entitlements.length ? entitlements.map((e) => e.id).join(', ') : 'None'}\nCredit history: ${credits.length ? credits.map((x) => `${x.id} — ${x.type}; issued ${dollars(x.original)}; remaining ${dollars(x.remaining)}; source ${x.sourceSale ?? 'none'}; ${safe(x.reason)}`).join(' | ') : 'None'}\nCredit applications: ${applications.length ? applications.map((x) => `${x.id}: ${dollars(x.amount)} from ${x.creditId}`).join(' | ') : 'None'}\nCredit adjustments: ${adjustments.length ? adjustments.map((x) => `${x.id}: ${dollars(x.amount)} — ${safe(x.reason)}`).join(' | ') : 'None'}\nLast purchase: ${c.last ?? 'None'}\nNote: ${safe(c.note || 'None')}`, keyboard: mainMenu };
     }
     case 'creditbalance': {
       const { state } = await stateResult();
@@ -273,6 +275,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Unvalued earned entitlements: ${review.unvaluedEntitlements}`,
         `Existing reward monitoring: ${review.monitoringStatus}`,
         `Uniform reward-value check: ${review.fairness.uniformRewardValue ? 'Pass' : 'EXCEPTION'}`,
+        `Uniform stamp-treatment check: ${review.fairness.uniformStampTreatment ? 'Pass' : 'EXCEPTION'}`,
+        `Unacknowledged fairness/correction exceptions: ${review.fairness.exceptions}`,
         ...review.sensitivity.map((x) => `Order volume ${Math.round(x.qualifyingOrderVolume * 100)}%: expected monthly accrual ${dollars(x.expectedMonthlyRewardAccrual)}; 50/75/100% redemption ${x.redemption.map((r) => dollars(r.expectedMonthlyCreditUse)).join('/')}`),
         `Estimated months to milestones at observed trend: ${review.milestoneTiming.map((x) => '
       ].join('\n'), keyboard: mainMenu };
