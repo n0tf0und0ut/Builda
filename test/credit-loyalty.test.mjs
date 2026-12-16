@@ -213,3 +213,14 @@ test('a legacy partially paid sale cannot be closed as a qualifying loyalty orde
   append(rows, 'orderClose', { orderId: 'partial-order' }, 'partial-close');
   assert.throws(() => replay(rows, date), /fully settled before it can be closed/);
 });
+
+test('sale corrections cannot reassign an immutable customer or order identity', () => {
+  const rows = base();
+  sale(rows, 'identity-sale', '100.00');
+  const replacement = { kind: 'sale', date, product: 'Flower', quantity: '1', unit: 'g',
+    amount: '100.00', received: '100.00', settled: true, method: 'pickup', account: 'Cash',
+    customer: 'Jordan', customerId: 'customer-1', orderId: 'different-order', closeOrder: true };
+  rows.push({ seq: rows.length + 1, id: 'identity-correction',
+    event: { kind: 'correct', date, target: 'identity-sale', replacement, reason: 'Attempt to move order' } });
+  assert.throws(() => replay(rows, date), /immutable order ID/);
+});
