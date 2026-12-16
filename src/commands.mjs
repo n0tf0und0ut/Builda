@@ -46,6 +46,7 @@ Record activity (use | between fields)
 /creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
 /rewardvalue amount | reason — permanently approve the fixed reward value after /rewardreview
 /rewardissue entitlement ID — issue the earned reward as customer credit
+/loyaltyadjust entitlement ID | reason — acknowledge a correction-related loyalty exception
 /expense Account | category | amount
 /inflow Account | amount
 /settings business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
@@ -145,9 +146,19 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (proposed > review.recommendedMaximum) throw new BuildaError(`Reward value exceeds the evidence-based ceiling of ${dollars(review.recommendedMaximum)}.`);
       return append({ kind: 'rewardValueApproved', date: today, amount: values[0], note: values.slice(1).join(' | ') });
     }
-    case 'rewardissue':
+    case 'rewardissue': {
       requireFields(1, '/rewardissue entitlement ID');
-      return append({ kind: 'rewardIssue', date: today, entitlement: values[0] });
+      const { state } = await stateResult();
+      const entitlement = state.loyaltyEntitlements.find((x) => x.id === values[0] && x.status === 'unissued');
+      if (!entitlement) throw new BuildaError('Unissued reward entitlement not found.');
+      if (state.rewardValue === null) throw new BuildaError('Approve the fixed reward value before issuing spendable credit.');
+      return append({ kind: 'rewardIssue', date: today, entitlement: entitlement.id,
+        customer: entitlement.customer, customerId: entitlement.customerId,
+        amount: (state.rewardValue / 100).toFixed(2), earnedDate: entitlement.earnedDate });
+    }
+    case 'loyaltyadjust':
+      requireFields(2, '/loyaltyadjust entitlement ID | owner review reason');
+      return append({ kind: 'loyaltyAdjustment', date: today, entitlement: values[0], reason: values.slice(1).join(' | ') });
     case 'expense':
       requireFields(3, '/expense Account | category | amount');
       if (!amount(values[2])) throw new BuildaError('Enter a valid USD amount.');
@@ -189,6 +200,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Business receivables: ${dollars(s.businessReceivables)}`,
         `Business payables: ${dollars(s.businessPayables)}`,
         `Customer credit liability: ${dollars(s.customerCreditLiability ?? 0)}`,
+        `Pending loyalty reward payable: ${dollars(s.loyaltyRewardPayable ?? 0)}`,
         `Business debt: ${dollars(s.businessDebt)}`,
         `Business equity: ${dollars(s.businessEquity)}`,
         `Personal net worth: ${dollars(s.personalWorth)}`,
@@ -228,10 +240,12 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         'Rule: one stamp per closed, named-customer order of at least $100.00.',
         'Ten stamps earn one permanent reward; remaining stamps roll over.',
         `Fixed reward value: ${state.rewardValue === null ? 'Not approved' : dollars(state.rewardValue)}`,
-        `Customer-credit liability: ${dollars(state.summary.customerCreditLiability ?? 0)}`,
+        `Issued customer-credit liability: ${dollars(state.summary.customerCreditLiability ?? 0)}`,
+        `Pending loyalty reward payable: ${dollars(state.summary.loyaltyRewardPayable ?? 0)}`,
         `Unissued reward entitlements: ${pending.length}`,
         ...state.customers.map((c) => `${safe(c.name)} — ${c.stamps ?? 0}/10 stamps; ${c.rewardsEarned ?? 0} earned; ${c.rewardsIssued ?? 0} issued; ${dollars(c.creditBalance ?? 0)} available credit`),
         pending.length ? 'Pending entitlement IDs: ' + pending.map((e) => e.id).join(', ') : 'No pending reward entitlements.',
+        state.loyaltyExceptions.length ? 'Correction exceptions requiring owner review: ' + state.loyaltyExceptions.filter((e) => !e.acknowledged).map((e) => e.entitlementId).join(', ') : 'No correction-related loyalty exceptions.',
       ].join('\n'), keyboard: mainMenu };
     }
     case 'rewardreview': {
