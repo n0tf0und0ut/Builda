@@ -1,6 +1,6 @@
 # Customer Credit and Loyalty Program Requirements
 
-**Status:** Runtime implementation added; CI and staging acceptance are still required. The fixed reward amount remains owner-approved configuration, not a preselected value.  
+**Status:** Runtime implementation merged to main; GitHub Actions passed 48/48 tests on the branch and merged main. Live staging acceptance remains required. The fixed reward amount remains owner-approved configuration, not a preselected value.  
 **Scope:** Builda's owner-operated, Telegram-first business system.
 
 This document consolidates the owner's customer-credit, loyalty, fairness, and profitability decisions. It is the source of truth for implementation and acceptance tests.
