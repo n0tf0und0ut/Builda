@@ -149,7 +149,7 @@ export function replenishmentAssessment(state, today = new Date().toISOString().
       recommendation: recentDailyGrams <= 0 ? 'DO NOT REORDER: no recent demand is recorded' :
         'PLAN REORDER USING RECORDED SALES AND STOCK; VERIFY DELIVERY TIMING IF POSSIBLE',
       missingInputs: ['supplier lead time (optional; improves reorder timing)', 'confirmed incoming quantity', 'owner-approved cash allocation'],
-      reason: 'The 60-day sales pace is descriptive, not a demand forecast. Supplier minimum order is assumed to be one unit for every product, so no minimum-order input is needed. Unknown delivery time lowers timing confidence but does not block a stock-coverage recommendation. A purchase quantity remains withheld until incoming stock and available cash are confirmed.'
+      reason: 'The 60-day sales pace is descriptive, not a demand forecast. Supplier minimum order is assumed to be one unit for every product, so no minimum-order input is needed. Unknown delivery time lowers timing confidence but does not block a stock-coverage recommendation. A purchase quantity remains withheld until incoming stock and available cash are confirmed.',
       confidence: recentSold > 0 ? 'moderate: 60 days of recorded sales' : 'low: no recent sales signal',
       automaticAction: false,
     };
