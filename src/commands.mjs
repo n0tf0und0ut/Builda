@@ -34,7 +34,7 @@ Record activity (use | between fields)
 /newcustomer Name | contact (optional) | note (optional)
 /opening Product | quantity | g or oz | total cost
 /purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier
-/sale Product | quantity | g or oz | sale amount | amount received | pickup or delivery | business account | customer (optional)
+/sale Product | quantity | g or oz | sale amount | full amount received | pickup or delivery | business account | customer (optional)
 /expense Account | category | amount
 /inflow Account | amount
 /settings business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
@@ -88,7 +88,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'purchase', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
     case 'sale':
       requireFields(7, '/sale Product | quantity | g or oz | sale amount | amount received | pickup or delivery | business account | customer (optional)');
-      if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4]) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details. Amount received cannot exceed the sale amount.');
+      if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4]) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
+      if (Math.round(Number(values[3]) * 100) !== Math.round(Number(values[4]) * 100)) throw new BuildaError('Customer sales must be paid in full. Partial payments are not accepted. Use existing customer credit as part of full settlement.');
       return append({ kind: 'sale', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], received: values[4], method: values[5], account: values[6], customer: values[7] ?? '' });
     case 'expense':
       requireFields(3, '/expense Account | category | amount');
@@ -110,6 +111,11 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       let replacement;
       try { replacement = JSON.parse(values.slice(2).join(' | ')); } catch { throw new BuildaError('Replacement must be valid JSON for one complete ledger event.'); }
       if (!replacement || typeof replacement !== 'object' || Array.isArray(replacement)) throw new BuildaError('Replacement must be one complete ledger event object.');
+      if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('New refund and physical-return records are not permitted. Use customer credit instead.');
+      if (replacement.kind === 'sale') {
+        if (!amount(replacement.amount) || !amount(replacement.received) || Math.round(Number(replacement.amount) * 100) !== Math.round(Number(replacement.received) * 100))
+          throw new BuildaError('Corrected customer sales must be fully settled. Partial payments are not accepted.');
+      }
       return append({ kind: 'correct', date: today, target: values[0], replacement, reason: values[1] });
     }
     case 'report': {
