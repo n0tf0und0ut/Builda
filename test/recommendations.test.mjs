@@ -59,9 +59,12 @@ test('replenishment reports stock coverage and withholds quantity until constrai
   assert.equal(row.currentStockGrams, 850);
   assert.equal(row.recentSoldGrams, 150);
   assert.equal(row.estimatedDaysOfStock, 340);
-  assert.match(row.recommendation, /PLAN A REORDER ONLY AFTER/);
+  assert.match(row.recommendation, /PLAN REORDER USING RECORDED SALES AND STOCK/);
   assert.equal(row.automaticAction, false);
-  assert.ok(row.missingInputs.includes('supplier lead time'));
+  assert.ok(row.missingInputs.includes('supplier lead time (optional; improves reorder timing)'));
+  assert.ok(!row.missingInputs.some((input) => /minimum order|MOQ/i.test(input)));
+  assert.match(row.reason, /minimum order is one unit for every product/);
+  assert.match(row.reason, /does not block a stock-coverage recommendation/);
 });
 
 test('no recent demand does not produce a reorder quantity or a fabricated markdown price', () => {
