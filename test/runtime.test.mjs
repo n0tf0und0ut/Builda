@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { loadConfig } from '../src/config.mjs';
+import { executeText } from '../src/commands.mjs';
+import { businessRecommendations, replenishmentAssessment } from '../src/recommendations.mjs';
+import { handleUpdate } from '../src/app.mjs';
+
+test('configuration rejects missing secrets and malformed owner IDs', () => {
+  assert.throws(() => loadConfig({}), /BUILDA_OWNER_TELEGRAM_ID/);
+  assert.throws(() => loadConfig({
+    BUILDA_OWNER_TELEGRAM_ID: 'owner', TELEGRAM_BOT_TOKEN: '123456:abcdefghijklmnopqrstuvwxyz',
+    BUILDA_LEDGER_KEY: 'a'.repeat(64), DATABASE_URL: 'postgres://localhost/builda',
+  }), /numeric Telegram user ID/);
+  const config = loadConfig({
+    BUILDA_OWNER_TELEGRAM_ID: '123456', TELEGRAM_BOT_TOKEN: '123456:abcdefghijklmnopqrstuvwxyz',
+    BUILDA_LEDGER_KEY: 'a'.repeat(64), DATABASE_URL: 'postgres://localhost/builda',
+  });
+  assert.equal(config.ownerId, '123456');
+});
+
+test('record commands map to validated, idempotent ledger events', async () => {
+  const calls = [];
+  const store = {
+    append: async (owner, event, options) => { calls.push({ owner, event, options }); return { duplicate: false, seq: calls.length }; },
+  };
+  const ctx = { store, ownerId: '42', updateId: 987, today: '2026-12-16' };
+  await executeText('/newcustomer Jane Doe | 202-555-0100 | wholesale account', ctx);
+  await executeText('/sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Cash | Jane Doe', ctx);
+  assert.equal(calls[0].event.kind, 'customer');
+  assert.equal(calls[0].event.name, 'Jane Doe');
+  assert.equal(calls[1].event.kind, 'sale');
+  assert.equal(calls[1].event.quantity, '3.5');
+  assert.equal(calls[1].event.customer, 'Jane Doe');
+  assert.equal(calls[1].options.requestKey, '987');
+});
+
+test('command validation refuses malformed money and missing fields', async () => {
+  const store = { append: async () => { throw new Error('should not append'); } };
+  const ctx = { store, ownerId: '42', updateId: 1, today: '2026-12-16' };
+  await assert.rejects(executeText('/expense Cash | fuel | -5', ctx), /valid USD amount/);
+  await assert.rejects(executeText('/purchase Flower | 1 | g | 10.00', ctx), /Syntax:/);
+});
+
+test('30-day stock review does not create arbitrary markdown prices or buy quantities', () => {
+  const state = {
+    products: [{ name: 'Slow mover', weight: 10_000_000_000, cost: 1000, sold: 0, revenue: 0, lastSale: null, stockedSince: '2026-10-01' }],
+    sales: [], customers: [], payables: [], summary: { businessCash: 0 },
+  };
+  const recs = businessRecommendations(state, '2026-12-16');
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].action, 'HOLD AND STOP REORDERING');
+  assert.match(recs[0].priceGuidance, /Insufficient realized price/);
+  const replenishment = replenishmentAssessment(state);
+  assert.equal(replenishment[0].recommendation, 'No purchase quantity calculated');
+  assert.ok(replenishment[0].missingInputs.includes('supplier lead time'));
+});
+
+test('Telegram update handler rejects non-owner and non-private contexts', async () => {
+  let sent = 0;
+  const api = { sendMessage: async () => { sent++; }, answerCallback: async () => {} };
+  await handleUpdate({ update_id: 1, message: { from: { id: 9 }, chat: { id: 9, type: 'private' }, text: '/report' } }, {
+    api, store: {}, ownerId: '42',
+  });
+  await handleUpdate({ update_id: 2, message: { from: { id: 42 }, chat: { id: -100, type: 'supergroup' }, text: '/report' } }, {
+    api, store: {}, ownerId: '42',
+  });
+  assert.equal(sent, 1);
+});
