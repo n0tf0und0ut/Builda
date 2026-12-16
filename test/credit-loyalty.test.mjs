@@ -107,7 +107,8 @@ test('unpriced earned rewards are disclosed, then accrued exactly once when valu
   append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved after economic review' }, 'reward-value');
   state = replay(rows, date);
   assert.equal(state.rewardValue, 500);
-  assert.equal(state.summary.customerCreditLiability, 500);
+  assert.equal(state.summary.customerCreditLiability, 0);
+  assert.equal(state.summary.loyaltyRewardPayable, 500);
   assert.equal(state.monthly[0].expenses, 500);
   assert.equal(state.loyaltyEntitlements[0].accrued, true);
   assertBalanced(state);
@@ -119,9 +120,10 @@ test('reward issuance reclassifies no liability and redemption releases the liab
   for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
   append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved after review' }, 'reward-value');
   const entitlement = 'sale-10:reward:1';
-  append(rows, 'rewardIssue', { entitlement }, 'reward-credit');
+  append(rows, 'rewardIssue', { entitlement, customer: 'Jordan', customerId: 'customer-1', amount: '5.00', earnedDate: date }, 'reward-credit');
   let state = replay(rows, date);
   assert.equal(state.summary.customerCreditLiability, 500);
+  assert.equal(state.summary.loyaltyRewardPayable, 0);
   assert.equal(state.customers[0].creditBalance, 500);
   assert.equal(state.customerCredits[0].remaining, 500);
   sale(rows, 'redeem-reward', '100.00', { received: '95.00', creditId: 'reward-credit', creditApplied: '5.00' });
