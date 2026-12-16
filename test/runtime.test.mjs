@@ -101,6 +101,6 @@ test('correction commands cannot reintroduce partial sales, refunds or physical 
   );
   await assert.rejects(
     executeText('/correct sale-id | no returns | {"kind":"returnStock","date":"2026-12-16","sale":"sale-id","quantity":"1","unit":"g"}', ctx),
-    /refund and physical-return records are not permitted/,
+    /refund and physical-return records are disabled/i,
   );
 });
