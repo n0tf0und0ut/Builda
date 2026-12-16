@@ -109,6 +109,7 @@ export const kinds = [
   'debt',
   'repay',
   'product',
+  'customer',
   'openingStock',
   'purchase',
   'sale',
@@ -304,6 +305,11 @@ export function applyRow(books, { event: e, id }, today) {
       cash(account(e.account, d.domain), -c);
       d.balance -= c;
       if (d.domain === 'business') m.debtRepaid = add(m.debtRepaid, c);
+      break;
+    }
+    case 'customer': {
+      const n = name(e.name);
+      fresh(customers, n, { name: n, sales: 0, revenue: 0, cogs: 0, last: null, outstanding: 0, contact: optional(e, 'contact') || '', note: optional(e, 'note') || '' });
       break;
     }
     case 'product': {
