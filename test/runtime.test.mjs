@@ -4,6 +4,7 @@ import { loadConfig } from '../src/config.mjs';
 import { executeText } from '../src/commands.mjs';
 import { businessRecommendations, replenishmentAssessment } from '../src/recommendations.mjs';
 import { handleUpdate } from '../src/app.mjs';
+import { replay } from '../builda-engine.mjs';
 
 test('configuration rejects missing secrets and malformed owner IDs', () => {
   assert.throws(() => loadConfig({}), /BUILDA_OWNER_TELEGRAM_ID/);
@@ -65,4 +66,13 @@ test('Telegram update handler rejects non-owner and non-private contexts', async
     api, store: {}, ownerId: '42',
   });
   assert.equal(sent, 1);
+});
+
+test('30-day age is evaluated privately and is not emitted as a legacy stock alert', () => {
+  const state = replay([
+    { seq: 1, id: 'p', event: { kind: 'product', date: '2026-10-01', name: 'Aged stock' } },
+    { seq: 2, id: 's', event: { kind: 'openingStock', date: '2026-10-01', product: 'Aged stock', quantity: '1', unit: 'g', amount: '2.00' } },
+  ], '2026-12-16');
+  assert.equal(state.insights.some((x) => x.kind === 'inventory'), false);
+  assert.equal(businessRecommendations(state, '2026-12-16')[0].action, 'HOLD AND STOP REORDERING');
 });
