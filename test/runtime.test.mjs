@@ -102,7 +102,7 @@ test('correction commands cannot reintroduce partial sales, refunds or physical 
   );
   await assert.rejects(
     executeText('/correct sale-id | no refunds | {"kind":"refund","date":"2026-12-16","sale":"sale-id","amount":"10.00","account":"Cash"}', ctx),
-    (error) => /refund and physical-return records are disabled/i.test(error.message) && /Customer-credit issuance and redemption are not available yet/.test(error.message),
+    (error) => /refund and physical-return corrections are disabled/i.test(error.message) && /creditissue/.test(error.message) && /creditadjust/.test(error.message),
   );
   await assert.rejects(
     executeText('/correct sale-id | no returns | {"kind":"returnStock","date":"2026-12-16","sale":"sale-id","quantity":"1","unit":"g"}', ctx),
