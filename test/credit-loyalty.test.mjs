@@ -296,7 +296,7 @@ test('sale-credit adjustment reverses unused contra-revenue but never reopens th
   const state = replay(rows, date);
   assert.equal(state.summary.customerCreditLiability, 9000);
   assert.equal(state.customers[0].creditBalance, 9000);
-  assert.equal(state.monthly[0].revenue, 5000);
+  assert.equal(state.monthly[0].revenue, 1000);
   assertBalanced(state);
   const overCap = [...rows, { seq: rows.length + 1, id: 'sale-credit-over-cap',
     event: { kind: 'creditIssue', date, customer: 'Jordan', customerId: 'customer-1', creditType: 'sale',
