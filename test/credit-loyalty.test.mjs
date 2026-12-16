@@ -119,7 +119,7 @@ test('reward issuance reclassifies no liability and redemption releases the liab
   const rows = base();
   for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
   append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved after review' }, 'reward-value');
-  const entitlement = 'sale-10:reward:1';
+  const entitlement = 'sale-10:reward';
   append(rows, 'rewardIssue', { entitlement, customer: 'Jordan', customerId: 'customer-1', amount: '5.00', earnedDate: date }, 'reward-credit');
   let state = replay(rows, date);
   assert.equal(state.summary.customerCreditLiability, 500);
@@ -166,7 +166,7 @@ test('unused reward credit adjustment returns it to pending reward payable witho
   const rows = base();
   for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
   append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved' }, 'reward-value');
-  const entitlement = 'sale-10:reward:1';
+  const entitlement = 'sale-10:reward';
   append(rows, 'rewardIssue', { entitlement, customer: 'Jordan', customerId: 'customer-1', amount: '5.00' }, 'reward-credit');
   append(rows, 'creditAdjustment', { creditId: 'reward-credit', amount: '5.00', reason: 'Return unredeemed reward to pending status' }, 'reward-cancel');
   const state = replay(rows, date);
@@ -183,7 +183,7 @@ test('correcting an order after reward redemption preserves the issued credit an
   const rows = base();
   for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
   append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved' }, 'reward-value');
-  const entitlement = 'sale-10:reward:1';
+  const entitlement = 'sale-10:reward';
   append(rows, 'rewardIssue', { entitlement, customer: 'Jordan', customerId: 'customer-1', amount: '5.00', earnedDate: date }, 'reward-credit');
   sale(rows, 'redeem-reward', '100.00', { received: '95.00', creditId: 'reward-credit', creditApplied: '5.00' });
   rows.push({
