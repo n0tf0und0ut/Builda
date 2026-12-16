@@ -1,65 +1,48 @@
-# Extraction and migration status
+# Extraction and migration record
 
 ## Source provenance
 
 Extracted from `n0tf0und0ut/daily-bulletin`, PR #50, head commit
-`cf5d901bbd28588219615895d19321b01b37ee70` (2026-12-16 inspection).
+`cf5d901bbd28588219615895d19321b01b37ee70`.
 
-The PR is still a draft and remains unmerged. This extraction does not merge it,
-modify it, or change the Bus Stop repository.
+The source PR remains separate and untouched. Builda does not import the Bus Stop worker, admin/security modules, D1 database, publishing system, or Mini App.
 
-## Retained domain modules
+## Domain modules preserved
 
 - `builda-engine.mjs`: event replay, double-entry accounting, inventory, customer,
   supplier, receivable/payable, asset, debt, profitability, and forecasting logic.
 - `builda-journal.mjs`: journal construction.
 - `builda-progression.mjs`: progression and forecast calculations.
 - `builda-strategy.mjs`: business priorities and capital allocation.
-- `builda-crypto.mjs`: authenticated event encryption primitives.
-- `builda-checkpoint.mjs`: checkpoint and recovery primitives.
-- `builda-validation.mjs`: append validation and authenticated checkpoint updates.
-- `builda-report.mjs`: report and history projections.
-- `builda-overview.mjs`: encrypted overview cache.
+- `builda-crypto.mjs`: authenticated AES-GCM event encryption.
+- `builda-checkpoint.mjs`, `builda-validation.mjs`, `builda-report.mjs`,
+  `builda-overview.mjs`: original D1-specific projection and recovery references.
 
-## Deliberately excluded from the production runtime
+## Independent runtime
 
-The original `app-worker.mjs`, `worker.mjs`, `builda-api.mjs`,
-`wrangler.json`, and `mini/builda-*.{mjs,html,css}` are Cloudflare Worker,
-D1, Bus Stop, and Mini App integration. They are not part of the new product
-runtime because the product requirement is Telegram-native operation on
-EthioDeploy with managed PostgreSQL.
+The live application path is now:
 
-The original browser/D1 tests are not represented as passing tests here. They
-must be ported to PostgreSQL integration tests before production use.
+- `src/index.mjs`: process bootstrap and single-worker lock.
+- `src/telegram.mjs`: Telegram Bot API long polling, messages and backup documents.
+- `src/app.mjs`: owner-only update routing.
+- `src/commands.mjs`: Telegram commands and business views.
+- `src/store/postgres.mjs`: encrypted transactional PostgreSQL ledger.
+- `src/recommendations.mjs`: private inventory disposition and business review.
+- `migrations/001_initial.sql`: PostgreSQL schema.
 
-The copied `builda-checkpoint.mjs`, `builda-validation.mjs`, `builda-report.mjs`, and `builda-overview.mjs` still contain Cloudflare D1-shaped persistence interfaces. They are retained as migration references, not approved production storage adapters. Only the deterministic domain suite is currently portable; its 13 tests pass under Node 22 in GitHub Actions. The original D1/browser integration tests have not been ported and are not counted as passing.
+The old D1 files remain in the repository for traceability but are not imported by the production runtime.
 
-## Required migration gates
+## Business rules carried forward
 
-1. Build a Telegram-only bot interface; no web dashboard or Mini App.
-2. Implement PostgreSQL append-only event persistence with per-owner isolation,
-   idempotency, optimistic revision checks, and transactional writes.
-3. Port encrypted backup/export and fresh-database restore to PostgreSQL.
-4. Replace D1-specific checkpoint/report adapters without weakening integrity.
-5. Replace the old stock-risk alert with a 30-day stock-disposition recommendation.
-   Thirty days triggers an evaluation, not an automatic markdown.
-6. Replenishment recommendations must account for sales velocity, existing stock,
-   incoming orders, supplier lead time/minimum order, cash obligations, and
-   confidence. Never invent demand or recommend an unsupported quantity.
-7. Customer records must support purchase history, repeat intervals, lifetime
-   spend, and concentration. Do not create customer-facing product suggestions.
-8. Add owner approval, audit history, reversible corrections, and explicit
-   explanation of evidence and assumptions for every recommendation.
-9. Deploy as an EthioDeploy Background Worker using Node.js and managed PostgreSQL.
-   EthioDeploy injects `DATABASE_URL`; Telegram bot token and owner ID are secrets.
-10. Test domain regression, PostgreSQL transactions/concurrency, backup/restore,
-    access control, idempotency, and Telegram interaction flows before production.
-11. Preserve all original source and tests in the source repository; this extraction
-    is a new independent project, not a destructive move.
+- Personal and business books remain separate.
+- Weighted-average inventory cost and exact depletion are preserved.
+- Customer profiles are created explicitly or from recorded sales; anonymous sales remain anonymous.
+- Customer analytics are business-owner records, not customer-facing recommendations.
+- A 30-day no-sale period triggers a private disposition evaluation, not a stock alert.
+- A markdown is not automatically selected. Historic realized price and weighted cost establish a break-even floor when enough data exists.
+- Replenishment quantities are withheld until supplier lead time, incoming orders, minimum order and cash constraints are known. The software does not fabricate these inputs.
+- The six-month sustainable income indicator continues to require recorded reconciliation and close evidence.
 
-## Hosting notes
+## Validation
 
-EthioDeploy supports Node.js and Telegram long-polling Background Workers.
-Use a single active polling worker. Add the managed PostgreSQL addon and use the
-injected `DATABASE_URL`. Do not deploy this repository until the runtime and
-acceptance gates above are complete.
+CI includes the original 13 deterministic domain regression tests, Telegram command/security tests, and PostgreSQL integration coverage for transactional append, replay, duplicate request protection, concurrent writers, invalid event rejection, encrypted backup and restore.
