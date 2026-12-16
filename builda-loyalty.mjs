@@ -94,6 +94,9 @@ export function rewardReview(state, today) {
     stampsWithoutQualifyingOrder: unsupportedStamps,
     exceptions: (state.loyaltyExceptions ?? []).filter((x) => !x.acknowledged).length + missingStamps.length + unsupportedStamps.length,
   };
+  if (!fairness.uniformRewardValue || !fairness.uniformStampTreatment || fairness.exceptions > 0)
+    missing.push('resolve loyalty fairness or correction exceptions');
+  const approvalCeiling = missing.length ? null : recommendedMaximum;
   const monthly = [...(state.monthly ?? [])].sort((a, b) => a.month.localeCompare(b.month)).slice(-3);
   const trendPerMonth = monthly.length >= 3 ? (monthly[2].netProfit - monthly[0].netProfit) / 2 : null;
   const candidateMonthlyAccrual = candidate * avgMonthlyOrders / 10;
@@ -114,7 +117,7 @@ export function rewardReview(state, today) {
     cashHeadroom,
     incomeCeilingPerReward: incomeCeiling,
     cashCeilingPerReward: cashCeiling,
-    recommendedMaximum,
+    recommendedMaximum: approvalCeiling,
     milestoneCeilings: incomeCeilings,
     milestoneTiming,
     sensitivity,
