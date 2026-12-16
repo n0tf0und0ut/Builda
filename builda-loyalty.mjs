@@ -124,15 +124,6 @@ export function rewardReview(state, today) {
     ? null : Math.floor(cashHeadroom / cashDenominator);
   const recommendedMaximum = missing.length || incomeCeiling === null || cashCeiling === null || marginCeiling === null
     ? null : Math.max(0, Math.min(marginCeiling, incomeCeiling, cashCeiling));
-  const candidate = state.rewardValue ?? recommendedMaximum ?? 0;
-  const sensitivity = [0.5, 1, 1.5].map((volume) => ({
-    qualifyingOrderVolume: volume,
-    expectedMonthlyRewardAccrual: Math.round(candidate * avgMonthlyOrders * volume / 10),
-    redemption: [0.5, 0.75, 1].map((rate) => ({
-      rate,
-      expectedMonthlyCreditUse: Math.round(candidate * avgMonthlyOrders * volume / 10 * rate),
-    })),
-  }));
   const rewardCredits = (state.customerCredits ?? []).filter((credit) => credit.type === 'reward');
   const valueSet = new Set(rewardCredits.map((credit) => credit.original));
   for (const entitlement of state.loyaltyEntitlements ?? [])
@@ -153,6 +144,15 @@ export function rewardReview(state, today) {
   if (!fairness.uniformRewardValue || !fairness.uniformStampTreatment || fairness.exceptions > 0)
     missing.push('resolve loyalty fairness or correction exceptions');
   const approvalCeiling = missing.length ? null : recommendedMaximum;
+  const candidate = state.rewardValue ?? approvalCeiling ?? 0;
+  const sensitivity = [0.5, 1, 1.5].map((volume) => ({
+    qualifyingOrderVolume: volume,
+    expectedMonthlyRewardAccrual: Math.round(candidate * avgMonthlyOrders * volume / 10),
+    redemption: [0.5, 0.75, 1].map((rate) => ({
+      rate,
+      expectedMonthlyCreditUse: Math.round(candidate * avgMonthlyOrders * volume / 10 * rate),
+    })),
+  }));
   const verifiedSet = new Set(state.verifiedMonths ?? []);
   const monthly = [...(state.monthly ?? [])].filter((m) => verifiedSet.has(m.month))
     .sort((a, b) => a.month.localeCompare(b.month)).slice(-3);
