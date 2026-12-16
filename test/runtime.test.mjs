@@ -49,10 +49,10 @@ test('30-day stock review does not create arbitrary markdown prices or buy quant
   };
   const recs = businessRecommendations(state, '2026-12-16');
   assert.equal(recs.length, 1);
-  assert.equal(recs[0].action, 'HOLD AND STOP REORDERING');
+  assert.equal(recs[0].action, 'HOLD; PAUSE REORDERING');
   assert.match(recs[0].priceGuidance, /Insufficient realized price/);
   const replenishment = replenishmentAssessment(state);
-  assert.equal(replenishment[0].recommendation, 'No purchase quantity calculated');
+  assert.equal(replenishment[0].recommendation, 'DO NOT REORDER: no recent demand is recorded');
   assert.ok(replenishment[0].missingInputs.includes('supplier lead time'));
 });
 
