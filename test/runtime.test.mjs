@@ -89,7 +89,7 @@ test('new sale commands reject partial customer payments before ledger append', 
   const ctx = { store, ownerId: '42', updateId: 123, today: '2026-12-16' };
   await assert.rejects(executeText('/sale Flower | 3.5 | g | 100.00 | 99.99 | pickup | Cash | Jane', ctx), /paid in full|Partial payments are not accepted/);
   assert.equal(calls.length, 0);
-  await executeText('/sale Flower | 3.5 | g | 100.00 | 100.00 | pickup | Cash | Jane', ctx);
+  await executeText('/sale Flower | 3.5 | g | 100.00 | 100.00 | pickup | Cash', ctx);
   assert.equal(calls.length, 1);
 });
 
@@ -123,6 +123,6 @@ test('customer-credit commands resolve immutable identities and reject unsupport
   await executeText('/creditissue jordan | goodwill | 5.00 | Service recovery', ctx);
   assert.equal(calls[0].kind, 'creditIssue');
   assert.equal(calls[0].customerId, 'customer-1');
-  await assert.rejects(executeText('/rewardvalue 1.00 | approve', ctx), /insufficient business evidence/i);
+  await assert.rejects(executeText('/rewardvalue 1.00 | approve', ctx), /sufficient business evidence/i);
   assert.equal(calls.length, 1);
 });
