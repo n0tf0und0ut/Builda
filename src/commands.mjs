@@ -89,7 +89,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'sale':
       requireFields(7, '/sale Product | quantity | g or oz | sale amount | amount received | pickup or delivery | business account | customer (optional)');
       if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4]) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
-      if (Math.round(Number(values[3]) * 100) !== Math.round(Number(values[4]) * 100)) throw new BuildaError('Customer sales must be paid in full. Partial payments are not accepted. Use existing customer credit as part of full settlement.');
+      if (Math.round(Number(values[3]) * 100) !== Math.round(Number(values[4]) * 100)) throw new BuildaError('Customer sales must be paid in full. Partial payments are not accepted. Customer-credit application is not implemented yet; record only fully cash-settled sales.');
       return append({ kind: 'sale', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], received: values[4], method: values[5], account: values[6], customer: values[7] ?? '' });
     case 'expense':
       requireFields(3, '/expense Account | category | amount');
@@ -111,7 +111,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       let replacement;
       try { replacement = JSON.parse(values.slice(2).join(' | ')); } catch { throw new BuildaError('Replacement must be valid JSON for one complete ledger event.'); }
       if (!replacement || typeof replacement !== 'object' || Array.isArray(replacement)) throw new BuildaError('Replacement must be one complete ledger event object.');
-      if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('New refund and physical-return records are not permitted. Use customer credit instead.');
+      if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('Refund and physical-return records are disabled. Customer-credit issuance and redemption are not available yet.');
       if (replacement.kind === 'sale') {
         if (!amount(replacement.amount) || !amount(replacement.received) || Math.round(Number(replacement.amount) * 100) !== Math.round(Number(replacement.received) * 100))
           throw new BuildaError('Corrected customer sales must be fully settled. Partial payments are not accepted.');
