@@ -22,16 +22,21 @@ test('configuration rejects missing secrets and malformed owner IDs', () => {
 test('record commands map to validated, idempotent ledger events', async () => {
   const calls = [];
   const store = {
-    append: async (owner, event, options) => { calls.push({ owner, event, options }); return { duplicate: false, seq: calls.length }; },
+    append: async (owner, event, options) => { calls.push({ owner, event, options }); return { duplicate: false, seq: calls.length, id: 'ledger-' + calls.length }; },
+    state: async () => ({ state: { customers: [{ id: 'customer-jane', name: 'Jane Doe' }] } }),
   };
   const ctx = { store, ownerId: '42', updateId: 987, today: '2026-12-16' };
   await executeText('/newcustomer Jane Doe | 202-555-0100 | wholesale account', ctx);
   await executeText('/sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Cash | Jane Doe', ctx);
   assert.equal(calls[0].event.kind, 'customer');
   assert.equal(calls[0].event.name, 'Jane Doe');
+  assert.equal(typeof calls[0].event.customerId, 'string');
   assert.equal(calls[1].event.kind, 'sale');
   assert.equal(calls[1].event.quantity, '3.5');
   assert.equal(calls[1].event.customer, 'Jane Doe');
+  assert.equal(calls[1].event.customerId, 'customer-jane');
+  assert.equal(calls[1].event.settled, true);
+  assert.equal(calls[1].event.closeOrder, true);
   assert.equal(calls[1].options.requestKey, '987');
 });
 
