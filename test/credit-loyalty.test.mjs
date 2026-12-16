@@ -239,10 +239,12 @@ test('reward ceiling uses observed margin, qualifying-order rate, reserves, liab
     customerCredits: [],
     creditAdjustments: [],
     sales: [
-      { id: 'line-oct', orderId: 'order-oct', revenue: 10000, cost: 5000, distributionCost: 0 },
-      { id: 'line-nov', orderId: 'order-nov', revenue: 10000, cost: 5000, distributionCost: 0 },
-      { id: 'line-dec', orderId: 'order-dec', revenue: 10000, cost: 5000, distributionCost: 0 },
+      { id: 'line-oct', orderId: 'order-oct', customerId: 'customer-1', product: 'Flower', quantity: 1000000000, revenue: 10000, cost: 5000, distributionCost: 0 },
+      { id: 'line-nov', orderId: 'order-nov', customerId: 'customer-1', product: 'Flower', quantity: 1000000000, revenue: 10000, cost: 5000, distributionCost: 0 },
+      { id: 'line-dec', orderId: 'order-dec', customerId: 'customer-1', product: 'Flower', quantity: 1000000000, revenue: 10000, cost: 5000, distributionCost: 0 },
     ],
+    products: [{ name: 'Flower', weight: 2000000000, cost: 10000 }],
+    customers: [{ id: 'customer-1', name: 'Jordan' }],
     summary: { sustainable: 300000, businessCash: 100000, customerCreditLiability: 0,
       loyaltyRewardPayable: 0, businessPayables: 0, businessDebt: 0 },
     settings: { businessReserve: 10000, monthlyTax: 0, monthlyWorkingCapital: 0 },
@@ -263,6 +265,11 @@ test('reward ceiling uses observed margin, qualifying-order rate, reserves, liab
   assert.equal(review.milestoneTiming[1].estimatedMonthsAtObservedTrend, 1);
   assert.equal(review.fairness.uniformStampTreatment, true);
   assert.equal(review.fairness.uniformRewardValue, true);
+  assert.equal(review.redemptionProducts[0].product, 'Flower');
+  assert.equal(review.redemptionProducts[0].currentStockGrams, 2);
+  assert.equal(review.redemptionProducts[0].contributionPerGram, 5000);
+  assert.equal(review.customerPatterns[0].customer, 'Jordan');
+  assert.equal(review.customerPatterns[0].products[0].product, 'Flower');
 });
 
 test('sale lines cannot be merged into one order across different business dates', () => {
