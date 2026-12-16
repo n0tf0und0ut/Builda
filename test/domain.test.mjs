@@ -130,3 +130,113 @@ test('opening receivables move to the correct cash account without fabricating a
  assert.equal(after.summary.netWorth,before.summary.netWorth);assert.equal(after.summary.personalReceivables,0);
  assert.equal(after.monthly[0].revenue,0);assert.equal(after.monthly[0].businessCashFlow,0);
 });
+
+
+test('accounting parity: every principal flow balances by domain and historical corrections recompute inventory cost', () => {
+  const date = '2026-12-01';
+  const rows = [];
+  const push = (kind, fields) => {
+    const id = 'accounting-' + (rows.length + 1);
+    rows.push({ id, seq: rows.length + 1, event: { kind, date, ...fields } });
+    return id;
+  };
+  push('account', { name: 'Cash', domain: 'business', amount: '100' });
+  push('account', { name: 'Owner', domain: 'personal', amount: '0' });
+  push('product', { name: 'A' });
+  const purchase = push('purchase', {
+    product: 'A', quantity: '3', unit: 'g', amount: '10', paid: '2', account: 'Cash',
+  });
+  const sale = push('sale', {
+    product: 'A', quantity: '2', unit: 'g', amount: '20', received: '10',
+    account: 'Cash', method: 'delivery', distributionCost: '1',
+  });
+  push('payPayable', { payable: purchase, account: 'Cash', amount: '3' });
+  push('collect', { sale, account: 'Cash', amount: '4' });
+  push('refund', { sale, amount: '5', credit: '2', account: 'Cash' });
+  push('returnStock', { sale, quantity: '1', unit: 'g' });
+  push('stockLoss', { product: 'A', quantity: '1', unit: 'g', note: 'Damaged' });
+  push('transfer', { account: 'Cash', to: 'Owner', amount: '4' });
+  push('expense', { account: 'Owner', category: 'Food', amount: '1' });
+
+  const original = replay(rows, date);
+  for (const journalEntry of original.journal) {
+    for (const domain of ['business', 'personal']) {
+      const lines = journalEntry.lines.filter((line) => line.domain === domain);
+      assert.equal(lines.reduce((value, line) => value + line.debit - line.credit, 0), 0);
+    }
+  }
+  const lines = original.journal.flatMap((entry) => entry.lines);
+  assert.equal(
+    lines.filter((line) => line.group === 'Inventory').reduce((value, line) => value + line.debit - line.credit, 0),
+    original.summary.inventory,
+  );
+  assert.equal(
+    lines.filter((line) => line.group === 'Revenue').reduce((value, line) => value + line.credit - line.debit, 0),
+    original.monthly[0].revenue,
+  );
+  assert.equal(original.batches[0].cost, 1000);
+
+  push('correct', {
+    target: purchase,
+    reason: 'Supplier invoice correction',
+    replacement: { ...rows[3].event, amount: '15' },
+  });
+  const corrected = replay(rows, date);
+  assert.equal(corrected.batches[0].cost, 1500);
+  assert.equal(corrected.summary.inventory, 500);
+  assert.equal(corrected.summary.receivables, original.summary.receivables);
+});
+
+test('accounting parity: closed-month income qualification, debt reversals and capital allocation conserve funds', () => {
+  const rows = [];
+  const add = (date, kind, fields) => {
+    const id = 'capital-' + (rows.length + 1);
+    rows.push({ seq: rows.length + 1, id, event: { date, kind, ...fields } });
+    return id;
+  };
+  add('2026-01-01', 'account', { name: 'Cash', domain: 'business', amount: '1000' });
+  add('2026-01-01', 'settings', {
+    businessReserve: '100', personalReserve: '100', monthlyTax: '0',
+    monthlyWorkingCapital: '0', monthlyBusinessExpenses: '20', monthlyPersonalExpenses: '100',
+  });
+  add('2026-01-01', 'product', { name: 'Stock' });
+  add('2026-01-01', 'openingStock', { product: 'Stock', quantity: '100', unit: 'g', amount: '0' });
+  for (let i = 1; i <= 7; i++) {
+    const month = '2026-0' + i;
+    const after = '2026-0' + (i + 1);
+    add(month + '-10', 'sale', {
+      product: 'Stock', quantity: '1', unit: 'g',
+      amount: i === 7 ? '100' : '3600',
+      received: i === 7 ? '100' : '3600',
+      account: 'Cash', method: 'pickup',
+    });
+    add(new Date(Date.UTC(2026, i, 0)).toISOString().slice(0, 10), 'reconcile', {
+      account: 'Cash',
+      amount: String(1000 + Math.min(i, 6) * 3600 + (i === 7 ? 100 : 0)),
+      statementRef: 'Statement for ' + month,
+      note: 'Cash matches',
+    });
+    add(after + '-01', 'monthClose', { period: month, note: 'Verified records' });
+  }
+  add('2026-08-02', 'debt', { name: 'Debt', domain: 'business', amount: '10' });
+  add('2026-08-03', 'repay', { name: 'Debt', domain: 'business', amount: '10', account: 'Cash' });
+  add('2026-08-04', 'borrow', { name: 'Debt', account: 'Cash', amount: '5' });
+
+  const state = replay(rows, '2026-08-10');
+  assert.equal(state.summary.sustainable, 10000);
+  assert.deepEqual(
+    state.achievements.filter((item) => item.metric === 'monthly income 350000').map((item) => [item.date, item.status]),
+    [['2026-07-01', 'achieved'], ['2026-08-01', 'lost']],
+  );
+  assert.deepEqual(
+    state.achievements.filter((item) => item.metric === 'debt elimination').map((item) => item.status),
+    ['achieved', 'lost'],
+  );
+  assert.equal(state.forecast.scenarios[0].monthlyCash, 10000);
+  const allocation = state.allocation;
+  assert.equal(
+    allocation.debtRepayment + allocation.reinvestment + allocation.personalIncome + allocation.additionalReserves,
+    allocation.available,
+  );
+  assert.equal(allocation.debtRepayment, 500);
+});
