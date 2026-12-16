@@ -264,3 +264,13 @@ test('reward ceiling uses observed margin, qualifying-order rate, reserves, liab
   assert.equal(review.fairness.uniformStampTreatment, true);
   assert.equal(review.fairness.uniformRewardValue, true);
 });
+
+test('sale lines cannot be merged into one order across different business dates', () => {
+  const rows = base();
+  sale(rows, 'day-one', '50.00', { orderId: 'cross-day', closeOrder: false });
+  rows.push({ seq: rows.length + 1, id: 'day-two', event: { kind: 'sale', date: '2026-12-17',
+    product: 'Flower', quantity: '1', unit: 'g', amount: '50.00', received: '50.00',
+    settled: true, method: 'pickup', account: 'Cash', customer: 'Jordan', customerId: 'customer-1',
+    orderId: 'cross-day', closeOrder: true } });
+  assert.throws(() => replay(rows, '2026-12-17'), /same business date/);
+});
