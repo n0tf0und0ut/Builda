@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { ledgerKey, seal, unseal } from '../../builda-crypto.mjs';
 import { replay, dayAt, BuildaError, correctionEdits } from '../../builda-engine.mjs';
+import { rewardReview } from '../../builda-loyalty.mjs';
 
 function cents(value) {
   if (typeof value !== 'string' || !/^\d{1,9}(\.\d{1,2})?$/.test(value)) throw new BuildaError('Enter a valid USD amount.');
@@ -32,6 +33,8 @@ function validateNewEvent(input, eventId) {
     for (const edit of correctionEdits(event)) {
       if (edit.replacement && ['refund', 'returnStock'].includes(edit.replacement.kind))
         throw new BuildaError('Corrections cannot introduce refunds or physical returns.');
+      if (edit.replacement && ['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(edit.replacement.kind))
+        throw new BuildaError('Credit and loyalty liability events must be appended directly with their dedicated commands.');
       if (edit.replacement?.kind === 'sale') validateSale(edit.replacement, edit.target);
       if (edit.replacement?.kind === 'customer' &&
         (typeof edit.replacement.customerId !== 'string' || !edit.replacement.customerId.trim()))
@@ -101,8 +104,18 @@ export class PostgresStore {
       const current = await this.events(owner, client);
       if (current.length !== Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const validatedEvent = validateNewEvent(event, id);
+      const today = dayAt(Date.now());
+      if (validatedEvent.kind === 'rewardValueApproved') {
+        if (validatedEvent.date !== today) throw new BuildaError('Fixed reward-value approval must be recorded on the current business date.');
+        const currentState = replay(current, today);
+        if (currentState.rewardValue !== null) throw new BuildaError('The fixed reward value has already been approved and cannot be changed.');
+        const review = rewardReview(currentState, today);
+        const proposed = cents(validatedEvent.amount);
+        if (review.recommendedMaximum === null || proposed > review.recommendedMaximum)
+          throw new BuildaError('Reward value exceeds available evidence or the evidence-based financial ceiling. Run /rewardreview.');
+      }
       const candidate = { seq, id, created, event: validatedEvent };
-      replay([...current, candidate], dayAt(Date.now()));
+      replay([...current, candidate], today);
       const key = await ledgerKey(this.secret);
       const encrypted = await seal(key, { admin: owner, id, created }, validatedEvent);
       await client.query(
