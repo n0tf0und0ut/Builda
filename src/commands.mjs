@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { businessRecommendations, replenishmentAssessment } from './recommendations.mjs';
+import { rewardReview } from '../builda-loyalty.mjs';
 
 const parse = (raw) => raw.split('|').map((x) => x.trim());
 const amount = (value) => /^\d{1,9}(\.\d{1,2})?$/.test(value);
@@ -8,10 +9,13 @@ const qty = (value) => /^\d{1,6}(\.\d{1,6})?$/.test(value);
 const dollars = (cents) => '$' + (cents / 100).toFixed(2);
 const grams = (nanograms) => (nanograms / 1e9).toFixed(2) + ' g';
 const safe = (x) => String(x ?? '').replace(/[<>&]/g, '');
+const customerKey = (x) => String(x ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
+const findCustomer = (state, value) => state.customers.find((x) => customerKey(x.name) === customerKey(value));
 const menu = [
   [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Inventory', callback_data: 'stock' }],
   [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Customers', callback_data: 'customers' }],
-  [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Help', callback_data: 'help' }],
+  [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
+  [{ text: 'Loyalty', callback_data: 'loyalty' }, { text: 'Help', callback_data: 'help' }],
 ];
 
 export const mainMenu = { inline_keyboard: menu };
@@ -24,6 +28,9 @@ Quick views
 /replenish — replenishment assessment and missing inputs
 /customers — customer purchase history and repeat activity
 /customer Name — one customer profile
+/creditbalance [customer] — available customer-credit balances and IDs
+/loyalty — stamps, permanent rewards and credit balances
+/rewardreview — evidence-based fixed reward ceiling and missing inputs
 /history — latest ledger entries
 /backup — encrypted ledger backup
 /restore — then upload a Builda JSON backup
@@ -34,7 +41,11 @@ Record activity (use | between fields)
 /newcustomer Name | contact (optional) | note (optional)
 /opening Product | quantity | g or oz | total cost
 /purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier
-/sale Product | quantity | g or oz | sale amount | full amount received | pickup or delivery | business account | customer (optional)
+/sale Product | quantity | g or oz | sale amount | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional)
+/orderclose Order-ID — close a multi-line order and award its stamp
+/creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
+/rewardvalue amount | reason — permanently approve the fixed reward value after /rewardreview
+/rewardissue entitlement ID — issue the earned reward as customer credit
 /expense Account | category | amount
 /inflow Account | amount
 /settings business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
@@ -56,7 +67,10 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
   const stateResult = () => store.state(ownerId, today);
   const append = async (event) => {
     const result = await store.append(ownerId, event, { requestKey: String(updateId ?? randomUUID()) });
-    return { text: result.duplicate ? 'That Telegram update was already recorded.' : `Recorded as ledger entry #${result.seq}.`, keyboard: mainMenu };
+    const details = event.kind === 'sale' ? `\nOrder ID: ${event.orderId}` :
+      event.kind === 'creditIssue' ? `\nCustomer credit ID: ${result.id}` :
+        event.kind === 'rewardIssue' ? `\nCustomer credit ID: ${result.id}` : '';
+    return { text: result.duplicate ? 'That Telegram update was already recorded.' : `Recorded as ledger entry #${result.seq}.${details}`, keyboard: mainMenu };
   };
   const values = parse(raw);
   const requireFields = (n, syntax) => {
@@ -77,7 +91,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'product', date: today, name: raw.trim() });
     case 'newcustomer':
       requireFields(1, '/newcustomer Name | contact (optional) | note (optional)');
-      return append({ kind: 'customer', date: today, name: values[0], contact: values[1] ?? '', note: values[2] ?? '' });
+      return append({ kind: 'customer', date: today, customerId: randomUUID(), name: values[0], contact: values[1] ?? '', note: values[2] ?? '' });
     case 'opening':
       requireFields(4, '/opening Product | quantity | g or oz | total cost');
       if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, unit and USD cost.');
@@ -86,11 +100,46 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       requireFields(7, '/purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier');
       if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, unit, cost and paid amount.');
       return append({ kind: 'purchase', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
-    case 'sale':
-      requireFields(7, '/sale Product | quantity | g or oz | sale amount | amount received | pickup or delivery | business account | customer (optional)');
+    case 'sale': {
+      requireFields(7, '/sale Product | quantity | g or oz | sale amount | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional)');
       if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4]) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
-      if (Math.round(Number(values[3]) * 100) !== Math.round(Number(values[4]) * 100)) throw new BuildaError('Customer sales must be paid in full. Partial payments are not accepted. Customer-credit application is not implemented yet; record only fully cash-settled sales.');
-      return append({ kind: 'sale', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], received: values[4], method: values[5], account: values[6], customer: values[7] ?? '' });
+      const creditApplied = values[9] || '0';
+      if (!amount(creditApplied) || Math.round(Number(values[3]) * 100) !== Math.round((Number(values[4]) + Number(creditApplied)) * 100))
+        throw new BuildaError('Every new customer sale must be fully settled by cash and/or one customer credit. Partial payments are not accepted.');
+      if (values[8] && Number(creditApplied) <= 0) throw new BuildaError('Enter a positive credit amount when supplying a credit ID.');
+      if (!values[8] && Number(creditApplied) > 0) throw new BuildaError('A customer credit ID is required.');
+      let customer = values[7] ?? '', customerId = '';
+      if (customer) {
+        const { state } = await stateResult();
+        const existing = findCustomer(state, customer);
+        if (existing) { customer = existing.name; customerId = existing.id; }
+        else customerId = randomUUID();
+      }
+      const orderId = values[10] || randomUUID();
+      return append({ kind: 'sale', date: today, product: values[0], quantity: values[1], unit: values[2],
+        amount: values[3], received: values[4], settled: true, method: values[5], account: values[6],
+        customer, customerId, creditId: values[8] ?? '', creditApplied, orderId, closeOrder: !values[10] });
+    }
+    case 'orderclose':
+      requireFields(1, '/orderclose Order-ID');
+      return append({ kind: 'orderClose', date: today, orderId: values[0] });
+    case 'creditissue': {
+      requireFields(4, '/creditissue Customer | sale or goodwill | amount | reason | source sale ID (required for sale)');
+      if (!['sale', 'goodwill'].includes(values[1]) || !amount(values[2])) throw new BuildaError('Choose sale or goodwill credit and enter a valid amount.');
+      if (values[1] === 'sale' && !values[4]) throw new BuildaError('Sale-related credit requires the original sale ID.');
+      const { state } = await stateResult();
+      const cust = findCustomer(state, values[0]);
+      if (!cust) throw new BuildaError('Customer not found. Create the customer before issuing credit.');
+      return append({ kind: 'creditIssue', date: today, customer: cust.name, customerId: cust.id,
+        creditType: values[1], amount: values[2], reason: values[3], sourceSale: values[4] ?? '' });
+    }
+    case 'rewardvalue':
+      requireFields(2, '/rewardvalue amount | reason');
+      if (!amount(values[0]) || Number(values[0]) <= 0) throw new BuildaError('Enter a positive fixed reward amount.');
+      return append({ kind: 'rewardValueApproved', date: today, amount: values[0], note: values.slice(1).join(' | ') });
+    case 'rewardissue':
+      requireFields(1, '/rewardissue entitlement ID');
+      return append({ kind: 'rewardIssue', date: today, entitlement: values[0] });
     case 'expense':
       requireFields(3, '/expense Account | category | amount');
       if (!amount(values[2])) throw new BuildaError('Enter a valid USD amount.');
@@ -113,8 +162,11 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!replacement || typeof replacement !== 'object' || Array.isArray(replacement)) throw new BuildaError('Replacement must be one complete ledger event object.');
       if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('Refund and physical-return records are disabled. Customer-credit issuance and redemption are not available yet.');
       if (replacement.kind === 'sale') {
-        if (!amount(replacement.amount) || !amount(replacement.received) || Math.round(Number(replacement.amount) * 100) !== Math.round(Number(replacement.received) * 100))
-          throw new BuildaError('Corrected customer sales must be fully settled. Partial payments are not accepted.');
+        const applied = replacement.creditApplied || '0';
+        if (!amount(replacement.amount) || !amount(replacement.received) || !amount(applied) ||
+          Math.round(Number(replacement.amount) * 100) !== Math.round((Number(replacement.received) + Number(applied)) * 100))
+          throw new BuildaError('Corrected customer sales must be fully settled by cash and/or one customer credit.');
+        replacement.settled = true;
       }
       return append({ kind: 'correct', date: today, target: values[0], replacement, reason: values[1] });
     }
@@ -128,6 +180,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Inventory at cost: ${dollars(s.inventory)}`,
         `Business receivables: ${dollars(s.businessReceivables)}`,
         `Business payables: ${dollars(s.businessPayables)}`,
+        `Customer credit liability: ${dollars(s.customerCreditLiability ?? 0)}`,
         `Business debt: ${dollars(s.businessDebt)}`,
         `Business equity: ${dollars(s.businessEquity)}`,
         `Personal net worth: ${dollars(s.personalWorth)}`,
@@ -143,14 +196,51 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     }
     case 'customers': {
       const { state } = await stateResult();
-      return { text: state.customers.length ? 'CUSTOMER RECORDS\n' + state.customers.map((c) => `${safe(c.name)} — ${c.sales} sale(s) — ${dollars(c.revenue)} revenue — ${dollars(c.outstanding)} outstanding`).join('\n') : 'No customer records yet.', keyboard: mainMenu };
+      return { text: state.customers.length ? 'CUSTOMER RECORDS\n' + state.customers.map((c) => `${safe(c.name)} — ${c.sales} sale(s) — ${dollars(c.revenue)} revenue — ${dollars(c.outstanding)} outstanding — ${dollars(c.creditBalance ?? 0)} credit — ${c.stamps ?? 0}/10 stamps`).join('\n') : 'No customer records yet.', keyboard: mainMenu };
     }
     case 'customer': {
       if (!raw.trim()) throw new BuildaError('Syntax: /customer Name');
       const { state } = await stateResult();
-      const c = state.customers.find((x) => x.name.toLowerCase() === raw.trim().toLowerCase());
+      const c = findCustomer(state, raw);
       if (!c) throw new BuildaError('Customer not found. Create one with /newcustomer Name.');
-      return { text: `CUSTOMER: ${safe(c.name)}\nContact: ${safe(c.contact || 'Not recorded')}\nSales: ${c.sales}\nRevenue: ${dollars(c.revenue)}\nCOGS: ${dollars(c.cogs)}\nOutstanding: ${dollars(c.outstanding)}\nLast purchase: ${c.last ?? 'None'}\nNote: ${safe(c.note || 'None')}`, keyboard: mainMenu };
+      const entitlements = state.loyaltyEntitlements.filter((e) => e.customerId === c.id && e.status === 'unissued');
+      const credits = state.customerCredits.filter((x) => x.customerId === c.id && x.remaining > 0);
+      return { text: `CUSTOMER: ${safe(c.name)}\nCustomer ID: ${safe(c.id)}\nContact: ${safe(c.contact || 'Not recorded')}\nSales: ${c.sales}\nRevenue: ${dollars(c.revenue)}\nCOGS: ${dollars(c.cogs)}\nOutstanding: ${dollars(c.outstanding)}\nAvailable credit: ${dollars(c.creditBalance ?? 0)}\nLoyalty stamps: ${c.stamps ?? 0}/10\nUnissued rewards: ${entitlements.length ? entitlements.map((e) => e.id).join(', ') : 'None'}\nCredit IDs: ${credits.length ? credits.map((x) => `${x.id} (${dollars(x.remaining)})`).join(', ') : 'None'}\nLast purchase: ${c.last ?? 'None'}\nNote: ${safe(c.note || 'None')}`, keyboard: mainMenu };
+    }
+    case 'creditbalance': {
+      const { state } = await stateResult();
+      const rows = state.customerCredits.filter((c) => c.remaining > 0 && (!raw.trim() || customerKey(c.customer) === customerKey(raw)));
+      return { text: rows.length ? 'AVAILABLE CUSTOMER CREDITS\n' + rows.map((c) => `${safe(c.customer)} — ID ${safe(c.id)} — ${dollars(c.remaining)} remaining — ${c.type}`).join('\n') : 'No available customer credits match that request.', keyboard: mainMenu };
+    }
+    case 'loyalty': {
+      const { state } = await stateResult();
+      const pending = state.loyaltyEntitlements.filter((e) => e.status === 'unissued');
+      return { text: [
+        'LOYALTY PROGRAM',
+        'Rule: one stamp per closed, named-customer order of at least $100.00.',
+        'Ten stamps earn one permanent reward; remaining stamps roll over.',
+        `Fixed reward value: ${state.rewardValue === null ? 'Not approved' : dollars(state.rewardValue)}`,
+        `Customer-credit liability: ${dollars(state.summary.customerCreditLiability ?? 0)}`,
+        `Unissued reward entitlements: ${pending.length}`,
+        ...state.customers.map((c) => `${safe(c.name)} — ${c.stamps ?? 0}/10 stamps; ${c.rewardsEarned ?? 0} earned; ${c.rewardsIssued ?? 0} issued; ${dollars(c.creditBalance ?? 0)} available credit`),
+        pending.length ? 'Pending entitlement IDs: ' + pending.map((e) => e.id).join(', ') : 'No pending reward entitlements.',
+      ].join('\n'), keyboard: mainMenu };
+    }
+    case 'rewardreview': {
+      const { state } = await stateResult();
+      const review = rewardReview(state, today);
+      return { text: [
+        'REWARD VALUE REVIEW',
+        `Closed qualifying orders: ${review.qualifyingOrders}`,
+        `Average qualifying orders/month (last 3 months): ${review.monthlyQualifyingOrders.toFixed(2)}`,
+        `25th-percentile realized gross profit/order: ${review.observedGrossProfitP25 === null ? 'Not established' : dollars(review.observedGrossProfitP25)}`,
+        `Sustainable monthly amount: ${review.sustainableIncome === null ? 'Not established' : dollars(review.sustainableIncome)}`,
+        ...review.milestoneCeilings.map((x) => `Ceiling preserving ${(x.target / 100).toFixed(0)}/month: ${x.maximum === null ? 'Not established' : dollars(x.maximum)}`),
+        `Maximum preserving the $2,400 milestone: ${review.recommendedMaximum === null ? 'Not established' : dollars(review.recommendedMaximum)}`,
+        `Unvalued earned entitlements: ${review.unvaluedEntitlements}`,
+        review.missing.length ? 'Missing evidence: ' + review.missing.join('; ') : 'Evidence threshold met; owner approval is still required.',
+        review.note,
+      ].join('\n'), keyboard: mainMenu };
     }
     case 'recommend': {
       const { state } = await stateResult();
