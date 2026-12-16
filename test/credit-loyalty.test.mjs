@@ -224,3 +224,43 @@ test('sale corrections cannot reassign an immutable customer or order identity',
     event: { kind: 'correct', date, target: 'identity-sale', replacement, reason: 'Attempt to move order' } });
   assert.throws(() => replay(rows, date), /immutable order ID/);
 });
+
+test('reward ceiling uses observed margin, qualifying-order rate, reserves, liabilities and verified income', () => {
+  const state = {
+    rewardValue: null,
+    loyaltyOrders: [
+      { id: 'order-oct', customerId: 'customer-1', amount: 10000, closed: true, closedDate: '2026-10-15' },
+      { id: 'order-nov', customerId: 'customer-1', amount: 10000, closed: true, closedDate: '2026-11-15' },
+      { id: 'order-dec', customerId: 'customer-1', amount: 10000, closed: true, closedDate: '2026-12-15' },
+    ],
+    loyaltyStamps: ['order-oct', 'order-nov', 'order-dec'].map((orderId) => ({ orderId })),
+    loyaltyEntitlements: [],
+    loyaltyExceptions: [],
+    customerCredits: [],
+    creditAdjustments: [],
+    sales: [
+      { id: 'line-oct', orderId: 'order-oct', revenue: 10000, cost: 5000, distributionCost: 0 },
+      { id: 'line-nov', orderId: 'order-nov', revenue: 10000, cost: 5000, distributionCost: 0 },
+      { id: 'line-dec', orderId: 'order-dec', revenue: 10000, cost: 5000, distributionCost: 0 },
+    ],
+    summary: { sustainable: 300000, businessCash: 100000, customerCreditLiability: 0,
+      loyaltyRewardPayable: 0, businessPayables: 0, businessDebt: 0 },
+    settings: { businessReserve: 10000, monthlyTax: 0, monthlyWorkingCapital: 0 },
+    verifiedMonths: ['2026-10', '2026-11', '2026-12'],
+    monthly: [
+      { month: '2026-10', netProfit: 280000 },
+      { month: '2026-11', netProfit: 290000 },
+      { month: '2026-12', netProfit: 300000 },
+    ],
+  };
+  const review = rewardReview(state, date);
+  assert.equal(review.observedGrossProfitP25, 5000);
+  assert.equal(review.monthlyQualifyingOrders, 1);
+  assert.equal(review.cashHeadroom, 90000);
+  assert.equal(review.recommendedMaximum, 5000);
+  assert.equal(review.candidateMonthlyAccrual, 500);
+  assert.equal(review.sustainableAfterReward, 299500);
+  assert.equal(review.milestoneTiming[1].estimatedMonthsAtObservedTrend, 1);
+  assert.equal(review.fairness.uniformStampTreatment, true);
+  assert.equal(review.fairness.uniformRewardValue, true);
+});
