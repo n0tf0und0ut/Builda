@@ -51,7 +51,7 @@ function stockDisposition(product, sales, today) {
   }
   const priceGuidance = priceScenarios.length
     ? `Historic realized price: ${money(historicPricePerGramCents)}/g. Current weighted cost: ${money(costPerGramCents)}/g. The 0%, 10%, and 20% price scenarios are comparisons only; no demand lift, carrying cost, or markdown optimum can be inferred from current records.`
-    : 'Insufficient realized selling-price or current cost history to calculate defensible price scenarios.';
+    : 'Insufficient realized price or current cost history to calculate defensible price scenarios.';
   return {
     type: 'stock_disposition', product: product.name, stockGrams: round(stockGrams, 3),
     stockCostCents: product.cost, daysSinceActivity: dateDays(today, anchor),
