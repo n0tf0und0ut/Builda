@@ -284,3 +284,22 @@ test('sale lines cannot be merged into one order across different business dates
     orderId: 'cross-day', closeOrder: true } });
   assert.throws(() => replay(rows, '2026-12-17'), /same business date/);
 });
+
+test('sale-credit adjustment reverses unused contra-revenue but never reopens the original issuance cap', () => {
+  const rows = base();
+  sale(rows, 'source-sale', '100.00');
+  append(rows, 'creditIssue', { customer: 'Jordan', customerId: 'customer-1', creditType: 'sale',
+    amount: '60.00', reason: 'Price adjustment', sourceSale: 'source-sale' }, 'sale-credit-60');
+  append(rows, 'creditAdjustment', { creditId: 'sale-credit-60', amount: '10.00', reason: 'Cancel unused balance' }, 'sale-credit-adjust');
+  append(rows, 'creditIssue', { customer: 'Jordan', customerId: 'customer-1', creditType: 'sale',
+    amount: '40.00', reason: 'Remaining sale allowance', sourceSale: 'source-sale' }, 'sale-credit-40');
+  const state = replay(rows, date);
+  assert.equal(state.summary.customerCreditLiability, 9000);
+  assert.equal(state.customers[0].creditBalance, 9000);
+  assert.equal(state.monthly[0].revenue, 5000);
+  assertBalanced(state);
+  const overCap = [...rows, { seq: rows.length + 1, id: 'sale-credit-over-cap',
+    event: { kind: 'creditIssue', date, customer: 'Jordan', customerId: 'customer-1', creditType: 'sale',
+      amount: '0.01', reason: 'Over cap', sourceSale: 'source-sale' } }];
+  assert.throws(() => replay(overCap, date), /original settled sale amount/);
+});
