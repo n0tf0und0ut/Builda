@@ -184,7 +184,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       let replacement;
       try { replacement = JSON.parse(values.slice(2).join(' | ')); } catch { throw new BuildaError('Replacement must be valid JSON for one complete ledger event.'); }
       if (!replacement || typeof replacement !== 'object' || Array.isArray(replacement)) throw new BuildaError('Replacement must be one complete ledger event object.');
-      if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('Refund and physical-return records are disabled. Customer-credit issuance and redemption are not available yet.');
+      if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('Refund and physical-return corrections are disabled. Use /creditissue for customer credit and /creditadjust for unused credit.');
       if (replacement.kind === 'sale') {
         const applied = replacement.creditApplied || '0';
         if (!amount(replacement.amount) || !amount(replacement.received) || !amount(applied) ||
