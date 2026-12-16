@@ -145,6 +145,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       requireFields(2, '/rewardvalue amount | reason');
       if (!amount(values[0]) || Number(values[0]) <= 0) throw new BuildaError('Enter a positive fixed reward amount.');
       const { state } = await stateResult();
+      if (state.rewardValue !== null) throw new BuildaError('The fixed reward value has already been approved and cannot be changed.');
       const review = rewardReview(state, today);
       const proposed = Math.round(Number(values[0]) * 100);
       if (review.recommendedMaximum === null) throw new BuildaError('Reward value cannot be approved yet: /rewardreview does not have sufficient business evidence.');
