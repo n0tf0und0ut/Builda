@@ -11,5 +11,8 @@ export function loadConfig(env = process.env) {
   const key = required('BUILDA_LEDGER_KEY');
   if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error('BUILDA_LEDGER_KEY must be 32 bytes encoded as 64 hexadecimal characters.');
   const databaseUrl = required('DATABASE_URL');
-  return { ownerId, token, key, databaseUrl, pollSeconds: 25, maxUpdateBatch: 50 };
+  let parsed;
+  try { parsed = new URL(databaseUrl); } catch { throw new Error('DATABASE_URL must be a valid PostgreSQL connection URL.'); }
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) throw new Error('DATABASE_URL must use the PostgreSQL protocol.');
+  return { ownerId, token, key, databaseUrl };
 }
