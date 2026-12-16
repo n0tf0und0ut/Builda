@@ -1,32 +1,67 @@
 # Builda
 
-Private, owner-operated business and financial recordkeeping with a deterministic decision engine.
+Private Telegram-native business bookkeeping, inventory analysis and decision support.
 
-Builda is being extracted from the Bus Stop repository so it can evolve and deploy independently. The original ledger engine is preserved as the source of truth; the runtime and persistence adapters are being separated from Cloudflare-specific infrastructure.
+Builda keeps a replayable, encrypted business ledger and turns recorded activity into financial reports and owner-only recommendations. It is a standalone Node.js application backed by PostgreSQL. It does not use the Bus Stop worker, Cloudflare D1, a website dashboard, or a Telegram Mini App.
 
-## Product constraints
+## Current implementation
 
-- Telegram is the sole user interface. No website dashboard or Telegram Mini App.
-- Deploy as a long-running Telegram bot/background worker on EthioDeploy.
-- PostgreSQL is the durable production store. No SQLite or Cloudflare D1 in production.
-- Owner-authorized actions only. No customer-facing recommendations, checkout, payment execution, automatic purchasing, or fulfillment.
-- Recommendations are advisory, evidence-based, explain their assumptions, and never silently execute.
-- Unknown values remain unknown; they are never treated as zero.
-- All money is integer USD cents. Inventory quantities and cost calculations retain the original engine's precision rules.
-- Customer records are for business analysis: purchase history, repeat activity, spending, and concentration.
+- Preserved deterministic accounting engine: double-entry journal, weighted-average inventory costing, integer-cent money, nanogram quantities, separate personal/business accounts, debt, receivables, payables, assets, corrections and replay.
+- PostgreSQL event ledger with per-owner sequencing, transaction locking, Telegram update idempotency, encrypted event payloads and atomic validation.
+- Private Telegram long-polling bot with strict owner ID checks, inline menu, customer profiles, sales, purchases, expenses, reports and history.
+- Encrypted JSON backup and empty-ledger restore.
+- Customer purchase history, repeat-customer analysis, outstanding balances and concentration metrics.
+- Thirty-day stock disposition evaluation. No stock alerts. No automatic markdown. The bot shows historic realized price and weighted cost and will not invent a markdown price.
+- Replenishment assessment explicitly identifies missing supplier lead time, incoming quantity, minimum order and cash-allocation inputs rather than fabricating an order quantity.
+- CI runs domain tests and PostgreSQL integration tests on Node 22 with PostgreSQL 16.
 
-## Repository status
+## Product boundaries
 
-This repository now contains the extracted deterministic engine, supporting ledger/strategy modules, provenance documentation, and 13 portable domain regression tests. GitHub Actions on Node 22 passes all 13 tests. The original Cloudflare Worker, D1 API, and Mini App are intentionally not deployed or copied into the new runtime. They remain in the source repository's PR #50 for provenance.
+- Telegram private chat is the only user interface.
+- One configured owner; no group access.
+- No bank connections, payment execution, checkout, settlement, automated purchasing or fulfillment.
+- No customer-facing product recommendations.
+- Recommendations are advisory and never execute actions.
+- Unknown values remain unknown; they are not treated as zero.
+- Money is USD integer cents inside the engine. Weight is integer nanograms.
+- PostgreSQL is the production persistence target. No SQLite or D1.
 
-The independent runtime layer will use Telegram Bot API + PostgreSQL and is tracked in [docs/EXTRACTION.md](docs/EXTRACTION.md).
+## Run locally
 
-## Development
-
-Node.js 22 or newer.
+Requires Node.js 22+ and PostgreSQL.
 
 ```sh
+cp .env.example .env
+npm install
 npm test
+npm start
 ```
 
-No production deployment is configured by this extraction commit.
+Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`. See [Operations](docs/OPERATIONS.md) and [Architecture](docs/ARCHITECTURE.md).
+
+## Telegram command reference
+
+Use `/menu` or `/help`. Financial entries use pipe-separated fields so names can contain spaces. Example:
+
+```text
+/account Business Cash | business | 2500.00
+/product Flower
+/newcustomer Jordan | 555-0100 | regular customer
+/opening Flower | 100 | g | 350.00
+/sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Business Cash | Jordan
+/report
+/recommend
+/backup
+```
+
+All records are appended to the ledger. Corrections append a reasoned void or replacement; originals are not overwritten.
+
+## Repository provenance
+
+The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at source commit `cf5d901bbd28588219615895d19321b01b37ee70`. The original PR remains separate and untouched. Cloudflare/D1-specific checkpoint/report files retained at the root are migration references only; the production runtime uses `src/store/postgres.mjs`.
+
+## Release status
+
+<badge>Staging acceptance required</badge>
+
+The code and CI suite are implemented. Do not treat a green CI run as proof of live Telegram or EthioDeploy acceptance. Before deployment, verify real bot permissions, TLS/database backup behavior, encrypted backup restore, and the configured owner account in staging. See [release gates](docs/OPERATIONS.md#release-gates).
