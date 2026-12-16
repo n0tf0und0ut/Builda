@@ -31,8 +31,11 @@ export class PostgresStore {
 
   async state(ownerId, today = dayAt(Date.now())) {
     const rows = await this.events(ownerId);
+    const head = await this.pool.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1', [String(ownerId)]);
+    const revision = Number(head.rows[0]?.revision ?? 0);
+    if (revision !== rows.length) throw new Error('Ledger revision does not match its event history.');
     const state = replay(rows, today);
-    return { version: rows.length, state, rows };
+    return { version: revision, state, rows };
   }
 
   async append(ownerId, event, { requestKey = randomUUID(), id = randomUUID(), created = Date.now() } = {}) {
@@ -58,6 +61,7 @@ export class PostgresStore {
       }
       const seq = Number(head.rows[0].revision) + 1;
       const current = await this.events(owner, client);
+      if (current.length !== Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const candidate = { seq, id, created, event };
       replay([...current, candidate], dayAt(Date.now()));
       const key = await ledgerKey(this.secret);
@@ -88,10 +92,12 @@ export class PostgresStore {
       [owner],
     );
     const head = await this.pool.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1', [owner]);
+    const revision = Number(head.rows[0]?.revision ?? 0);
+    if (revision !== rows.length) throw new Error('Ledger revision does not match its event history.');
     return {
       format: 'builda-encrypted-ledger-v1',
       ownerId: owner,
-      revision: Number(head.rows[0]?.revision ?? 0),
+      revision,
       exportedAt: new Date().toISOString(),
       events: rows.map((r) => ({ seq: Number(r.seq), id: r.id, created: Number(r.created), event: r.event })),
     };
@@ -99,8 +105,8 @@ export class PostgresStore {
 
   async restore(ownerId, backup) {
     const owner = String(ownerId);
-    if (!backup || backup.format !== 'builda-encrypted-ledger-v1' || backup.ownerId !== owner || !Array.isArray(backup.events))
-      throw new Error('Backup format or owner does not match this account.');
+    if (!backup || backup.format !== 'builda-encrypted-ledger-v1' || backup.ownerId !== owner || !Array.isArray(backup.events) || Number(backup.revision) !== backup.events.length)
+      throw new Error('Backup format, revision or owner does not match this account.');
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -110,6 +116,7 @@ export class PostgresStore {
       const key = await ledgerKey(this.secret);
       const decoded = [];
       for (const row of backup.events) {
+        if (typeof row.event !== 'string' || !row.event.startsWith('v1.')) throw new Error('Restore requires authenticated encrypted event records.');
         const event = await unseal(key, { admin: owner, id: row.id, created: Number(row.created), event: row.event });
         decoded.push({ seq: Number(row.seq), id: row.id, created: Number(row.created), event });
       }
