@@ -62,7 +62,7 @@ npm test
 npm start
 ```
 
-Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`. See [Operations](docs/OPERATIONS.md) and [Architecture](docs/ARCHITECTURE.md).
+Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`. See [Operations](docs/OPERATIONS.md), [Architecture](docs/ARCHITECTURE.md), and [EthioDeploy deployment](docs/ETHIODEPLOY.md).
 
 ## Telegram command reference
 
@@ -74,12 +74,16 @@ Use `/menu` or `/help`. Financial entries use pipe-separated fields so names can
 /newcustomer Jordan | 555-0100 | regular customer
 /opening Flower | 100 | g | 350.00
 /sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Business Cash | Jordan
+/creditissue Jordan | goodwill | 10.00 | service recovery
+/creditbalance Jordan
+/loyalty
+/rewardreview
 /report
 /recommend
 /backup
 ```
 
-All records are appended to the ledger. Corrections append a reasoned void or replacement; originals are not overwritten.
+All records are appended to the ledger. Credit and loyalty liability events require explicit adjustment commands; they cannot be silently voided. Sale corrections preserve immutable customer and order IDs. Originals are not overwritten.
 
 ## Repository provenance
 
@@ -89,4 +93,4 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 
 <badge>Staging acceptance required</badge>
 
-The code and CI suite are implemented. Do not treat a green CI run as proof of live Telegram or EthioDeploy acceptance. Before deployment, verify real bot permissions, TLS/database backup behavior, encrypted backup restore, and the configured owner account in staging. See [release gates](docs/OPERATIONS.md#release-gates).
+The runtime implementation is in progress on the customer-credit/loyalty feature branch; CI must pass before merge. Do not treat a green CI run as proof of live Telegram or EthioDeploy acceptance. Production still requires the owner to connect EthioDeploy, configure its Background Worker and secrets, and complete isolated staging acceptance. See [release gates](docs/OPERATIONS.md#release-gates) and [EthioDeploy deployment](docs/ETHIODEPLOY.md).
