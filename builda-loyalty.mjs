@@ -51,7 +51,7 @@ export function rewardReview(state, today) {
     product.contribution += contribution;
     productStats.set(sale.product, product);
     if (sale.customerId) {
-      const key = sale.customerId + '|' + sale.product;
+      const key = JSON.stringify([sale.customerId, sale.product]);
       const row = customerProducts.get(key) ?? { customerId: sale.customerId, product: sale.product, sales: 0, quantity: 0, contribution: 0 };
       row.sales++;
       row.quantity += sale.quantity;
