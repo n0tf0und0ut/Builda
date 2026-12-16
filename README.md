@@ -23,6 +23,21 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 - Business recommendations surface stated-reserve shortfalls, open payables and business debt alongside inventory and customer evidence.
 - CI runs domain tests and PostgreSQL integration tests on Node 22 with PostgreSQL 16.
 
+
+## Approved customer-credit and loyalty requirements
+
+See [Customer Credit and Loyalty](docs/CUSTOMER-CREDIT-AND-LOYALTY.md). This is an approved requirements specification; it does not mean the credit and loyalty features have already been implemented.
+
+Key decisions:
+- No customer refunds or physical returns; sale-related and goodwill customer credits are distinct, auditable liabilities.
+- No partial customer payments; supplier partial payments remain supported.
+- Every completed, fully settled, named-customer order of $100.00 or more earns exactly one stamp.
+- Ten stamps earn one permanent reward entitlement; unused stamps carry over.
+- The reward is a fixed dollar amount of customer credit, identical for every customer, with no cash conversion, transfer, expiry, stacking, or combination with other customer credit.
+- The customer chooses the purchase on which the reward credit is used; the order must be at least the reward's face value and the remainder must be fully settled.
+- The fixed reward amount must be approved before activation using observed business economics, expenses, debt, reserves, existing liabilities, and impact on the $2,400 / $3,000 / $3,500 financial milestones.
+- Profitability may determine the program-wide reward amount before launch, never an individual customer's entitlement.
+
 ## Product boundaries
 
 - Telegram private chat is the only user interface.
