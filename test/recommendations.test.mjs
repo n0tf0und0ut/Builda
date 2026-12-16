@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { replay } from '../builda-engine.mjs';
+import { businessRecommendations, replenishmentAssessment } from '../src/recommendations.mjs';
+
+const row = (kind, fields, seq, date = '2026-12-01') => ({ seq, id: 'recommendation-' + seq, event: { kind, date, ...fields } });
+function sampleState() {
+  return replay([
+    row('account', { name: 'Business Cash', domain: 'business', amount: '2000' }, 1, '2026-10-01'),
+    row('product', { name: 'Product' }, 2, '2026-10-01'),
+    row('purchase', { product: 'Product', quantity: '1000', unit: 'g', amount: '1000', account: 'Business Cash', supplier: 'Supplier' }, 3, '2026-10-01'),
+    row('customer', { name: 'Repeat Customer' }, 4, '2026-10-01'),
+    row('sale', { product: 'Product', quantity: '100', unit: 'g', amount: '300', received: '200', account: 'Business Cash', method: 'pickup', customer: 'Repeat Customer' }, 5, '2026-10-20'),
+    row('sale', { product: 'Product', quantity: '50', unit: 'g', amount: '75', received: '75', account: 'Business Cash', method: 'pickup', customer: 'Repeat Customer' }, 6, '2026-11-15'),
+    row('settings', { businessReserve: '2500', personalReserve: '0', monthlyTax: '0', monthlyWorkingCapital: '0', monthlyPersonalExpenses: '0', monthlyBusinessExpenses: '0' }, 7),
+    row('payable', { name: 'Supplier invoice', domain: 'business', amount: '50' }, 8),
+    row('debt', { name: 'Business loan', domain: 'business', amount: '100' }, 9),
+  ], '2026-12-01');
+}
+
+test('30-day stock evaluation compares price scenarios without auto-markdown or invented demand lift', () => {
+  const stock = businessRecommendations(sampleState(), '2026-12-01').find((item) => item.type === 'stock_disposition');
+  assert.ok(stock);
+  assert.equal(stock.daysSinceActivity, 16);
+  assert.equal(stock.automaticAction, false);
+  assert.deepEqual(stock.priceScenarios.map((item) => item.discountPercent), [0, 10, 20]);
+  assert.match(stock.priceGuidance, /no demand lift/);
+  assert.ok(stock.alternatives.includes('Hold and reassess'));
+});
+
+test('stock older than 30 days with slow sell-through recommends comparison, not a forced discount', () => {
+  const stock = businessRecommendations(sampleState(), '2026-12-20').find((item) => item.type === 'stock_disposition');
+  assert.equal(stock.daysSinceActivity, 35);
+  assert.equal(stock.action, 'COMPARE HOLDING WITH A CONTROLLED MARKDOWN');
+  assert.equal(stock.estimatedDaysToClear, 1020);
+  assert.equal(stock.automaticAction, false);
+});
+
+test('customer analysis distinguishes gross profit from unknown contribution and exposes credit risk', () => {
+  const customer = businessRecommendations(sampleState(), '2026-12-01').find((item) => item.type === 'customer_economics');
+  const row = customer.customers.find((item) => item.name === 'Repeat Customer');
+  assert.equal(row.sales, 2);
+  assert.equal(row.revenueCents, 37500);
+  assert.equal(row.grossProfitCents, 22500);
+  assert.equal(row.outstandingCents, 10000);
+  assert.match(row.contributionStatus, /unknown/);
+  assert.equal(row.averageDaysBetweenPurchases, 26);
+});
+
+test('liquidity reserve shortfall and open obligations are surfaced without allocating cash', () => {
+  const rows = businessRecommendations(sampleState(), '2026-12-01');
+  assert.equal(rows.find((item) => item.type === 'liquidity_risk').shortfallCents, 122500);
+  assert.equal(rows.find((item) => item.type === 'cash_priority').amountCents, 5000);
+  assert.equal(rows.find((item) => item.type === 'debt_review').amountCents, 10000);
+});
+
+test('replenishment reports stock coverage and withholds quantity until constraints are known', () => {
+  const row = replenishmentAssessment(sampleState(), '2026-12-01')[0];
+  assert.equal(row.currentStockGrams, 850);
+  assert.equal(row.recentSoldGrams, 150);
+  assert.equal(row.estimatedDaysOfStock, 340);
+  assert.match(row.recommendation, /PLAN A REORDER ONLY AFTER/);
+  assert.equal(row.automaticAction, false);
+  assert.ok(row.missingInputs.includes('supplier lead time'));
+});
+
+test('no recent demand does not produce a reorder quantity or a fabricated markdown price', () => {
+  const state = replay([
+    row('account', { name: 'Cash', domain: 'business', amount: '1000' }, 1, '2026-10-01'),
+    row('product', { name: 'Dormant' }, 2, '2026-10-01'),
+    row('purchase', { product: 'Dormant', quantity: '100', unit: 'g', amount: '100', account: 'Cash' }, 3, '2026-10-01'),
+  ], '2026-12-01');
+  const recommendations = businessRecommendations(state, '2026-12-01');
+  assert.equal(recommendations[0].action, 'HOLD; PAUSE REORDERING');
+  assert.equal(recommendations[0].priceScenarios.length, 0);
+  assert.equal(replenishmentAssessment(state, '2026-12-01')[0].estimatedDaysOfStock, null);
+});
