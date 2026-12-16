@@ -93,4 +93,4 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 
 <badge>Staging acceptance required</badge>
 
-The runtime implementation is in progress on the customer-credit/loyalty feature branch; CI must pass before merge. Do not treat a green CI run as proof of live Telegram or EthioDeploy acceptance. Production still requires the owner to connect EthioDeploy, configure its Background Worker and secrets, and complete isolated staging acceptance. See [release gates](docs/OPERATIONS.md#release-gates) and [EthioDeploy deployment](docs/ETHIODEPLOY.md).
+The customer-credit and loyalty runtime is merged to main. GitHub Actions passed all 48 tests on both the feature branch and the merged main commit. Do not treat green CI as proof of live Telegram or EthioDeploy acceptance. Production still requires the owner to connect EthioDeploy, configure its Background Worker and secrets, and complete isolated staging acceptance. See [release gates](docs/OPERATIONS.md#release-gates) and [EthioDeploy deployment](docs/ETHIODEPLOY.md).
