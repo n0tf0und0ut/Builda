@@ -27,7 +27,8 @@ export function beginEntry(event, id, books, month) {
   watch('Debt', debts, e.name, 'balance', -1);
   watch('Asset', assets, e.name, 'value', 1);
   const prior = { revenue: month.revenue, cogs: month.cogs, expenses: month.expenses,
-    customerCreditLiability: books.customerCreditLiability ?? 0 };
+    customerCreditLiability: books.customerCreditLiability ?? 0,
+    loyaltyRewardPayable: books.loyaltyRewardPayable ?? 0 };
   return () => {
     const lines = [];
     function post(domain, group, name, delta) {
@@ -52,7 +53,9 @@ export function beginEntry(event, id, books, month) {
     if (e.kind === 'bill' && e.domain === 'personal')
       post('personal', 'Expense', e.category.trim(), lines.find((l) => l.group === 'Payable').credit);
     const liabilityDelta = (books.customerCreditLiability ?? 0) - prior.customerCreditLiability;
-    if (liabilityDelta) post('business', 'Customer credit liability', 'Customer credits and earned rewards', -liabilityDelta);
+    if (liabilityDelta) post('business', 'Customer credit liability', 'Issued customer credits', -liabilityDelta);
+    const rewardPayableDelta = (books.loyaltyRewardPayable ?? 0) - prior.loyaltyRewardPayable;
+    if (rewardPayableDelta) post('business', 'Loyalty reward payable', 'Earned, unissued rewards', -rewardPayableDelta);
     if (e.kind === 'assetDisposal') {
       const domain = assets.get(e.name.trim()).domain;
       const proceeds = lines.find((l) => l.group === 'Cash')?.debit ?? 0;
