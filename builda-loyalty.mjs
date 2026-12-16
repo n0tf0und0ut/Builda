@@ -27,12 +27,58 @@ export function rewardReview(state, today) {
   const adjustmentsByCredit = new Map();
   for (const adjustment of state.creditAdjustments ?? [])
     adjustmentsByCredit.set(adjustment.creditId, (adjustmentsByCredit.get(adjustment.creditId) ?? 0) + adjustment.amount);
+  const saleCreditBySaleId = new Map();
   for (const credit of state.customerCredits ?? []) {
     if (credit.type !== 'sale' || !credit.sourceSale) continue;
+    const netCredit = credit.original - (adjustmentsByCredit.get(credit.id) ?? 0);
+    saleCreditBySaleId.set(credit.sourceSale, (saleCreditBySaleId.get(credit.sourceSale) ?? 0) + netCredit);
     const source = (state.sales ?? []).find((sale) => sale.id === credit.sourceSale);
     if (source?.orderId && grossProfitByOrder.has(source.orderId))
-      grossProfitByOrder.get(source.orderId).saleCredits += credit.original - (adjustmentsByCredit.get(credit.id) ?? 0);
+      grossProfitByOrder.get(source.orderId).saleCredits += netCredit;
   }
+  const productStats = new Map();
+  const customerProducts = new Map();
+  for (const sale of state.sales ?? []) {
+    const saleCredit = saleCreditBySaleId.get(sale.id) ?? 0;
+    const contribution = sale.revenue - sale.cost - (sale.distributionCost ?? 0) - saleCredit;
+    const product = productStats.get(sale.product) ?? { product: sale.product, sales: 0, quantity: 0, revenue: 0, cogs: 0, variableCost: 0, saleCredits: 0, contribution: 0 };
+    product.sales++;
+    product.quantity += sale.quantity;
+    product.revenue += sale.revenue;
+    product.cogs += sale.cost;
+    product.variableCost += sale.distributionCost ?? 0;
+    product.saleCredits += saleCredit;
+    product.contribution += contribution;
+    productStats.set(sale.product, product);
+    if (sale.customerId) {
+      const key = sale.customerId + '|' + sale.product;
+      const row = customerProducts.get(key) ?? { customerId: sale.customerId, product: sale.product, sales: 0, quantity: 0, contribution: 0 };
+      row.sales++;
+      row.quantity += sale.quantity;
+      row.contribution += contribution;
+      customerProducts.set(key, row);
+    }
+  }
+  const productStock = new Map((state.products ?? []).map((p) => [p.name, p.weight / 1e9]));
+  const productEconomics = [...productStats.values()].map((p) => ({
+    ...p,
+    currentStockGrams: productStock.get(p.product) ?? 0,
+    historicalCostPerGram: p.quantity > 0 ? p.cogs / (p.quantity / 1e9) : null,
+    contributionPerGram: p.quantity > 0 ? p.contribution / (p.quantity / 1e9) : null,
+    grossMargin: p.revenue > 0 ? p.contribution / p.revenue : null,
+  }));
+  const redemptionProducts = productEconomics.filter((p) => p.currentStockGrams > 0 && p.contributionPerGram > 0)
+    .sort((a, b) => b.contributionPerGram - a.contributionPerGram).slice(0, 5);
+  const customerNames = new Map((state.customers ?? []).map((c) => [c.id, c.name]));
+  const customerPatterns = [...new Set([...customerProducts.values()].map((x) => x.customerId))]
+    .map((customerId) => ({
+      customerId,
+      customer: customerNames.get(customerId) ?? customerId,
+      products: [...customerProducts.values()].filter((x) => x.customerId === customerId)
+        .map((x) => ({ ...x, currentStockGrams: productStock.get(x.product) ?? 0,
+          contributionPerGram: x.quantity > 0 ? x.contribution / (x.quantity / 1e9) : null }))
+        .sort((a, b) => b.sales - a.sales || (b.contributionPerGram ?? 0) - (a.contributionPerGram ?? 0)).slice(0, 3),
+    })).slice(0, 20);
   const grossProfits = qualifying.map((order) => {
     const row = grossProfitByOrder.get(order.id) ?? { revenue: 0, cogs: 0, variableCost: 0, saleCredits: 0 };
     return row.revenue - row.cogs - row.variableCost - row.saleCredits;
@@ -141,10 +187,12 @@ export function rewardReview(state, today) {
     candidateMonthlyAccrual,
     sustainableAfterReward,
     monitoringStatus: state.rewardValue === null ? 'Not activated' :
-      recommendedMaximum === null ? 'Insufficient evidence to assess the approved value' :
-        state.rewardValue > recommendedMaximum ? 'Approved value now exceeds the evidence-based ceiling; review prospectively without changing earned rewards' :
+      approvalCeiling === null ? 'Insufficient evidence or unresolved fairness exceptions to assess the approved value' :
+        state.rewardValue > approvalCeiling ? 'Approved value now exceeds the evidence-based ceiling; review prospectively without changing earned rewards' :
           'Approved value remains within the current evidence-based ceiling',
     fairness,
+    redemptionProducts,
+    customerPatterns,
     missing,
     note: 'The ceiling is the minimum of the lower-quartile realized gross profit, income headroom above the $2,400 milestone, and conservative cash headroom after operating reserve, tax and working-capital provisions, open payables and recorded customer-credit liabilities. Sensitivity scenarios use observed qualifying-order frequency; they are not forecasts. Trend estimates use verified months only. Outstanding debt is shown, but debt due dates and scheduled payments are not recorded, so debt-service timing and unrecorded overhead remain uncertainties. Owner approval is required.',
   };
