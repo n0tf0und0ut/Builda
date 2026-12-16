@@ -135,10 +135,16 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'creditIssue', date: today, customer: cust.name, customerId: cust.id,
         creditType: values[1], amount: values[2], reason: values[3], sourceSale: values[4] ?? '' });
     }
-    case 'rewardvalue':
+    case 'rewardvalue': {
       requireFields(2, '/rewardvalue amount | reason');
       if (!amount(values[0]) || Number(values[0]) <= 0) throw new BuildaError('Enter a positive fixed reward amount.');
+      const { state } = await stateResult();
+      const review = rewardReview(state, today);
+      const proposed = Math.round(Number(values[0]) * 100);
+      if (review.recommendedMaximum === null) throw new BuildaError('Reward value cannot be approved yet: /rewardreview does not have sufficient business evidence.');
+      if (proposed > review.recommendedMaximum) throw new BuildaError(`Reward value exceeds the evidence-based ceiling of ${dollars(review.recommendedMaximum)}.`);
       return append({ kind: 'rewardValueApproved', date: today, amount: values[0], note: values.slice(1).join(' | ') });
+    }
     case 'rewardissue':
       requireFields(1, '/rewardissue entitlement ID');
       return append({ kind: 'rewardIssue', date: today, entitlement: values[0] });
