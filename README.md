@@ -17,7 +17,7 @@ Builda is being extracted from the Bus Stop repository so it can evolve and depl
 
 ## Repository status
 
-This repository starts with the isolated deterministic domain engine and its documentation. The original Cloudflare Worker, D1 API, and Mini App are intentionally not deployed or copied into the new runtime. They remain in the source repository's PR #50 for provenance.
+This repository now contains the extracted deterministic engine, supporting ledger/strategy modules, provenance documentation, and 13 portable domain regression tests. GitHub Actions on Node 22 passes all 13 tests. The original Cloudflare Worker, D1 API, and Mini App are intentionally not deployed or copied into the new runtime. They remain in the source repository's PR #50 for provenance.
 
 The independent runtime layer will use Telegram Bot API + PostgreSQL and is tracked in [docs/EXTRACTION.md](docs/EXTRACTION.md).
 
