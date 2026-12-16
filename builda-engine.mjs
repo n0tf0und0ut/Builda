@@ -1044,6 +1044,13 @@ export function replay(rows, today) {
         const targetEvent = originals.get(target).event;
         check(!['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(targetEvent.kind),
           'Credit and loyalty liability events require an explicit, reasoned adjustment; they cannot be voided or replaced directly.');
+        if (targetEvent.kind === 'sale' && replacement?.kind === 'sale') {
+          check((replacement.orderId || target) === (targetEvent.orderId || target),
+            'A sale correction cannot change the immutable order ID.');
+          if (targetEvent.customerId)
+            check(replacement.customerId === targetEvent.customerId,
+              'A sale correction cannot change the immutable customer ID.');
+        }
         const old = revisions.has(target) ? revisions.get(target) : targetEvent;
         touched(old, row.seq);
         touched(replacement, row.seq);
