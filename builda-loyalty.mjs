@@ -71,14 +71,17 @@ export function rewardReview(state, today) {
     .sort((a, b) => b.contributionPerGram - a.contributionPerGram).slice(0, 5);
   const customerNames = new Map((state.customers ?? []).map((c) => [c.id, c.name]));
   const customerPatterns = [...new Set([...customerProducts.values()].map((x) => x.customerId))]
-    .map((customerId) => ({
-      customerId,
-      customer: customerNames.get(customerId) ?? customerId,
-      products: [...customerProducts.values()].filter((x) => x.customerId === customerId)
-        .map((x) => ({ ...x, currentStockGrams: productStock.get(x.product) ?? 0,
+    .map((customerId) => {
+      const rows = [...customerProducts.values()].filter((x) => x.customerId === customerId);
+      return {
+        customerId,
+        customer: customerNames.get(customerId) ?? customerId,
+        sales: rows.reduce((n, x) => n + x.sales, 0),
+        products: rows.map((x) => ({ ...x, currentStockGrams: productStock.get(x.product) ?? 0,
           contributionPerGram: x.quantity > 0 ? x.contribution / (x.quantity / 1e9) : null }))
-        .sort((a, b) => b.sales - a.sales || (b.contributionPerGram ?? 0) - (a.contributionPerGram ?? 0)).slice(0, 3),
-    })).slice(0, 20);
+          .sort((a, b) => b.sales - a.sales || (b.contributionPerGram ?? 0) - (a.contributionPerGram ?? 0)).slice(0, 3),
+      };
+    }).sort((a, b) => b.sales - a.sales).slice(0, 20);
   const grossProfits = qualifying.map((order) => {
     const row = grossProfitByOrder.get(order.id) ?? { revenue: 0, cogs: 0, variableCost: 0, saleCredits: 0 };
     return row.revenue - row.cogs - row.variableCost - row.saleCredits;
