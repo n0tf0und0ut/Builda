@@ -111,7 +111,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       let replacement;
       try { replacement = JSON.parse(values.slice(2).join(' | ')); } catch { throw new BuildaError('Replacement must be valid JSON for one complete ledger event.'); }
       if (!replacement || typeof replacement !== 'object' || Array.isArray(replacement)) throw new BuildaError('Replacement must be one complete ledger event object.');
-      if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('New refund and physical-return records are not permitted. Use customer credit instead.');
+      if (['refund', 'returnStock'].includes(replacement.kind)) throw new BuildaError('New refund and physical-return records are not permitted. Record an owner-approved customer-credit issuance only after that feature is available.');
       if (replacement.kind === 'sale') {
         if (!amount(replacement.amount) || !amount(replacement.received) || Math.round(Number(replacement.amount) * 100) !== Math.round(Number(replacement.received) * 100))
           throw new BuildaError('Corrected customer sales must be fully settled. Partial payments are not accepted.');
