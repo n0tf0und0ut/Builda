@@ -82,12 +82,16 @@ export function rewardReview(state, today) {
           .sort((a, b) => b.sales - a.sales || (b.contributionPerGram ?? 0) - (a.contributionPerGram ?? 0)).slice(0, 3),
       };
     }).sort((a, b) => b.sales - a.sales).slice(0, 20);
-  const grossProfits = qualifying.map((order) => {
-    const row = grossProfitByOrder.get(order.id) ?? { revenue: 0, cogs: 0, variableCost: 0, saleCredits: 0 };
-    return row.revenue - row.cogs - row.variableCost - row.saleCredits;
-  }).sort((a, b) => a - b);
+  const qualifyingEconomics = qualifying.map((order) =>
+    grossProfitByOrder.get(order.id) ?? { revenue: 0, cogs: 0, variableCost: 0, saleCredits: 0 });
+  const grossProfits = qualifyingEconomics.map((row) =>
+    row.revenue - row.cogs - row.variableCost - row.saleCredits).sort((a, b) => a - b);
   const marginCeiling = grossProfits.length
     ? grossProfits[Math.floor((grossProfits.length - 1) * 0.25)] : null;
+  const averageGrossProfit = grossProfits.length ? Math.round(grossProfits.reduce((a, b) => a + b, 0) / grossProfits.length) : null;
+  const averageCogs = qualifyingEconomics.length ? Math.round(qualifyingEconomics.reduce((a, b) => a + b.cogs, 0) / qualifyingEconomics.length) : null;
+  const averageVariableCost = qualifyingEconomics.length ? Math.round(qualifyingEconomics.reduce((a, b) => a + b.variableCost, 0) / qualifyingEconomics.length) : null;
+  const averageSaleCredit = qualifyingEconomics.length ? Math.round(qualifyingEconomics.reduce((a, b) => a + b.saleCredits, 0) / qualifyingEconomics.length) : null;
   const sustainable = state.summary?.sustainable ?? null;
   const businessCash = state.summary?.businessCash ?? null;
   const reserve = state.settings?.businessReserve ?? null;
@@ -170,6 +174,12 @@ export function rewardReview(state, today) {
     qualifyingOrders: qualifying.length,
     monthlyQualifyingOrders: avgMonthlyOrders,
     observedGrossProfitP25: marginCeiling,
+    averageGrossProfitPerQualifyingOrder: averageGrossProfit,
+    averageCogsPerQualifyingOrder: averageCogs,
+    averageVariableCostPerQualifyingOrder: averageVariableCost,
+    averageSaleCreditPerQualifyingOrder: averageSaleCredit,
+    estimatedGrossProfitAfterRewardAtP25: marginCeiling === null ? null : marginCeiling - candidate,
+    rewardValueAsP25GrossProfitShare: marginCeiling > 0 ? candidate / marginCeiling : null,
     sustainableIncome: sustainable,
     incomeHeadroomAbove2400: incomeCeilings[0].headroom,
     cashHeadroom,
