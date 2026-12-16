@@ -89,7 +89,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'sale':
       requireFields(7, '/sale Product | quantity | g or oz | sale amount | amount received | pickup or delivery | business account | customer (optional)');
       if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4]) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
-      if (Math.round(Number(values[3]) * 100) !== Math.round(Number(values[4]) * 100)) throw new BuildaError('Customer sales must be paid in full. Partial payments are not accepted. Use existing customer credit as part of full settlement.');
+      if (Math.round(Number(values[3]) * 100) !== Math.round(Number(values[4]) * 100)) throw new BuildaError('Customer sales must be paid in full. Partial payments are not accepted. Customer-credit application is not implemented yet; record only fully cash-settled sales.');
       return append({ kind: 'sale', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], received: values[4], method: values[5], account: values[6], customer: values[7] ?? '' });
     case 'expense':
       requireFields(3, '/expense Account | category | amount');
