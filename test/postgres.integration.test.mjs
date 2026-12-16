@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
+import { dayAt } from '../builda-engine.mjs';
 
 const enabled = Boolean(process.env.TEST_DATABASE_URL);
 test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted restore', { skip: !enabled }, async () => {
@@ -54,7 +55,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       /immutable customer ID/,
     );
     await assert.rejects(
-      store.append(owner, { kind: 'rewardValueApproved', date: new Date().toISOString().slice(0, 10), amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
+      store.append(owner, { kind: 'rewardValueApproved', date: dayAt(Date.now()), amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
       /evidence-based financial ceiling|Run \/rewardreview/i,
     );
     const afterInvalid = await store.state(owner, '2026-12-16');
