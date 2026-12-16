@@ -239,14 +239,18 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const { state } = await stateResult();
       const rows = state.customerCredits.filter((c) => c.remaining > 0 && (!raw.trim() || customerKey(c.customer) === customerKey(raw)));
       const applications = state.creditApplications ?? [];
-      return { text: rows.length ? 'AVAILABLE CUSTOMER CREDITS\n' + rows.map((c) => {
+      const shown = rows.slice(0, 25);
+      return { text: rows.length ? 'AVAILABLE CUSTOMER CREDITS\n' + shown.map((c) => {
         const used = applications.filter((a) => a.creditId === c.id).reduce((n, a) => n + a.amount, 0);
         return `${safe(c.customer)} — ID ${safe(c.id)} — ${dollars(c.remaining)} remaining of ${dollars(c.original)} — ${c.type}\nIssued: ${c.issuedDate}; applied: ${dollars(used)}; source sale: ${c.sourceSale ?? 'None'}; reason: ${safe(c.reason)}`;
-      }).join('\n') : 'No available customer credits match that request.', keyboard: mainMenu };
+      }).join('\n') + (rows.length > shown.length ? `\nShowing 25 of ${rows.length}; filter by customer to narrow the list.` : '') : 'No available customer credits match that request.', keyboard: mainMenu };
     }
     case 'loyalty': {
       const { state } = await stateResult();
       const pending = state.loyaltyEntitlements.filter((e) => e.status === 'unissued');
+      const unacknowledged = state.loyaltyExceptions.filter((e) => !e.acknowledged);
+      const recentStamps = (state.loyaltyStamps ?? []).slice(-15);
+      const shownCustomers = state.customers.slice(0, 20);
       return { text: [
         'LOYALTY PROGRAM',
         'Rule: one stamp per closed, named-customer order of at least $100.00.',
@@ -255,10 +259,12 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         `Issued customer-credit liability: ${dollars(state.summary.customerCreditLiability ?? 0)}`,
         `Pending loyalty reward payable: ${dollars(state.summary.loyaltyRewardPayable ?? 0)}`,
         `Unissued reward entitlements: ${pending.length}`,
-        ...state.customers.map((c) => `${safe(c.name)} — ${c.stamps ?? 0}/10 stamps; ${c.rewardsEarned ?? 0} earned; ${c.rewardsIssued ?? 0} issued; ${dollars(c.creditBalance ?? 0)} available credit`),
-        ...(state.loyaltyStamps ?? []).map((stamp) => `Stamp: ${safe(stamp.customer)} — ${stamp.date} — order ${safe(stamp.orderId)} — ${dollars(stamp.amount)}`),
-        pending.length ? 'Pending entitlement IDs: ' + pending.map((e) => e.id).join(', ') : 'No pending reward entitlements.',
-        state.loyaltyExceptions.length ? 'Correction exceptions requiring owner review: ' + state.loyaltyExceptions.filter((e) => !e.acknowledged).map((e) => e.entitlementId).join(', ') : 'No correction-related loyalty exceptions.',
+        ...shownCustomers.map((c) => `${safe(c.name)} — ${c.stamps ?? 0}/10 stamps; ${c.rewardsEarned ?? 0} earned; ${c.rewardsIssued ?? 0} issued; ${dollars(c.creditBalance ?? 0)} available credit`),
+        state.customers.length > shownCustomers.length ? `Showing 20 of ${state.customers.length} customers.` : '',
+        ...recentStamps.map((stamp) => `Stamp: ${safe(stamp.customer)} — ${stamp.date} — order ${safe(stamp.orderId)} — ${dollars(stamp.amount)}`),
+        `Showing ${recentStamps.length} most recent stamps.`,
+        pending.length ? 'Pending entitlement IDs: ' + pending.slice(0, 15).map((e) => e.id).join(', ') : 'No pending reward entitlements.',
+        unacknowledged.length ? 'Correction exceptions requiring owner review: ' + unacknowledged.slice(0, 15).map((e) => e.entitlementId).join(', ') : 'No correction-related loyalty exceptions.',
       ].join('\n'), keyboard: mainMenu };
     }
     case 'rewardreview': {
@@ -288,7 +294,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         'IN-STOCK POSITIVE-CONTRIBUTION PRODUCTS (owner analysis; no customer restriction):',
         ...(review.redemptionProducts.length ? review.redemptionProducts.map((p) => `${safe(p.product)} — stock ${p.currentStockGrams.toFixed(2)} g; historical cost ${dollars(p.historicalCostPerGram)}/g; realized contribution ${dollars(p.contributionPerGram)}/g; margin ${p.grossMargin === null ? 'not established' : (p.grossMargin * 100).toFixed(1) + '%'}`) : ['No positive-contribution product with recorded stock is currently supported by the data.']),
         'CUSTOMER PURCHASE PATTERNS (owner-only):',
-        ...(review.customerPatterns.length ? review.customerPatterns.map((c) => `${safe(c.customer)} — ${c.sales} sale line(s); most-purchased: ${c.products.map((p) => `${safe(p.product)} (${p.sales} sale(s), ${p.currentStockGrams.toFixed(2)} g available, ${dollars(p.contributionPerGram)}/g contribution)`).join('; ')}`) : ['No customer purchase patterns recorded.']),
+        ...(review.customerPatterns.length ? review.customerPatterns.slice(0, 5).map((c) => `${safe(c.customer)} — ${c.sales} sale line(s); most-purchased: ${c.products.map((p) => `${safe(p.product)} (${p.sales} sale(s), ${p.currentStockGrams.toFixed(2)} g available, ${dollars(p.contributionPerGram)}/g contribution)`).join('; ')}`) : ['No customer purchase patterns recorded.']),
         'Estimated months to milestones after candidate reward accrual (trend-based, not a forecast): ' + review.milestoneTiming.map((x) => '$' + (x.target / 100).toFixed(0) + ': ' + (x.estimatedMonthsAtObservedTrend === null ? 'not established' : x.estimatedMonthsAtObservedTrend + ' months')).join('; '),
         review.missing.length ? 'Missing evidence: ' + review.missing.join('; ') : 'Evidence threshold met; owner approval is still required.',
         review.note,
