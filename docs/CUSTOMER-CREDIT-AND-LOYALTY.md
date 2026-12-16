@@ -1,0 +1,217 @@
+# Customer Credit and Loyalty Program Requirements
+
+**Status:** Approved product requirements; implementation not yet complete.  
+**Scope:** Builda's owner-operated, Telegram-first business system.
+
+This document consolidates the owner's customer-credit, loyalty, fairness, and profitability decisions. It is the source of truth for implementation and acceptance tests.
+
+## 1. Business rules that remain in force
+
+- No customer refunds. Value returned to a customer is issued as customer credit.
+- No product returns and no return-to-stock workflow for new transactions.
+- No partial customer payments. A sale must be fully settled at the time it is recorded.
+- Supplier purchases may still be partially paid and create payables; the customer-payment rule does not silently change supplier accounting.
+- Assets do not depreciate. Their recorded value remains unchanged unless explicitly adjusted or disposed of.
+- Historical refund/return records must remain readable and auditable during migration; rejecting new operations must not corrupt historical replay.
+- Customer records are business CRM/history records, not customer-facing accounts.
+
+## 2. Customer credit
+
+### 2.1 Credit sources
+
+Builda must distinguish at least these credit types:
+
+1. **Sale-related credit:** Issued instead of a refund. It is tied to the original sale and customer. It reduces the sale's recognized revenue through a contra-revenue account and creates a customer-credit liability. It does not send cash out and does not restore inventory or reverse COGS because physical returns are not accepted.
+2. **Goodwill credit:** Issued independently of a sale. It records a goodwill/customer-service expense and creates a customer-credit liability.
+
+### 2.2 Credit ledger and use
+
+- Maintain an auditable per-customer ledger of issuance, source, reason, original amount, applications, reversals/corrections, and remaining balance.
+- Never allow credit to be over-applied or silently transferred between customers.
+- Applying customer credit to a new sale reduces the customer-credit liability; it is not a cash receipt.
+- A sale settled using customer credit must still record its full sale revenue and COGS.
+- No partial customer settlement: at sale completion, the full amount due must be settled using permitted tender(s). A mix of customer credit and cash may settle the full amount, but no unpaid remainder or receivable is created for a new sale.
+- Loyalty reward credit cannot be combined with other customer credit on the same order.
+- Credit is not cash, cannot be cashed out, and is not transferable.
+
+## 3. Loyalty program: universal entitlement
+
+### 3.1 Earning stamps
+
+- Every completed, fully settled order with a final eligible order total of **$100.00 or more** earns exactly **one stamp**.
+- $100.00 qualifies; $99.99 does not.
+- Order size above the threshold does not increase stamps: one qualifying order = one stamp.
+- Ten stamps earn one reward-credit entitlement. Any remainder carries forward: 11 stamps = one reward plus one stamp; 20 stamps = two rewards.
+- Only a named customer can earn stamps.
+- A sale must be fully settled to qualify. Customer credit used as a permitted tender counts toward settlement; an unpaid or partially settled sale does not qualify.
+- A single real-world order must not be split into multiple sale records to multiply stamps. The transaction model needs a stable order identity/idempotency key so retries, edits, and duplicate submissions cannot issue extra stamps.
+- Loyalty calculation uses the final eligible order amount after valid sale adjustments. Taxes, delivery charges, discounts, and other additions must follow one documented, consistently applied order-total definition before launch.
+
+### 3.2 Permanence, correction, and auditability
+
+- Stamps and earned rewards do not expire.
+- Stamps carry over after each ten-stamp conversion.
+- Every stamp, conversion, reward issuance, redemption, reversal, and correction must be attributable to its source transaction and timestamp.
+- Event replay must be deterministic and idempotent.
+- Voiding/correcting a qualifying sale must reverse or recompute its associated stamp and any downstream unredeemed entitlement correctly.
+- Do not silently revoke a reward that has already been redeemed. If a historical correction creates a deficit after redemption, record an explicit loyalty adjustment/exception for owner review; never rewrite history invisibly.
+- Owner-facing history must show qualifying orders, stamps earned, stamps converted, remaining stamps, rewards earned, issued, redeemed, and adjustments.
+
+## 4. Reward form and redemption
+
+### 4.1 Reward is fixed-value customer credit
+
+- The reward is a fixed dollar amount of customer credit, not a product selected by Builda.
+- Every customer receives exactly the same fixed reward amount for each earned reward.
+- The customer chooses what to buy; Builda does not personalize the dollar value based on that customer's profitability or purchasing history.
+- The reward amount must be established for the whole program before rewards are issued. It is not yet specified in this requirements document.
+- Builda must not launch/activate reward issuance until the owner approves a financially supported fixed amount.
+- Once approved, the amount is uniform. Changes apply prospectively only and cannot reduce or alter already-earned rewards.
+
+### 4.2 Redemption rules
+
+- A reward credit is issued only after ten stamps are earned and the owner approves issuance. The earned entitlement must be visible even before issuance.
+- Reward credit never expires.
+- Reward credit may be applied only to an order whose pre-credit eligible value is equal to or greater than the reward's face value.
+- The remaining amount on that order must be paid in full at the time of sale; no receivable or partial payment is allowed.
+- A loyalty reward cannot be combined with existing customer credit or another loyalty reward on the same order.
+- No cash conversion, cash refund, transfer to another customer, or stacking multiple loyalty rewards.
+- A reward is redeemed once only. Replays and duplicate requests must not double-redeem it.
+- Since the reward is credit rather than a product, product-for-product exchange rules do not apply. Customer choice is exercised by choosing the purchase on which the fixed credit is used.
+
+## 5. Fairness requirements
+
+Fairness means equal rules and equal monetary entitlement, not identical product preferences.
+
+- The same earning threshold, stamp count, reward threshold, fixed reward amount, expiration policy, and redemption restrictions apply to every customer.
+- No customer-specific stamp multipliers, selective waivers, profitability tiers, or discretionary reward values.
+- Personalization may inform owner-facing customer insights, but must not alter loyalty entitlement or fixed reward value.
+- Manual adjustments require a reason, actor, timestamp, and immutable audit record.
+- Builda should include fairness checks that compare program treatment across customers and flag deviations from the common rules.
+
+## 6. Profitability and financial-goal protection
+
+Profit is a core business objective. The loyalty program must not be designed as an isolated marketing feature that undermines the business's ability to reach its financial goals.
+
+### 6.1 Set the fixed reward amount using business-wide economics
+
+Before activation, Builda must calculate and present defensible reward-value scenarios using actual recorded business data, including:
+
+- Revenue and completed qualifying order history.
+- Product-level COGS and gross profit.
+- Discounts and other recorded variable costs.
+- Operating expenses actually recorded in Builda.
+- Debt obligations and scheduled payments.
+- Cash position and minimum operating reserve requirements, where configured.
+- Existing customer-credit liabilities and already-earned loyalty obligations.
+- Historical qualifying-order frequency and expected reward issuance/redemption rates.
+- Financial milestone targets of **$2,400, $3,000, and $3,500**.
+
+Do not treat revenue, gross profit, cash, and distributable profit as interchangeable. Gross profit is not net profit; accounting profit is not necessarily available cash.
+
+### 6.2 Scenario analysis and recommendation
+
+Builda must model candidate fixed reward amounts and show:
+
+- Estimated reward liability created per ten qualifying orders.
+- Expected reward issuance/redemption cost under clearly stated assumptions.
+- Effect on gross margin and recorded net operating results.
+- Effect on cash availability and reserves.
+- Effect on the projected time to reach each financial milestone.
+- Sensitivity to different order volumes, margins, and redemption rates.
+- Data coverage, missing inputs, and confidence/uncertainty.
+
+Recommend a fixed amount only when the data supports it. If records are insufficient, say so and identify the missing data rather than inventing a number or assuming an arbitrary revenue percentage.
+
+The selected amount must be uniform across customers. Profitability may determine the program-wide amount before launch, but may never determine an individual customer's entitlement.
+
+### 6.3 Ongoing monitoring
+
+- Track earned-but-unissued reward entitlements and issued-but-unredeemed credit as separate obligations.
+- Track redeemed loyalty credit separately from ordinary goodwill and sale-related customer credit.
+- Report loyalty program economics alongside progress toward the financial milestones.
+- Alert the owner when observed costs, redemption rates, or margin changes make the program materially less sustainable than the approved scenario.
+- Monitoring must not retroactively change stamps, fixed reward value, or earned entitlements.
+- Any proposed program-wide change must be prospective and explicitly approved.
+
+## 7. Owner-facing Telegram experience
+
+Builda remains Telegram-native and owner-operated. No customer-facing portal, website, dashboard, or Mini App is introduced by this specification.
+
+The owner must be able to:
+
+- View a customer's profile, purchase history, credit balance, stamps, and reward status.
+- See why an order qualified or did not qualify.
+- Review pending reward entitlements and approve issuance.
+- Review and approve the fixed program-wide reward amount before activation.
+- Inspect reward issuance and redemption history.
+- Issue sale-related or goodwill credit with required reason/reference.
+- Review profitability scenarios, program performance, and milestone impact.
+- Inspect and correct records through an auditable correction workflow.
+
+The customer does not directly control the ledger or approve accounting entries.
+
+## 8. Accounting treatment
+
+- Customer credit is a liability until applied or otherwise validly extinguished.
+- Sale-related credit: debit sales returns/allowances (contra-revenue); credit customer-credit liability. No cash outflow, inventory restoration, or COGS reversal.
+- Goodwill credit: debit goodwill/customer-service expense; credit customer-credit liability.
+- Applying customer credit: debit customer-credit liability; credit the relevant customer-credit tender/clearing account in the sale settlement. Record full sale revenue and COGS independently.
+- Loyalty credit issuance: debit a separately identifiable loyalty/rewards expense or contra-revenue account according to the final accounting policy; credit customer-credit liability. The chosen treatment must be consistent, documented, and reflected in reports. Do not bury loyalty issuance in ordinary sale-related credit.
+- Redemption: reduce the loyalty-credit liability exactly once when applied to an eligible sale.
+- Keep subledger balances reconcilable to the general ledger. No credit may exist only as a display field without balanced journal treatment.
+
+## 9. Required acceptance tests
+
+At minimum, automated tests must cover:
+
+### Stamps and entitlements
+- $99.99 earns zero stamps.
+- $100.00 earns exactly one stamp.
+- $100.01 earns exactly one stamp.
+- A much larger order still earns exactly one stamp.
+- Ten qualifying orders earn one reward and zero residual stamps.
+- Eleven qualifying orders earn one reward and one residual stamp.
+- Twenty qualifying orders earn two rewards.
+- Unnamed, unpaid, or partially settled orders do not earn stamps.
+- Credit-only or mixed-tender orders qualify only when fully settled and otherwise meet the same order rules.
+- Duplicate submissions, replay, and correction do not duplicate stamps.
+- Voids/corrections recompute unredeemed entitlements; redeemed history is never silently erased.
+
+### Credit and redemption
+- Sale-related credit creates liability and contra-revenue, with no cash outflow, inventory restoration, or COGS reversal.
+- Goodwill credit creates liability and expense.
+- Credit is customer-specific and cannot be over-applied or transferred.
+- Applying credit does not count as cash received.
+- A new sale cannot leave an unpaid balance or create a receivable.
+- Loyalty reward credit cannot be combined with other customer credit or another reward.
+- Reward credit cannot be applied to an order below its face value.
+- Remaining order amount must be fully settled.
+- Reward issuance and redemption are idempotent.
+
+### Fairness and profitability
+- All customers receive the same approved fixed reward amount and terms.
+- Individual customer profitability never changes stamp earning or reward value.
+- Reward amount scenarios use observed business economics and disclose missing data.
+- Revenue, gross profit, net operating result, and cash are not conflated.
+- The system models effects on all three financial milestones.
+- Insufficient data prevents an unsupported reward-amount recommendation or program activation.
+- Monitoring can recommend a prospective program change but cannot alter already-earned entitlements.
+
+### Existing business rules
+- Supplier partial payments and payables remain supported.
+- Asset values remain unchanged unless explicitly adjusted or disposed of.
+- Historical refund/return events remain replayable and auditable even if new refund/return commands are disallowed.
+
+## 10. Implementation boundaries and open configuration
+
+This document approves the rules and design, not an assertion that the software already implements them.
+
+Before enabling the loyalty program, implementation must still establish and test:
+- The exact eligible order-total definition (including treatment of tax, delivery, discounts, and adjustments).
+- A stable order identity/idempotency mechanism.
+- The fixed dollar reward amount, calculated from actual business data and explicitly approved by the owner.
+- The final, consistent accounting classification for loyalty-credit issuance.
+- The correction policy for a qualifying sale that is corrected after its reward has already been redeemed.
+
+No arbitrary reward amount, profitability percentage, expiration period, or customer-specific exception may be invented to fill these gaps.
