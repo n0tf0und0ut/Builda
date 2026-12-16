@@ -79,10 +79,18 @@ export function rewardReview(state, today) {
   const valueSet = new Set(rewardCredits.map((credit) => credit.original));
   for (const entitlement of state.loyaltyEntitlements ?? [])
     if (entitlement.value !== null && entitlement.value !== undefined) valueSet.add(entitlement.value);
+  const stampOrders = new Set((state.loyaltyStamps ?? []).map((x) => x.orderId));
+  const qualifyingOrderIds = new Set(qualifying.map((x) => x.id));
+  const missingStamps = qualifying.filter((x) => !stampOrders.has(x.id)).map((x) => x.id);
+  const unsupportedStamps = [...stampOrders].filter((id) => !qualifyingOrderIds.has(id));
+  const uniformStampTreatment = missingStamps.length === 0 && unsupportedStamps.length === 0;
   const fairness = {
     uniformRewardValue: valueSet.size <= 1,
+    uniformStampTreatment,
     observedRewardValues: [...valueSet],
-    exceptions: (state.loyaltyExceptions ?? []).filter((x) => !x.acknowledged).length,
+    qualifyingOrdersWithoutStamp: missingStamps,
+    stampsWithoutQualifyingOrder: unsupportedStamps,
+    exceptions: (state.loyaltyExceptions ?? []).filter((x) => !x.acknowledged).length + missingStamps.length + unsupportedStamps.length,
   };
   const monthly = [...(state.monthly ?? [])].sort((a, b) => a.month.localeCompare(b.month)).slice(-3);
   const trendPerMonth = monthly.length >= 3 ? (monthly[2].netProfit - monthly[0].netProfit) / 2 : null;
