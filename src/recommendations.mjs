@@ -75,18 +75,25 @@ export function businessRecommendations(state, today = new Date().toISOString().
   return recommendations;
 }
 
-export function replenishmentAssessment(state) {
+export function replenishmentAssessment(state, today = new Date().toISOString().slice(0, 10)) {
   const products = state.products ?? [];
   const sales = state.sales ?? [];
+  const since = new Date(Date.parse(today + 'T00:00:00Z') - 60 * DAY).toISOString().slice(0, 10);
   return products.filter((p) => p.weight > 0).map((p) => {
-    const sold60 = sales.filter((s) => s.product === p.name).reduce((sum, s) => sum + s.quantity, 0);
+    const lifetimeSold = sales.filter((s) => s.product === p.name).reduce((sum, s) => sum + s.quantity, 0);
+    const recentSold = sales.filter((s) => s.product === p.name && s.date >= since && s.date <= today)
+      .reduce((sum, s) => sum + s.quantity, 0);
+    const stockGrams = grams(p.weight);
+    const recentDailyGrams = grams(recentSold) / 60;
     return {
       product: p.name,
-      currentStockGrams: Number(grams(p.weight).toFixed(3)),
-      recordedLifetimeSalesGrams: Number(grams(sold60).toFixed(3)),
-      recommendation: 'No purchase quantity calculated',
+      currentStockGrams: Number(stockGrams.toFixed(3)),
+      recordedLifetimeSalesGrams: Number(grams(lifetimeSold).toFixed(3)),
+      recentDailySalesGrams: recentSold > 0 ? Number(recentDailyGrams.toFixed(3)) : null,
+      estimatedDaysOfStock: recentDailyGrams > 0 ? Math.ceil(stockGrams / recentDailyGrams) : null,
+      recommendation: recentDailyGrams > 0 ? 'Use observed sales pace for planning; quantity withheld pending supplier and cash constraints' : 'Do not reorder from unsupported demand assumptions',
       missingInputs: ['supplier lead time', 'confirmed incoming quantity', 'supplier minimum order', 'owner-approved cash allocation'],
-      reason: 'The ledger does not currently contain enough verified purchasing constraints to calculate a safe replenishment quantity.',
+      reason: 'A safe purchase quantity requires verified lead time, incoming orders, minimum order constraints and available capital. Those values are not inferred.',
     };
   });
 }
