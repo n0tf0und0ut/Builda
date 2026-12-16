@@ -2,7 +2,7 @@
 
 ## Scope
 
-The accounting engine was compared against the original Builda implementation on the `feature/builda-simulator` branch of `n0tfound0ut/daily-bulletin`. This is a source-code parity check, followed by deterministic regression tests with explicit expected balances.
+The accounting engine was compared against `n0tfound0ut/daily-bulletin` at source commit `cf5d901bbd28588219615895d19321b01b37ee70` (branch `feature/builda-simulator`). The standalone comparison target was Builda `main` at commit `fa367cd0c9fc0126659c4f5a6690e3270e1582c7`. This is a source-code parity check, followed by deterministic regression tests with explicit expected balances.
 
 ## Source comparison
 
