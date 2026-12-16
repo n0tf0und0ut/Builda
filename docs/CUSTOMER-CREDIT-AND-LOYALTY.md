@@ -27,6 +27,7 @@ Builda must distinguish at least these credit types:
 ### 2.2 Credit ledger and use
 
 - Maintain an auditable per-customer ledger of issuance, source, reason, original amount, applications, reversals/corrections, and remaining balance.
+- Cap cumulative sale-related credit against the source sale's original fully settled amount. Every issuance references the source sale; the sum of all sale-related credit issued against that sale must never exceed its original settled amount, regardless of whether earlier credit was spent. Corrections cannot erase issued credit silently; any resulting excess becomes an explicit owner-reviewed exception.
 - Never allow credit to be over-applied or silently transferred between customers.
 - Applying customer credit to a new sale reduces the customer-credit liability; it is not a cash receipt.
 - A sale settled using customer credit must still record its full sale revenue and COGS.
@@ -44,8 +45,9 @@ Builda must distinguish at least these credit types:
 - Ten stamps earn one reward-credit entitlement. Any remainder carries forward: 11 stamps = one reward plus one stamp; 20 stamps = two rewards.
 - Only a named customer can earn stamps.
 - A sale must be fully settled to qualify. Customer credit used as a permitted tender counts toward settlement; an unpaid or partially settled sale does not qualify.
-- A single real-world order must not be split into multiple sale records to multiply stamps. The transaction model needs a stable order identity/idempotency key so retries, edits, and duplicate submissions cannot issue extra stamps.
-- Loyalty calculation uses the final eligible order amount after valid sale adjustments. Taxes, delivery charges, discounts, and other additions must follow one documented, consistently applied order-total definition before launch.
+- A single real-world order may contain multiple sale-line records, but all lines must share one stable `orderId` and collectively earn at most one stamp. A different event ID does not make the same order eligible for another stamp. The completed order's aggregate eligible total and settlement status determine qualification.
+- **Eligible order total** means the merchandise subtotal after item-level discounts and valid sale adjustments, before applying any customer credit or loyalty reward. Exclude taxes and delivery charges. This definition applies identically to every customer and every order. A $100.00 eligible merchandise total qualifies; $99.99 does not.
+- Use a stable `orderId` shared by every sale line belonging to the same real-world order. Aggregate eligible merchandise totals across all lines, then award at most one stamp when that order is marked complete and fully settled. Multiple sale events with the same `orderId` cannot earn multiple stamps. Retries must reuse the same order identity.
 
 ### 3.2 Permanence, correction, and auditability
 
@@ -64,13 +66,13 @@ Builda must distinguish at least these credit types:
 - The reward is a fixed dollar amount of customer credit, not a product selected by Builda.
 - Every customer receives exactly the same fixed reward amount for each earned reward.
 - The customer chooses what to buy; Builda does not personalize the dollar value based on that customer's profitability or purchasing history.
-- The reward amount must be established for the whole program before rewards are issued. It is not yet specified in this requirements document.
+- The reward amount must be established for the whole program before rewards are issued. It is not yet specified in this requirements document. The owner must not activate stamp earning until this amount and the accounting treatment are configured, because an earned tenth stamp creates a measurable obligation.
 - Builda must not launch/activate reward issuance until the owner approves a financially supported fixed amount.
 - Once approved, the amount is uniform. Changes apply prospectively only and cannot reduce or alter already-earned rewards.
 
 ### 4.2 Redemption rules
 
-- A reward credit is issued only after ten stamps are earned and the owner approves issuance. The earned entitlement must be visible even before issuance.
+- Ten stamps create an immediately earned, permanent reward entitlement. Owner approval controls the administrative issuance of spendable customer credit, not whether the entitlement exists. At the moment the tenth stamp is earned, accrue the fixed face value as a separate loyalty-reward payable and loyalty expense. The pending entitlement must appear in liabilities and profitability/milestone projections. On owner-approved issuance, reclassify the payable to the customer's loyalty-credit liability; do not recognize the expense a second time.
 - Reward credit never expires.
 - Reward credit may be applied only to an order whose pre-credit eligible value is equal to or greater than the reward's face value.
 - The remaining amount on that order must be paid in full at the time of sale; no receivable or partial payment is allowed.
@@ -105,7 +107,7 @@ Before activation, Builda must calculate and present defensible reward-value sce
 - Cash position and minimum operating reserve requirements, where configured.
 - Existing customer-credit liabilities and already-earned loyalty obligations.
 - Historical qualifying-order frequency and expected reward issuance/redemption rates.
-- Financial milestone targets of **$2,400, $3,000, and $3,500**.
+- Financial milestone targets of **$2,400, $3,000, and $3,500 in monthly sustainable income**, matching Builda's existing `summary.sustainable` milestone metric. They are not revenue, cash-balance, or gross-profit targets.
 
 Do not treat revenue, gross profit, cash, and distributable profit as interchangeable. Gross profit is not net profit; accounting profit is not necessarily available cash.
 
@@ -157,7 +159,7 @@ The customer does not directly control the ledger or approve accounting entries.
 - Sale-related credit: debit sales returns/allowances (contra-revenue); credit customer-credit liability. No cash outflow, inventory restoration, or COGS reversal.
 - Goodwill credit: debit goodwill/customer-service expense; credit customer-credit liability.
 - Applying customer credit: debit customer-credit liability; credit the relevant customer-credit tender/clearing account in the sale settlement. Record full sale revenue and COGS independently.
-- Loyalty credit issuance: debit a separately identifiable loyalty/rewards expense or contra-revenue account according to the final accounting policy; credit customer-credit liability. The chosen treatment must be consistent, documented, and reflected in reports. Do not bury loyalty issuance in ordinary sale-related credit.
+- On the tenth stamp, debit a separately identifiable loyalty-rewards expense and credit a pending loyalty-reward payable for the fixed face value. When owner approval issues spendable credit, debit pending loyalty-reward payable and credit the customer's loyalty-credit liability. Applying that credit debits the loyalty-credit liability and credits the sale's settlement/clearing account. This prevents delayed issuance from hiding an earned obligation and prevents double-counting reward expense.
 - Redemption: reduce the loyalty-credit liability exactly once when applied to an eligible sale.
 - Keep subledger balances reconcilable to the general ledger. No credit may exist only as a display field without balanced journal treatment.
 
@@ -208,10 +210,10 @@ At minimum, automated tests must cover:
 This document approves the rules and design, not an assertion that the software already implements them.
 
 Before enabling the loyalty program, implementation must still establish and test:
-- The exact eligible order-total definition (including treatment of tax, delivery, discounts, and adjustments).
-- A stable order identity/idempotency mechanism.
+- A stable `orderId` and explicit order-completion transition; line items aggregate to one eligible order total before one stamp is awarded.
 - The fixed dollar reward amount, calculated from actual business data and explicitly approved by the owner.
-- The final, consistent accounting classification for loyalty-credit issuance.
-- The correction policy for a qualifying sale that is corrected after its reward has already been redeemed.
+- The fixed dollar reward amount, calculated from actual business data and explicitly approved by the owner.
+- The exact eligible order-total definition: merchandise subtotal after discounts, before credit, excluding tax and delivery.
+- The correction policy for a qualifying sale that is corrected after its reward has already been redeemed. A redeemed reward is never silently clawed back; any resulting negative entitlement is a separately recorded owner-reviewed loyalty exception.
 
 No arbitrary reward amount, profitability percentage, expiration period, or customer-specific exception may be invented to fill these gaps.
