@@ -74,5 +74,5 @@ test('30-day age is evaluated privately and is not emitted as a legacy stock ale
     { seq: 2, id: 's', event: { kind: 'openingStock', date: '2026-10-01', product: 'Aged stock', quantity: '1', unit: 'g', amount: '2.00' } },
   ], '2026-12-16');
   assert.equal(state.insights.some((x) => x.kind === 'inventory'), false);
-  assert.equal(businessRecommendations(state, '2026-12-16')[0].action, 'HOLD AND STOP REORDERING');
+  assert.equal(businessRecommendations(state, '2026-12-16')[0].action, 'HOLD; PAUSE REORDERING');
 });
