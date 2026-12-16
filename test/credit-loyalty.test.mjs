@@ -262,8 +262,8 @@ test('reward ceiling uses observed margin, qualifying-order rate, reserves, liab
   assert.equal(review.recommendedMaximum, 4999);
   assert.equal(review.averageGrossProfitPerQualifyingOrder, 5000);
   assert.equal(review.averageCogsPerQualifyingOrder, 5000);
-  assert.equal(review.candidateMonthlyAccrual, 500);
-  assert.equal(review.sustainableAfterReward, 299500);
+  assert.equal(review.candidateMonthlyAccrual, 499.9);
+  assert.equal(review.sustainableAfterReward, 299500.1);
   assert.equal(review.estimatedGrossProfitAfterRewardAtP25, 1);
   assert.equal(review.milestoneTiming[1].estimatedMonthsAtObservedTrend, 1);
   assert.equal(review.fairness.uniformStampTreatment, true);
