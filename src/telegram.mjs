@@ -61,6 +61,7 @@ export class TelegramApi {
       { command: 'loyalty', description: 'Loyalty stamps and rewards' },
       { command: 'rewardreview', description: 'Review reward value economics' },
       { command: 'creditissue', description: 'Issue customer credit' },
+      { command: 'creditadjust', description: 'Adjust unused customer credit' },
       { command: 'rewardvalue', description: 'Approve fixed reward value' },
       { command: 'rewardissue', description: 'Issue earned reward credit' },
       { command: 'loyaltyadjust', description: 'Acknowledge loyalty exception' },
