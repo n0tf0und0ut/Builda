@@ -227,6 +227,12 @@ test('sale corrections cannot reassign an immutable customer or order identity',
   rows.push({ seq: rows.length + 1, id: 'identity-correction',
     event: { kind: 'correct', date, target: 'identity-sale', replacement, reason: 'Attempt to move order' } });
   assert.throws(() => replay(rows, date), /immutable order ID/);
+  const customerRows = base();
+  sale(customerRows, 'identity-sale', '100.00');
+  customerRows.push({ seq: customerRows.length + 1, id: 'customer-correction',
+    event: { kind: 'correct', date, target: 'identity-sale', reason: 'Attempt to reassign customer',
+      replacement: { ...replacement, orderId: 'identity-sale', customerId: 'different-customer' } } });
+  assert.throws(() => replay(customerRows, date), /immutable customer ID/);
 });
 
 test('reward ceiling uses observed margin, qualifying-order rate, reserves, liabilities and verified income', () => {
