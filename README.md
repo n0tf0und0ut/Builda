@@ -16,7 +16,9 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 - PostgreSQL event ledger with per-owner sequencing, transaction locking, Telegram update idempotency, encrypted event payloads and atomic validation.
 - Private Telegram long-polling bot with strict owner ID checks, inline menu, customer profiles, sales, purchases, expenses, reports and history.
 - Encrypted JSON backup and empty-ledger restore.
-- Customer purchase history, repeat-customer analysis, outstanding balances and concentration metrics.
+- Customer purchase history, immutable customer IDs, repeat-customer analysis, outstanding balances and concentration metrics.
+- Replayable customer-credit issuance and redemption with sale-related/goodwill accounting, per-customer balances, one-credit-per-order tender rules, explicit unused-credit adjustments and liability reconciliation.
+- Permanent ten-stamp loyalty entitlements, multi-line order aggregation, separate pending reward payables and issued credit liabilities, owner-approved reward-value activation, correction exceptions and evidence-based reward economics review.
 - Thirty-day stock disposition evaluation compares holding, controlled markdown, bundling, liquidation and reassessment; includes 0%, 10% and 20% price sensitivity against current weighted cost. No stock alerts or automatic markdowns; no demand lift or markdown optimum is invented.
 - Customer economics shows customer-level revenue, attributable product cost, gross profit, repeat interval and outstanding balances. Contribution remains explicitly unknown until customer-specific servicing costs can be attributed.
 - Replenishment reports 60-day sales pace and estimated stock coverage. Supplier minimum order is a universal one unit, so no MOQ field is required. Unknown delivery time reduces timing confidence but does not block a recommendation; incoming stock and owner-approved cash allocation remain relevant before committing to a purchase.
@@ -26,7 +28,7 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 
 ## Approved customer-credit and loyalty requirements
 
-See [Customer Credit and Loyalty](docs/CUSTOMER-CREDIT-AND-LOYALTY.md). This is an approved requirements specification; it does not mean the credit and loyalty features have already been implemented.
+See [Customer Credit and Loyalty](docs/CUSTOMER-CREDIT-AND-LOYALTY.md) for the rules, runtime behavior and release limitations. The ledger engine and Telegram commands now implement credit and loyalty; the fixed reward value still requires evidence-based owner approval, and production acceptance remains outstanding.
 
 Key decisions:
 - No customer refunds or physical returns; sale-related and goodwill customer credits are distinct, auditable liabilities.
