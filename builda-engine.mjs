@@ -602,6 +602,7 @@ export function applyRow(books, { event: e, id }, today) {
         sourceSale.remainingSaleCredit = cap - amount;
         m.revenue = add(m.revenue, -amount);
         products.get(sourceSale.product).revenue = add(products.get(sourceSale.product).revenue, -amount);
+        methods[sourceSale.method].revenue = add(methods[sourceSale.method].revenue, -amount);
         cust.revenue = add(cust.revenue, -amount);
       } else {
         m.expenses = add(m.expenses, amount);
