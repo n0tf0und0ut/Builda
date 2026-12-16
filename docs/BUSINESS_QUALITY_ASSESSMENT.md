@@ -33,11 +33,11 @@ Do not assume frequent customers are necessarily profitable or that high spendin
 
 ### 3. Operational efficiency
 
-Evaluate inventory turnover, age, sell-through, stockout/lost-sales evidence, purchasing cadence, supplier lead times and minimum order quantities, shrinkage, waste, and working capital tied up in stock.
+Evaluate inventory turnover, age, sell-through, stockout/lost-sales evidence, purchasing cadence, supplier lead times where known, shrinkage, waste, and working capital tied up in stock. Supplier minimum order is one unit for every product; do not request or model supplier-specific minimum order quantities.
 
 A 30-day inventory age is an evaluation trigger, not an automatic alert, markdown, or disposal instruction. Compare holding, discounting, bundling, liquidation, and continued sale at current price. Estimate net proceeds, contribution, carrying cost, expected time to sale, and the cost of replacing the inventory. Recommend a discount only when evidence supports it and the proposed price does not create an unexplained or avoidable loss.
 
-Replenishment recommendations must account for observed sales velocity, current usable stock, committed/incoming orders, lead time, supplier minimums, cash obligations, target service level, and forecast confidence. Never invent demand or recommend unsupported quantities.
+Replenishment recommendations must account for observed sales velocity, current usable stock, committed/incoming orders, cash obligations, and forecast confidence. Treat supplier minimum order as one unit for every product. Delivery lead time is optional: use it when known to refine reorder timing, but its absence must not block a stock-coverage recommendation. Never invent demand or recommend unsupported quantities.
 
 ### 4. Financial resilience
 
@@ -116,7 +116,7 @@ The assessment layer is not complete until tests demonstrate that:
 - It does not label a high-revenue, low-contribution customer as highly profitable.
 - It accounts for servicing costs and payment behavior when customer profitability inputs exist, and explicitly marks missing inputs otherwise.
 - It evaluates multiple inventory dispositions and does not automatically markdown stock at day 30.
-- Replenishment calculations account for current stock, incoming orders, demand evidence, supplier constraints, lead time, cash obligations, and uncertainty.
+- Replenishment calculations account for current stock, incoming orders, demand evidence, the universal one-unit minimum, cash obligations, and uncertainty; unknown delivery lead time reduces timing confidence but does not block recommendations.
 - Pricing and discount recommendations expose their cost basis, contribution effects, and assumptions.
 - Competitive assessments never invent missing competitor or market data.
 - Downside scenarios can veto recommendations that threaten liquidity or business continuity.
