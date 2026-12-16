@@ -1051,6 +1051,9 @@ export function replay(rows, today) {
             check(replacement.customerId === targetEvent.customerId,
               'A sale correction cannot change the immutable customer ID.');
         }
+        if (targetEvent.kind === 'customer' && replacement?.kind === 'customer' && targetEvent.customerId)
+          check(replacement.customerId === targetEvent.customerId,
+            'A customer correction cannot change the immutable customer ID.');
         const old = revisions.has(target) ? revisions.get(target) : targetEvent;
         touched(old, row.seq);
         touched(replacement, row.seq);
