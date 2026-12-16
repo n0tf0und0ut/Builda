@@ -153,8 +153,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     }
     case 'replenish': {
       const { state } = await stateResult();
-      const rows = replenishmentAssessment(state);
-      return { text: rows.length ? 'REPLENISHMENT ASSESSMENT\n' + rows.map((r) => `${safe(r.product)} — ${r.currentStockGrams} g on hand\nNo purchase quantity calculated. Missing: ${r.missingInputs.join(', ')}.`).join('\n\n') : 'No inventory records to assess.', keyboard: mainMenu };
+      const rows = replenishmentAssessment(state, today);
+      return { text: rows.length ? 'REPLENISHMENT ASSESSMENT\n' + rows.map((r) => `${safe(r.product)} — ${r.currentStockGrams} g on hand\n60-day sales pace: ${r.recentDailySalesGrams === null ? 'not established' : r.recentDailySalesGrams + ' g/day'}\nEstimated days of stock: ${r.estimatedDaysOfStock === null ? 'not established' : r.estimatedDaysOfStock}\n${r.recommendation}. Missing: ${r.missingInputs.join(', ')}.`).join('\n\n') : 'No inventory records to assess.', keyboard: mainMenu };
     }
     case 'history': {
       const { rows } = await stateResult();
