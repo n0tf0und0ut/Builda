@@ -26,7 +26,7 @@ function validateNewEvent(input, eventId) {
   };
   if (['refund', 'returnStock'].includes(event.kind))
     throw new BuildaError('New refund and physical-return records are disabled; issue customer credit instead.');
-  if (event.kind === 'sale') validateSale(event);
+  if (event.kind === 'sale') validateSale(event, eventId);
   if (event.kind === 'customer' && (typeof event.customerId !== 'string' || !event.customerId.trim()))
     throw new BuildaError('New customer records require an immutable customer ID.');
   if (event.kind === 'correct' || event.kind === 'correctGroup') {
