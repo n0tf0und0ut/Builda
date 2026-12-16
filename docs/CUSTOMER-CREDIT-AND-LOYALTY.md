@@ -178,18 +178,21 @@ At minimum, automated tests must cover:
 - Unnamed, unpaid, or partially settled orders do not earn stamps.
 - Credit-only or mixed-tender orders qualify only when fully settled and otherwise meet the same order rules.
 - Duplicate submissions, replay, and correction do not duplicate stamps.
+- Two distinct sale-line events with the same `orderId` aggregate to one order and earn at most one stamp.
 - Voids/corrections recompute unredeemed entitlements; redeemed history is never silently erased.
 
 ### Credit and redemption
 - Sale-related credit creates liability and contra-revenue, with no cash outflow, inventory restoration, or COGS reversal.
 - Goodwill credit creates liability and expense.
 - Credit is customer-specific and cannot be over-applied or transferred.
+- Repeated sale-related credit issuance against one source sale cannot exceed that sale's original settled amount, including after prior credit has been spent.
 - Applying credit does not count as cash received.
 - A new sale cannot leave an unpaid balance or create a receivable.
 - Loyalty reward credit cannot be combined with other customer credit or another reward.
 - Reward credit cannot be applied to an order below its face value.
 - Remaining order amount must be fully settled.
 - Reward issuance and redemption are idempotent.
+- Pending earned rewards are accrued as liabilities immediately at the tenth stamp; approval reclassifies the liability without recognizing reward expense twice.
 
 ### Fairness and profitability
 - All customers receive the same approved fixed reward amount and terms.
@@ -211,7 +214,6 @@ This document approves the rules and design, not an assertion that the software 
 
 Before enabling the loyalty program, implementation must still establish and test:
 - A stable `orderId` and explicit order-completion transition; line items aggregate to one eligible order total before one stamp is awarded.
-- The fixed dollar reward amount, calculated from actual business data and explicitly approved by the owner.
 - The fixed dollar reward amount, calculated from actual business data and explicitly approved by the owner.
 - The exact eligible order-total definition: merchandise subtotal after discounts, before credit, excluding tax and delivery.
 - The correction policy for a qualifying sale that is corrected after its reward has already been redeemed. A redeemed reward is never silently clawed back; any resulting negative entitlement is a separately recorded owner-reviewed loyalty exception.
