@@ -148,3 +148,68 @@ test('reward review does not invent a value without verified sustainable income 
   assert.equal(review.recommendedMaximum, null);
   assert.ok(review.missing.length > 0);
 });
+
+test('unused customer credit can only be reduced through a reasoned adjustment event', () => {
+  const rows = base();
+  append(rows, 'creditIssue', { customer: 'Jordan', customerId: 'customer-1', creditType: 'goodwill', amount: '20.00', reason: 'Service recovery' }, 'goodwill');
+  append(rows, 'creditAdjustment', { creditId: 'goodwill', amount: '5.00', reason: 'Correct unused portion' }, 'adjustment');
+  const state = replay(rows, date);
+  assert.equal(state.summary.customerCreditLiability, 1500);
+  assert.equal(state.customers[0].creditBalance, 1500);
+  assert.equal(state.monthly[0].expenses, 1500);
+  assertBalanced(state);
+  const corrected = [...rows, { seq: rows.length + 1, id: 'illegal-void', event: { kind: 'correct', date, target: 'goodwill', replacement: null, reason: 'erase credit' } }];
+  assert.throws(() => replay(corrected, date), /explicit, reasoned adjustment/);
+});
+
+test('unused reward credit adjustment returns it to pending reward payable without double-expensing', () => {
+  const rows = base();
+  for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
+  append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved' }, 'reward-value');
+  const entitlement = 'sale-10:reward:1';
+  append(rows, 'rewardIssue', { entitlement, customer: 'Jordan', customerId: 'customer-1', amount: '5.00' }, 'reward-credit');
+  append(rows, 'creditAdjustment', { creditId: 'reward-credit', amount: '5.00', reason: 'Return unredeemed reward to pending status' }, 'reward-cancel');
+  const state = replay(rows, date);
+  assert.equal(state.summary.customerCreditLiability, 0);
+  assert.equal(state.summary.loyaltyRewardPayable, 500);
+  assert.equal(state.customers[0].creditBalance, 0);
+  assert.equal(state.loyaltyEntitlements[0].status, 'unissued');
+  assert.equal(state.customers[0].rewardsIssued, 0);
+  assert.equal(state.monthly[0].expenses, 500);
+  assertBalanced(state);
+});
+
+test('correcting an order after reward redemption preserves the issued credit and creates an owner-review exception', () => {
+  const rows = base();
+  for (let i = 1; i <= 10; i++) sale(rows, 'sale-' + i, '100.00');
+  append(rows, 'rewardValueApproved', { amount: '5.00', note: 'Approved' }, 'reward-value');
+  const entitlement = 'sale-10:reward:1';
+  append(rows, 'rewardIssue', { entitlement, customer: 'Jordan', customerId: 'customer-1', amount: '5.00', earnedDate: date }, 'reward-credit');
+  sale(rows, 'redeem-reward', '100.00', { received: '95.00', creditId: 'reward-credit', creditApplied: '5.00' });
+  rows.push({
+    seq: rows.length + 1, id: 'correct-order',
+    event: { kind: 'correct', date, target: 'sale-10', reason: 'Correct original order value',
+      replacement: { kind: 'sale', date, product: 'Flower', quantity: '1', unit: 'g', amount: '99.99',
+        received: '99.99', settled: true, method: 'pickup', account: 'Cash', customer: 'Jordan',
+        customerId: 'customer-1', orderId: 'sale-10', closeOrder: true } },
+  });
+  let state = replay(rows, date);
+  assert.equal(state.customers[0].creditBalance, 0);
+  assert.equal(state.summary.customerCreditLiability, 0);
+  assert.equal(state.loyaltyExceptions.length, 1);
+  assert.equal(state.loyaltyExceptions[0].acknowledged, false);
+  assertBalanced(state);
+  append(rows, 'loyaltyAdjustment', { entitlement, reason: 'Reviewed; preserve redeemed reward as an owner-approved exception' }, 'exception-review');
+  state = replay(rows, date);
+  assert.equal(state.loyaltyExceptions[0].acknowledged, true);
+  assert.equal(state.loyaltyExceptions[0].ownerReason, 'Reviewed; preserve redeemed reward as an owner-approved exception');
+  assertBalanced(state);
+});
+
+test('a legacy partially paid sale cannot be closed as a qualifying loyalty order', () => {
+  const rows = base();
+  append(rows, 'sale', { product: 'Flower', quantity: '1', unit: 'g', amount: '100.00', received: '50.00',
+    method: 'pickup', account: 'Cash', customer: 'Jordan', orderId: 'partial-order', closeOrder: false }, 'partial-sale');
+  append(rows, 'orderClose', { orderId: 'partial-order' }, 'partial-close');
+  assert.throws(() => replay(rows, date), /fully settled before it can be closed/);
+});
