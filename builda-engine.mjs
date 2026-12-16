@@ -519,7 +519,7 @@ export function applyRow(books, { event: e, id }, today) {
       sales.set(id, {
         id, date: e.date, product: p.name, customer: cust?.name || '', customerId: cust?.id || null,
         method: e.method, revenue: c, remainingRefund: c, remainingSaleCredit: c,
-        quantity: q, remainingQuantity: q, cost, remainingCost: cost, orderId,
+        quantity: q, remainingQuantity: q, cost, remainingCost: cost, distributionCost, orderId,
         settled: paid + creditApplied === c,
       });
       order.saleIds.push(id);
