@@ -315,7 +315,7 @@ export function applyRow(books, { event: e, id }, today) {
     while (cust.stamps >= 10) {
       cust.stamps -= 10;
       cust.rewardsEarned = (cust.rewardsEarned ?? 0) + 1;
-      const entitlementId = id + ':reward:' + cust.rewardsEarned;
+      const entitlementId = order.id + ':reward';
       const entitlement = { id: entitlementId, customer: cust.name, customerId: cust.id,
         orderId: order.id, earnedDate: e.date, status: 'unissued', value: null, accrued: false };
       if (books.rewardValue !== null) {
