@@ -45,6 +45,18 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       store.append(owner, { kind: 'refund', date: '2026-12-16', sale: 'sale-1', amount: '1.00', account: 'Business Cash' }, { requestKey: 'new-refund' }),
       /disabled/,
     );
+    await assert.rejects(
+      store.append(owner, { kind: 'returnStock', date: '2026-12-16', sale: 'sale-1', quantity: '1', unit: 'g' }, { requestKey: 'new-return' }),
+      /disabled/,
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'customer', date: '2026-12-16', name: 'Missing ID' }, { requestKey: 'customer-without-id' }),
+      /immutable customer ID/,
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'rewardValueApproved', date: '2026-12-16', amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
+      /evidence-based financial ceiling|Run \/rewardreview/i,
+    );
     const afterInvalid = await store.state(owner, '2026-12-16');
     assert.equal(afterInvalid.version, 7);
 
