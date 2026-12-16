@@ -11,15 +11,15 @@ function cents(value) {
 function validateNewEvent(input, eventId) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BuildaError('Invalid ledger event.');
   const event = structuredClone(input);
-  const validateSale = (sale) => {
+  const validateSale = (sale, fallbackOrderId) => {
     if (!sale || sale.kind !== 'sale') return;
     const received = cents(sale.received);
     const applied = sale.creditApplied == null || sale.creditApplied === '' ? 0 : cents(sale.creditApplied);
     if (received + applied !== cents(sale.amount))
       throw new BuildaError('New customer sales must be fully settled by cash and/or one customer credit.');
     sale.settled = true;
-    if (!sale.orderId) {
-      sale.orderId = eventId;
+    if (typeof sale.orderId !== 'string' || !sale.orderId.trim()) {
+      sale.orderId = fallbackOrderId;
       sale.closeOrder = true;
     }
   };
@@ -32,7 +32,10 @@ function validateNewEvent(input, eventId) {
     for (const edit of correctionEdits(event)) {
       if (edit.replacement && ['refund', 'returnStock'].includes(edit.replacement.kind))
         throw new BuildaError('Corrections cannot introduce refunds or physical returns.');
-      if (edit.replacement?.kind === 'sale') validateSale(edit.replacement);
+      if (edit.replacement?.kind === 'sale') validateSale(edit.replacement, edit.target);
+      if (edit.replacement?.kind === 'customer' &&
+        (typeof edit.replacement.customerId !== 'string' || !edit.replacement.customerId.trim()))
+        throw new BuildaError('Corrected customer records require an immutable customer ID.');
     }
   }
   return event;
