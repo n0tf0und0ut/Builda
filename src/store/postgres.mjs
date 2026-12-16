@@ -1,0 +1,146 @@
+import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { ledgerKey, seal, unseal } from '../../builda-crypto.mjs';
+import { replay, reportBooks, dayAt, BuildaError } from '../../builda-engine.mjs';
+
+export class PostgresStore {
+  constructor(pool, secret) {
+    if (!pool || typeof pool.connect !== 'function') throw new TypeError('A PostgreSQL pool is required.');
+    this.pool = pool;
+    this.secret = secret;
+  }
+
+  async migrate() {
+    const sql = await readFile(new URL('../../migrations/001_initial.sql', import.meta.url), 'utf8');
+    await this.pool.query(sql);
+  }
+
+  async events(ownerId, client = this.pool) {
+    const { rows } = await client.query(
+      'SELECT owner_id, seq, id, created, event FROM builda_events WHERE owner_id=$1 ORDER BY seq ASC',
+      [String(ownerId)],
+    );
+    const key = await ledgerKey(this.secret);
+    return Promise.all(rows.map(async (row) => ({
+      seq: Number(row.seq),
+      id: row.id,
+      created: Number(row.created),
+      event: await unseal(key, { admin: row.owner_id, id: row.id, created: Number(row.created), event: row.event }),
+    })));
+  }
+
+  async state(ownerId, today = dayAt(Date.now())) {
+    const rows = await this.events(ownerId);
+    const result = replay(rows, today);
+    return { version: rows.length, state: reportBooks(result.books, today, result), rows };
+  }
+
+  async append(ownerId, event, { requestKey = randomUUID(), id = randomUUID(), created = Date.now() } = {}) {
+    const owner = String(ownerId);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',
+        [owner],
+      );
+      const head = await client.query(
+        'SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',
+        [owner],
+      );
+      const duplicate = await client.query(
+        'SELECT seq,id FROM builda_events WHERE owner_id=$1 AND request_key=$2',
+        [owner, requestKey],
+      );
+      if (duplicate.rowCount) {
+        await client.query('COMMIT');
+        return { duplicate: true, seq: Number(duplicate.rows[0].seq), id: duplicate.rows[0].id };
+      }
+      const seq = Number(head.rows[0].revision) + 1;
+      const current = await this.events(owner, client);
+      const candidate = { seq, id, created, event };
+      replay([...current, candidate], dayAt(Date.now()));
+      const key = await ledgerKey(this.secret);
+      const encrypted = await seal(key, { admin: owner, id, created }, event);
+      await client.query(
+        'INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',
+        [owner, seq, id, created, requestKey, encrypted],
+      );
+      await client.query(
+        'UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1',
+        [owner, seq],
+      );
+      await client.query('COMMIT');
+      return { duplicate: false, seq, id };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (error instanceof BuildaError) throw error;
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async backup(ownerId) {
+    const owner = String(ownerId);
+    const { rows } = await this.pool.query(
+      'SELECT seq,id,created,event FROM builda_events WHERE owner_id=$1 ORDER BY seq',
+      [owner],
+    );
+    const head = await this.pool.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1', [owner]);
+    return {
+      format: 'builda-encrypted-ledger-v1',
+      ownerId: owner,
+      revision: Number(head.rows[0]?.revision ?? 0),
+      exportedAt: new Date().toISOString(),
+      events: rows.map((r) => ({ seq: Number(r.seq), id: r.id, created: Number(r.created), event: r.event })),
+    };
+  }
+
+  async restore(ownerId, backup) {
+    const owner = String(ownerId);
+    if (!backup || backup.format !== 'builda-encrypted-ledger-v1' || backup.ownerId !== owner || !Array.isArray(backup.events))
+      throw new Error('Backup format or owner does not match this account.');
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING', [owner]);
+      const head = await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE', [owner]);
+      if (Number(head.rows[0].revision) !== 0) throw new Error('Restore requires an empty Builda ledger.');
+      const key = await ledgerKey(this.secret);
+      const decoded = [];
+      for (const row of backup.events) {
+        const event = await unseal(key, { admin: owner, id: row.id, created: Number(row.created), event: row.event });
+        decoded.push({ seq: Number(row.seq), id: row.id, created: Number(row.created), event });
+      }
+      replay(decoded, dayAt(Date.now()));
+      let expected = 1;
+      for (const row of backup.events) {
+        if (Number(row.seq) !== expected++) throw new Error('Backup sequence is incomplete or out of order.');
+        await client.query(
+          'INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,NULL,$5)',
+          [owner, row.seq, row.id, row.created, row.event],
+        );
+      }
+      await client.query('UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1', [owner, backup.events.length]);
+      await client.query('COMMIT');
+      return { restored: backup.events.length };
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+export async function createPool(connectionString) {
+  const { Pool } = await import('pg');
+  return new Pool({
+    connectionString,
+    max: 3,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+    ssl: process.env.PGSSLMODE === 'disable' ? false : { rejectUnauthorized: false },
+  });
+}
