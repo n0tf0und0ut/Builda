@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { ledgerKey, seal, unseal } from '../../builda-crypto.mjs';
-import { replay, reportBooks, dayAt, BuildaError } from '../../builda-engine.mjs';
+import { replay, dayAt, BuildaError } from '../../builda-engine.mjs';
 
 export class PostgresStore {
   constructor(pool, secret) {
@@ -31,8 +31,8 @@ export class PostgresStore {
 
   async state(ownerId, today = dayAt(Date.now())) {
     const rows = await this.events(ownerId);
-    const result = replay(rows, today);
-    return { version: rows.length, state: reportBooks(result.books, today, result), rows };
+    const state = replay(rows, today);
+    return { version: rows.length, state, rows };
   }
 
   async append(ownerId, event, { requestKey = randomUUID(), id = randomUUID(), created = Date.now() } = {}) {
