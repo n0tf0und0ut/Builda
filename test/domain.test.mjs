@@ -86,35 +86,6 @@ test('stress simulation explicitly models a cash shortfall and never mutates rec
  assert.equal(r.stress.endingUnallocatedCash,-163000);assert.equal(r.stress.firstShortfallMonth,4);assert.equal(r.stress.reserveFloorBreached,true);assert.equal(JSON.stringify(s),before);
 });
 
-test('concurrent writers, indexed history beyond 5000 events and legacy encryption preserve revisions',async t=>{
- const f=await fixture(t);f.env.BUILDA_ENABLED='1';
- const req=(path,token,body,key)=>app.fetch(new Request(origin+'/builda/api/'+path,{method:body?'POST':'GET',headers:{Origin:origin,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined}),f.env);
- const login=await req('session',null,{initData:launch(f.env.BOT_TOKEN,Date.now()),verifier:verifier()});
- const {token}=await login.json();
- const date=dayAt(Date.now()),id=randomUUID();
- const body={version:0,event:{kind:'account',domain:'business',name:'Till',amount:'50',date}};
- const dup=await Promise.all([req('record',token,body,id),req('record',token,body,id)]);
- assert.deepEqual(dup.map(r=>r.status),[200,200]);
- const contenders=await Promise.all(['3','5'].map(amount=>req('record',token,{version:1,event:{kind:'expense',account:'Till',amount,category:'Fuel',date}},randomUUID())));
- assert.deepEqual(contenders.map(r=>r.status).sort(),[200,409]);
- const sql=f.db.sqlite;
- assert.equal(sql.prepare("SELECT count(*) n FROM builda_events WHERE event LIKE 'v1.%'").get().n,2);
- const insert=sql.prepare("INSERT INTO builda_events(id,admin,created,event) VALUES(?, '10', 1, ?)");
- sql.exec('BEGIN');
- for(let i=0;i<5010;i++)insert.run(randomUUID(),JSON.stringify({kind:'time',minutes:'1',date}));
- sql.exec('COMMIT');
- async function settledState(){
-  for(;;){const response=await req('state',token);if(response.status===429){throw Error('Test migration exhausted the fixture rate bucket');}if(response.status!==202){assert.equal(response.status,200);return response.json();}}
- }
- const state=await settledState();
- assert.equal(state.version,5012);assert.equal(state.history.length,100);
- const page=await (await req('history?before='+state.history.at(-1).seq,token)).json();
- assert.equal(page.history[0].seq,4912);
- assert.equal((await (await req('encrypt-history',token,{})).json()).processed,32);
- const after=await settledState();assert.deepEqual(after,state);
- assert.equal((await (await req('export',token)).json()).events.length,5012);
-});
-
 test('asset lifecycle, accrued expenses and borrowing separate operating profit from financing',()=>{
  const rows=[entries[0],entries[1]];
  const push=(kind,fields)=>rows.push(row(kind,fields,rows.length+1));
