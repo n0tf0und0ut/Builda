@@ -292,6 +292,11 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         const missing = r.missingInputs?.length ? '\nMissing inputs: ' + r.missingInputs.join(', ') : '';
         return [r.action, r.product ? safe(r.product) + ': ' : '', r.rationale, r.priceGuidance ?? '', scenarios, missing].filter(Boolean).join('\n');
       });
+      const loyalty = rewardReview(state, today);
+      if (state.rewardValue !== null)
+        lines.push('LOYALTY MONITORING: ' + loyalty.monitoringStatus);
+      else if (loyalty.unvaluedEntitlements > 0)
+        lines.push(`LOYALTY: ${loyalty.unvaluedEntitlements} permanent reward entitlement(s) are earned but unvalued. Spendable reward credit remains disabled pending evidence and owner approval.`);
       return { text: lines.length ? 'BUSINESS RECOMMENDATIONS\n' + lines.join('\n\n') : 'No actionable recommendations from the recorded information. Missing data will not be guessed.', keyboard: mainMenu };
     }
     case 'replenish': {
