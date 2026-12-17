@@ -13,7 +13,6 @@ const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice
 const displayQuantity = (value) => { const [whole,fraction='']=String(value).split('.'); const trimmed=fraction.replace(/0+$/,''); return trimmed ? whole+'.'+trimmed : whole; };
 const decimalUnits = value => { const [whole,fraction='']=String(value).split('.'); if(!/^\d+$/.test(whole)||!/^\d{0,9}$/.test(fraction)) throw new BuildaError('Invalid cart quantity precision.'); return BigInt(whole)*1000000000n+BigInt(fraction.padEnd(9,'0')); };
 const decimalString = value => { const whole=(value/1000000000n).toString(),fraction=(value%1000000000n).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
-const addDecimal = (a,b) => decimalString(decimalUnits(a)+decimalUnits(b));
 const subtractDecimal = (a,b) => { const result=decimalUnits(a)-decimalUnits(b); return result>0n?decimalString(result):'0'; };
 
 
@@ -203,7 +202,7 @@ export class OrderService {
       await client.query('INSERT INTO builda_carts(owner_id,customer_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[String(ownerId),String(customerId)]);
       await client.query(`INSERT INTO builda_cart_lines(owner_id,customer_id,product_id,quantity,unit) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(owner_id,customer_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity,unit=EXCLUDED.unit`,
-        [String(ownerId),String(customerId),productId,existing.rowCount?addDecimal(existing.rows[0].quantity,quantity):String(quantity),unit]);
+        [String(ownerId),String(customerId),productId,decimalString(total),unit]);
       await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'add']);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
