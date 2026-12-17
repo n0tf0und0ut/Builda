@@ -323,12 +323,12 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'productedit': {
       requireFields(2, '/' + command + ' Product name | Category | Field=Value | Field=Value');
       const { state } = await stateResult();
-      const productName = command === 'product' ? catalogLabel(values[0], 'Product name') : values[0];
-      const category = findCategory(state, values[1]);
+      const productName = catalogLabel(values[0], 'Product name');
+      const categoryName = catalogLabel(values[1], 'Category name');
+      const category = findCategory(state, categoryName);
       if (!category) throw new BuildaError('Category not found. Create or restore the category first.');
       if (category.archived) throw new BuildaError('Restore this category before assigning products to it.');
       const attributes = validateProductAttributes(category.fields, parseAttributes(values.slice(2)));
-      const productName = command === 'product' ? catalogLabel(values[0], 'Product name') : values[0];
       const existing = findProduct(state, productName);
       if (command === 'product' && existing) throw new BuildaError('Product already exists. Use /productedit to change its classification.');
       if (command === 'productedit' && !existing) throw new BuildaError('Product not found.');
