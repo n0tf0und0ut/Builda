@@ -6,10 +6,10 @@ Builda uses the existing Telegram bot and PostgreSQL database. No Mini App, sepa
 
 Customers use private bot chat:
 - `/shop`: browse active categories, then published products and configured selling units.
-- Select a product/unit to add one selling unit; repeated taps increase cart quantity.
-- `/cart`: review and remove cart lines.
+- Select a product to view its available selling units and public prices; add one unit per tap.
+- `/cart`: increase/decrease quantities or remove cart lines; every change is checked against current availability.
 - Submit: create a pending order and reserve every line atomically.
-- `/myorders`: check status and payment status.
+- `/myorders`: check status and payment status, with cancellation controls for active orders.
 - `/cancelorder Order-ID`: cancel an active order and release its reservation.
 
 Owners use the private owner dashboard:
@@ -18,7 +18,7 @@ Owners use the private owner dashboard:
 - Accept, decline, move to processing, mark ready, or cancel.
 - `/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | optional credit ID | optional credit applied`: post the fully settled order through the existing sale engine.
 
-The customer interface displays only product/category names, configured selling units, and public prices. It does not display cost basis, margin, supplier notes, internal inventory quantities, or owner financial information.
+The customer interface displays only product/category names, configured selling units, and public prices. Arbitrary category attributes are kept private because custom fields may contain supplier or other internal information. It does not display cost basis, margin, supplier notes, internal inventory quantities, or owner financial information.
 
 ## Inventory correctness
 
@@ -63,7 +63,7 @@ All tables are created by the runtime migration. No existing ledger events or fi
 
 ## Verification
 
-The PostgreSQL integration test covers cross-unit stock equivalence, competing checkouts, all-or-nothing multi-line checkout, checkout idempotency, owner sale rejection when it would consume reserved stock, immutable prices, cancellation/expiry release, and one-transaction fully settled sale fulfillment using cash plus existing customer credit. Run with:
+The PostgreSQL integration test covers cross-unit stock equivalence, concurrent competing checkouts, all-or-nothing multi-line checkout, successful multi-line fulfillment, cart increment/decrement, checkout idempotency, owner sale rejection when it would consume reserved stock, immutable checkout prices after catalog edits, archived product/category rejection, cancellation/expiry release, duplicate fulfillment, and fully settled cash-plus-existing-credit settlement. GitHub Actions runs the suite against a PostgreSQL 16 service when repository Actions are enabled. Run with:
 
 ```sh
 TEST_DATABASE_URL=postgres://... npm test
