@@ -14,9 +14,9 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 
 - Preserved deterministic accounting engine: double-entry journal, weighted-average inventory costing, integer-cent money, nanogram quantities, separate personal/business accounts, debt, receivables, payables, assets, corrections and replay.
 - Category-first product catalog with flat customizable categories, per-category product fields, stable identities, linked/paginated category and product detail screens, transaction history with immutable category/attribute snapshots, product archive/restore, legacy-product compatibility and immutable ledger history.
-- Retail selling units (g, eighth, quarter, half, 28g retail oz, qp, hp and p) normalized to the existing nanogram inventory ledger; per-product unit pricing, quantity discounts, replay-verified automatic sale snapshots, package-equivalent stock views and non-additive projected sell-through revenue.
+- Retail selling units (g, eighth, quarter, half, 28g retail oz, qp, hp and p) for weight products, plus a separate whole-number `unit` dimension for countable products; per-product unit pricing, quantity discounts, replay-verified automatic sale snapshots, package-equivalent stock views and non-additive projected sell-through revenue.
 - PostgreSQL event ledger with per-owner sequencing, transaction locking, Telegram update idempotency, encrypted event payloads and atomic validation.
-- Private Telegram long-polling bot with strict owner ID checks, inline menu, customer profiles, sales, purchases, expenses, reports and history.
+- Private Telegram bot with strict owner ID checks, inline menus, customer profiles, sales, purchases, expenses, reports, history, customer carts and atomic order reservations; supports legacy long polling and the Cloudflare webhook runtime.
 - Encrypted JSON backup and empty-ledger restore.
 - Customer purchase history, immutable customer IDs, repeat-customer analysis, outstanding balances and concentration metrics.
 - Replayable customer-credit issuance and redemption with sale-related/goodwill accounting, per-customer balances, one-credit-per-order tender rules, explicit unused-credit adjustments and liability reconciliation.
@@ -44,7 +44,7 @@ Key decisions:
 
 ## Product catalog
 
-The category-first catalog, configurable product fields, retail inventory units, per-product pricing, quantity discounts and revenue projections are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). The implementation is under review in PR #1; merge and staging acceptance remain pending.
+The category-first catalog, configurable product fields, weight and countable inventory units, per-product pricing, quantity discounts, lot traceability and revenue projections are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). The consolidated implementation is under review in PR #14; merge and staging acceptance remain pending.
 
 ## Product boundaries
 
@@ -54,7 +54,7 @@ The category-first catalog, configurable product fields, retail inventory units,
 - No customer-facing product recommendations.
 - Recommendations are advisory and never execute actions.
 - Unknown values remain unknown; they are not treated as zero.
-- Money is USD integer cents inside the engine. Weight is integer nanograms.
+- Money is USD integer cents inside the engine. Weight uses integer nanograms; countable stock uses the same integer scale as nanounits, guarded by an explicit inventory dimension and never converted to grams.
 - PostgreSQL is the production persistence target. No SQLite or D1.
 
 ## Run locally
@@ -68,7 +68,7 @@ npm test
 npm start
 ```
 
-Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`. See [Operations](docs/OPERATIONS.md), [Architecture](docs/ARCHITECTURE.md), and [EthioDeploy deployment](docs/ETHIODEPLOY.md).
+Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`. See [Operations](docs/OPERATIONS.md), [Architecture](docs/ARCHITECTURE.md), and [Cloudflare Workers + Neon deployment](docs/CLOUDFLARE.md).
 
 ## Telegram command reference
 
@@ -101,7 +101,7 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 
 <badge>Staging acceptance required</badge>
 
-The customer-credit and loyalty runtime is merged to main. GitHub Actions passed all 48 tests on both the feature branch and the merged main commit. Do not treat green CI as proof of live Telegram or EthioDeploy acceptance. Production requires the owner to provision the selected runtime, configure secrets, and complete isolated staging acceptance. The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md); [EthioDeploy](docs/ETHIODEPLOY.md) is the legacy polling path.
+The customer-credit and loyalty runtime is merged to main. The consolidated catalog, inventory, ordering and stock-intelligence work remains under PR #14. Do not treat green CI as proof of live Telegram or staging acceptance. Production requires the owner to provision the selected runtime, configure secrets, and complete isolated staging acceptance. The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md); [EthioDeploy](docs/ETHIODEPLOY.md) is the legacy polling path.
 
 ## Deployment options
 
