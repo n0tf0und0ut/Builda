@@ -24,6 +24,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     const catalogBefore = await store.getCatalog(owner);
     assert.equal(catalogBefore.categories.length, 1);
     assert.equal(catalogBefore.products[0].prices[0].priceCents, 2500);
+    await store.setCatalogArchived(owner, catalogBefore.products[0].id, true);
     await store.append(owner, { kind: 'customer', date: '2026-12-16', customerId: 'customer-jordan', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
     await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', quantity: '10', unit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
     await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '2', unit: 'g', amount: '40.00', received: '40.00', method: 'pickup', account: 'Business Cash', customer: 'Jordan' }, { requestKey: 'sale-1' });
@@ -86,7 +87,11 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     const catalogAfter = await store.getCatalog(owner);
     assert.equal(catalogAfter.categories[0].name, 'Flower');
     assert.equal(catalogAfter.products[0].prices[0].priceCents, 2500);
+    assert.equal(catalogAfter.products[0].archived, true);
   } finally {
+    await pool.query('DELETE FROM builda_catalog_prices WHERE owner_id=$1', [owner]).catch(() => {});
+    await pool.query('DELETE FROM builda_catalog_products WHERE owner_id=$1', [owner]).catch(() => {});
+    await pool.query('DELETE FROM builda_catalog_categories WHERE owner_id=$1', [owner]).catch(() => {});
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1', [owner]).catch(() => {});
     await pool.end();
   }
