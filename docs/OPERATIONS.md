@@ -48,7 +48,7 @@ Do not run Telegram `/restore` after a full database restore; the full database 
 Do not deploy until:
 1. All CI domain and PostgreSQL integration tests pass.
 2. A real private Telegram bot is tested with the configured owner account.
-3. Backup is downloaded and restored into an empty staging database.
+3. A complete encrypted PostgreSQL backup is restored into a separate empty staging database and all integrity comparisons pass. Separately verify the Telegram ledger-only `/backup` + `/restore` commands.
 4. PostgreSQL TLS, backups, retention and restore procedures are confirmed with the hosting provider.
 5. The ledger key is stored as a protected secret and independently escrowed.
 6. The single-worker lock and shutdown behavior are verified in the target host.
@@ -63,10 +63,10 @@ Use [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md) for the webhook deploy
 ## Recovery procedure
 
 1. Keep `BUILDA_LEDGER_KEY` in a separate encrypted recovery escrow. Losing that exact key makes encrypted ledger events unreadable.
-2. For a complete recovery, take a provider PostgreSQL snapshot/PITR backup or a full `pg_dump` of the Neon database. Restore that full database into a separate staging database with the provider's restore flow or `pg_restore`. This preserves ledger events, carts, orders, order lines, reservations and idempotency records together.
+2. For a portable complete recovery, run `node scripts/database-backup.mjs backup <output.dump.enc>` with the existing ledger key and separately escrowed backup key. Restore with `node scripts/database-backup.mjs restore <output.dump.enc>` into a separate empty database. Provider PostgreSQL snapshot/PITR is an additional recovery layer, not a substitute for an application restore drill.
 3. Deploy the same application revision and exact existing ledger key against the restored staging database. Do **not** run `/restore` on this database; the full database recovery already includes the ledger.
 4. Separately test the `/backup` + `/restore` ledger-only path against a different empty staging database. Verify that the limitation is understood: ledger-only restore does not recreate carts, orders, reservations or callback-idempotency rows.
-5. Compare ledger revision, stock quantities, active reservations, order counts/statuses, cash, receivables, inventory cost and key financial report totals against the full-database source. Exercise a new append, an order lifecycle transition and a fresh backup.
+5. Compare ledger revision, stock quantities and lot provenance, active reservations, order states and line snapshots, carts, customer balances, credit/loyalty liabilities, notification state, cash, receivables, inventory cost and key financial report totals against the full-database source. Exercise a new append, an order lifecycle transition and a fresh backup.
 6. Record backup timestamp, source database branch, application commit, ledger revision and key-escrow location in the recovery record. Do not put the key itself in that record. Only point production at a recovered database after staging recovery passes and webhook/polling transport, single-runtime rule and owner identity are confirmed.
 
 Provider backup retention and point-in-time recovery availability depend on the selected Neon plan and configuration; verify those settings in the Neon console. A provider snapshot does not replace the encrypted application export, and the encrypted export does not replace database-level recovery.
