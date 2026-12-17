@@ -187,3 +187,13 @@ test('inventory rows link to the matching product detail screen', async () => {
   const stock = await executeText('/stock', ctx);
   assert.ok(stock.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
 });
+
+test('generated commands preserve punctuation in actual catalog names', async () => {
+  const namedCategory = { ...category, name: 'Flower & Botanicals' };
+  const namedProduct = { ...product, name: 'R&D Blue Dream', categoryId: namedCategory.id };
+  const ctx = context({ categories: [namedCategory], products: [namedProduct] });
+  const price = await executeCallback('pricehelp ' + namedProduct.id, ctx);
+  assert.match(price.text, /\/price R&D Blue Dream \| unit \| amount/);
+  const fields = await executeCallback('categoryfieldshelp ' + namedCategory.id, ctx);
+  assert.match(fields.text, /\/categoryfields Flower & Botanicals \| Field 1/);
+});
