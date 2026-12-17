@@ -73,6 +73,7 @@ export function validateProductAttributes(fields, attributes = {}) {
     if (seen.has(normalizedKey)) throw new Error('Product field was supplied more than once: ' + field.name + '.');
     seen.add(normalizedKey);
     const text = String(value ?? '').trim();
+    if (/[\u0000-\u001F\u007F]/.test(text)) throw new Error('Product field values cannot contain control characters or line breaks.');
     if (text.length > 120) throw new Error('Product field values must be 120 characters or fewer.');
     if (text) result[field.name] = text;
   }
