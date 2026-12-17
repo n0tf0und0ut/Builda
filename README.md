@@ -13,6 +13,8 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 ## Current implementation
 
 - Preserved deterministic accounting engine: double-entry journal, weighted-average inventory costing, integer-cent money, nanogram quantities, separate personal/business accounts, debt, receivables, payables, assets, corrections and replay.
+- Category-first product catalog with flat customizable categories, per-category product fields, stable category IDs, product archive/restore, legacy-product compatibility and immutable ledger history.
+- Retail selling units (g, eighth, quarter, half, 28g retail oz, qp, hp and p) normalized to the existing nanogram inventory ledger; per-product unit pricing, quantity discounts, automatic quotes and non-additive projected sell-through revenue.
 - PostgreSQL event ledger with per-owner sequencing, transaction locking, Telegram update idempotency, encrypted event payloads and atomic validation.
 - Private Telegram long-polling bot with strict owner ID checks, inline menu, customer profiles, sales, purchases, expenses, reports and history.
 - Encrypted JSON backup and empty-ledger restore.
@@ -70,13 +72,14 @@ Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `
 
 ## Telegram command reference
 
-Use `/menu` or `/help`. Financial entries use pipe-separated fields so names can contain spaces. Example:
+Use `/menu` or `/help`. Financial entries use pipe-separated fields so names can contain spaces. Product categories and product attributes are configured through the catalog commands. Example:
 
 ```text
 /account Business Cash | business | 2500.00
-/product Flower
+/categoryadd Flower | Brand, Strain
+/product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream
 /newcustomer Jordan | 555-0100 | regular customer
-/opening Flower | 100 | g | 350.00
+/opening Blue Dream | 100 | g | 350.00
 /sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Business Cash | Jordan
 /creditissue Jordan | goodwill | 10.00 | service recovery
 /creditbalance Jordan
