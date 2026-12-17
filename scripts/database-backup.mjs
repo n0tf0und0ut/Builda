@@ -75,6 +75,7 @@ async function runStreamingProcess(program,args,env,{input,output,key,iv,authTag
     child.once('error',reject);
     child.once('close',code=>resolve(code));
   });
+  exited.catch(()=>{});
   try {
     if(output) {
       const nonce=randomBytes(12);
