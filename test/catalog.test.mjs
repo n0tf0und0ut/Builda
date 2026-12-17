@@ -142,3 +142,9 @@ test('new categorized products cannot collide by case or normalized whitespace',
     productId: 'other-id', name: ' blue   dream ', categoryId: 'flower', attributes: {},
   }, 3)], date), /normalized name already exists/);
 });
+
+test('automatic quotes reject totals outside the accounting engine money range', () => {
+  const pricing = validatePricing({ unitPrices: { oz: '9999999.99' }, quantityDiscounts: [] });
+  assert.throws(() => quotePrice(pricing, 'oz', 101), /supported transaction amount/);
+  assert.equal(quotePrice(pricing, 'oz', 100).total, '999999999.00');
+});
