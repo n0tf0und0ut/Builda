@@ -107,3 +107,7 @@ The customer-credit and loyalty runtime is merged to main. GitHub Actions passed
 
 - [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md) — webhook runtime using Hyperdrive while preserving the PostgreSQL ledger.
 - [EthioDeploy Background Worker](docs/ETHIODEPLOY.md) — existing long-polling runtime.
+
+## Current delivery scope
+
+The current implementation under review is [PR #14](https://github.com/n0tf0und0ut/Builda/pull/14). Customer ordering uses private Telegram inline keyboards, PostgreSQL-backed carts and atomic stock reservations. Weight and countable inventory are separate dimensions. Production deployment is specified for Cloudflare Workers + Neon PostgreSQL in [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md); repository code does not imply a live deployment.
