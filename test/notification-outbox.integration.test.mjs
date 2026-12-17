@@ -70,7 +70,13 @@ test('durable notification outbox survives retries, deduplicates expiry, and ser
     assert.equal(failed.length,1);
     assert.equal(failed[0].failure_code,'TELEGRAM_HTTP_400');
     assert.equal(await orders.retryFailedNotification(owner,failed[0].id),true);
-    assert.equal((await orders.claimNotifications(owner,1)).length,1);
+    const firstClaim=await orders.claimNotifications(owner,1);
+    assert.equal(firstClaim.length,1);
+    await pool.query("UPDATE builda_notification_outbox SET lease_until=NOW()-INTERVAL '1 second' WHERE id=$1",[firstClaim[0].id]);
+    const recoveredClaim=await restartedOrders.claimNotifications(owner,1);
+    assert.equal(recoveredClaim.length,1,'a restarted worker must reclaim an expired delivery lease');
+    assert.equal(recoveredClaim[0].id,firstClaim[0].id);
+    assert.equal(Number(recoveredClaim[0].attempts),2);
   } finally {
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.end();
