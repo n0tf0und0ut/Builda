@@ -134,14 +134,23 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         keyboard: { inline_keyboard: [[{ text: 'Back to catalog', callback_data: 'catalog' }]] } };
     case 'productaddhelp': {
       const { state } = await stateResult();
-      const categories = state.categories.filter((category) => !category.archived);
+      const categories = state.categories.filter((category) => !category.archived).sort((a, b) => a.name.localeCompare(b.name));
       if (!categories.length) return { text: 'CREATE A CATEGORY FIRST\nUse /categoryadd Category | Field 1, Field 2. Add ? after a field to make it optional.',
         keyboard: { inline_keyboard: [[{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
-      return { text: 'ADD A PRODUCT\nChoose its category first. Builda will show the exact fields required for that category.',
+      const totalPages = Math.max(1, Math.ceil(categories.length / 20));
+      const page = values[0] ? Number(values[0]) : 1;
+      if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Category page does not exist.');
+      const shown = categories.slice((page - 1) * 20, page * 20);
+      return { text: 'ADD A PRODUCT\nChoose its category first. Builda will show the exact fields required for that category.' +
+        (totalPages > 1 ? '\nPage ' + page + ' of ' + totalPages : ''),
         keyboard: { inline_keyboard: [
-          ...categories.slice(0, 20).map((category) => [{ text: safe(category.name).slice(0, 45),
+          ...shown.map((category) => [{ text: safe(category.name).slice(0, 45),
             callback_data: 'productcategory ' + category.id }]),
-          [{ text: 'Browse all categories', callback_data: 'categories' }, { text: 'Back to catalog', callback_data: 'catalog' }],
+          ...(page > 1 || page < totalPages ? [[
+            ...(page > 1 ? [{ text: 'Previous', callback_data: 'productaddhelp ' + (page - 1) }] : []),
+            ...(page < totalPages ? [{ text: 'Next', callback_data: 'productaddhelp ' + (page + 1) }] : []),
+          ]] : []),
+          [{ text: 'Back to catalog', callback_data: 'catalog' }],
         ] } };
     }
     case 'productcategory': {
@@ -161,7 +170,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         keyboard: { inline_keyboard: [[{ text: 'Back to categories', callback_data: 'categories' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
     }
     case 'categoryadd': {
-      requireFields(1, '/categoryadd Category name | Field 1, Field 2 (optional)');
+      requireFields(1, '/categoryadd Category name | Field 1, Field 2 (add ? after a field name to make it optional)');
       const { state } = await stateResult();
       if (findCategory(state, values[0])) throw new BuildaError('That category already exists.');
       const fields = parseCategoryFields(values[1] ? values[1].split(',') : []);
@@ -191,6 +200,29 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         'No product categories yet. Create one with /categoryadd Category | Brand, Strain.',
         keyboard: { inline_keyboard: keyboard } };
     }
+    case 'categoryproducts': {
+      requireFields(1, '/categoryproducts Category-ID | page (optional)');
+      const { state } = await stateResult();
+      const category = state.categories.find((item) => item.id === values[0]);
+      if (!category) throw new BuildaError('Category not found.');
+      const rows = state.products.filter((product) => product.categoryId === category.id).sort((a, b) => a.name.localeCompare(b.name));
+      const totalPages = Math.max(1, Math.ceil(rows.length / 20));
+      const page = values[1] ? Number(values[1]) : 1;
+      if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Product page does not exist.');
+      const shown = rows.slice((page - 1) * 20, page * 20);
+      return { text: 'PRODUCTS IN ' + safe(category.name) + '\n' +
+        (shown.length ? shown.map((product) => (product.active === false ? 'ARCHIVED · ' : '') + safe(product.name) +
+          ' — ' + grams(product.weight)).join('\n') : 'No products assigned to this category.') +
+        (totalPages > 1 ? '\nPage ' + page + ' of ' + totalPages : ''),
+        keyboard: { inline_keyboard: [
+          ...shown.map((product) => [{ text: safe(product.name).slice(0, 45), callback_data: 'productview ' + product.id }]),
+          ...(page > 1 || page < totalPages ? [[
+            ...(page > 1 ? [{ text: 'Previous', callback_data: 'categoryproducts ' + category.id + ' ' + (page - 1) }] : []),
+            ...(page < totalPages ? [{ text: 'Next', callback_data: 'categoryproducts ' + category.id + ' ' + (page + 1) }] : []),
+          ]] : []),
+          [{ text: 'Back to category', callback_data: 'categoryview ' + category.id }],
+        ] } };
+    }
     case 'categoryview': {
       requireFields(1, '/categoryview Category-ID');
       const { state } = await stateResult();
@@ -202,8 +234,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         '\nFields: ' + fieldText + '\nProducts: ' + products.length +
         (products.length ? '\n' + products.slice(0, 20).map((p) => safe(p.name) + (p.active === false ? ' (archived)' : '')).join('\n') : ''),
         keyboard: { inline_keyboard: [
-          ...products.slice(0, 10).map((product) => [{ text: product.name.slice(0, 45),
-            callback_data: 'productview ' + product.id }]),
+          ...(products.length ? [[{ text: 'View all ' + products.length + ' products', callback_data: 'categoryproducts ' + category.id }]] : []),
           ...(!category.archived ? [[{ text: 'Add product to category', callback_data: 'productcategory ' + category.id }]] : []),
           [{ text: 'Edit fields', callback_data: 'categoryfieldshelp ' + category.id }],
           [{ text: category.archived ? 'Restore category' : 'Archive category',
