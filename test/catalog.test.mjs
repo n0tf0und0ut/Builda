@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { replay } from '../builda-engine.mjs';
+import {
+  RETAIL_UNITS, quantityInGrams, gramsStringFromNanograms, parseCategoryFields,
+  validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit,
+} from '../builda-catalog.mjs';
+
+const date = '2026-12-17';
+const row = (kind, fields, seq) => ({ id: 'catalog-' + seq, seq, event: { kind, date, ...fields } });
+
+test('retail selling units convert exactly to the gram-based inventory ledger', () => {
+  const expected = { g: 1, eighth: 3.5, quarter: 7, half: 14, oz: 28, qp: 112, hp: 224, p: 448 };
+  for (const [unit, grams] of Object.entries(expected)) {
+    assert.equal(quantityInGrams('1', unit), String(grams * 1_000_000_000));
+    assert.equal(gramsStringFromNanograms(quantityInGrams('1', unit)), String(grams));
+  }
+  assert.equal(quantityInGrams('2', 'eighth'), '7000000000');
+  assert.equal(quantityInGrams('0.5', 'quarter'), '3500000000');
+  assert.deepEqual(Object.keys(RETAIL_UNITS), Object.keys(expected));
+  assert.throws(() => quantityInGrams('0', 'g'), /outside the supported range/);
+  assert.throws(() => quantityInGrams('1', 'case'), /Choose g/);
+});
+
+test('category fields are customizable, normalized, and required only when configured', () => {
+  const fields = parseCategoryFields('Brand, Strain');
+  assert.deepEqual(fields, [{ name: 'Brand', required: true }, { name: 'Strain', required: true }]);
+  assert.deepEqual(validateProductAttributes(fields, { brand: 'Brand A', strain: 'Blue Dream' }),
+    { Brand: 'Brand A', Strain: 'Blue Dream' });
+  assert.throws(() => validateProductAttributes(fields, { Brand: 'Brand A' }), /Strain/);
+  assert.throws(() => parseCategoryFields('Brand, brand'), /unique category fields/);
+  assert.deepEqual(validateProductAttributes([], {}), {});
+});
+
+test('product pricing applies the strongest matching quantity tier without stacking discounts', () => {
+  const pricing = validatePricing({
+    unitPrices: { g: '10', eighth: '30', oz: '180' },
+    quantityDiscounts: [
+      { unit: 'oz', minQuantity: 2, percent: 10 },
+      { unit: 'oz', minQuantity: 4, percent: 20 },
+    ],
+  });
+  assert.equal(quotePrice(pricing, 'oz', 1).total, '180.00');
+  const quote = quotePrice(pricing, 'oz', 4);
+  assert.equal(quote.discountPercent, 20);
+  assert.equal(quote.total, '576.00');
+  assert.equal(quote.discountCents, 14400);
+  assert.throws(() => validatePricing({ unitPrices: { oz: '-5' } }), /non-negative USD/);
+  assert.throws(() => validatePricing({ quantityDiscounts: [{ unit: 'g', minQuantity: 2, percent: 10 }] }), /package unit/);
+});
+
+test('projected revenue shows alternative package sell-through scenarios, not an additive total', () => {
+  const product = {
+    weight: 112_000_000_000,
+    pricing: { unitPrices: { g: '10', eighth: '30', oz: '180', qp: '600' }, quantityDiscounts: [] },
+  };
+  const rows = projectedRevenueByUnit(product);
+  assert.deepEqual(rows.map((r) => [r.unit, r.capacity]), [['g', 112], ['eighth', 32], ['oz', 4], ['qp', 1]]);
+  assert.deepEqual(rows.map((r) => r.revenue), ['1120.00', '960.00', '720.00', '600.00']);
+});
+
+test('category and product metadata replay without changing inventory accounting or historical identity', () => {
+  const rows = [
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: parseCategoryFields('Brand, Strain') }, 1),
+    row('product', { productId: 'blue-dream-id', name: 'Blue Dream', categoryId: 'flower',
+      attributes: { Brand: 'Brand A', Strain: 'Blue Dream' } }, 2),
+    row('openingStock', { product: 'Blue Dream', quantity: '112', unit: 'g', amount: '100.00' }, 3),
+    row('productPricing', { product: 'Blue Dream', pricing: {
+      unitPrices: { g: '10', eighth: '30', oz: '180' },
+      quantityDiscounts: [{ unit: 'oz', minQuantity: 2, percent: 10 }],
+    } }, 4),
+    row('categoryRename', { categoryId: 'flower', name: 'Flower & Botanicals' }, 5),
+    row('categoryArchive', { categoryId: 'flower' }, 6),
+    row('productArchive', { product: 'Blue Dream' }, 7),
+  ];
+  const state = replay(rows, date);
+  assert.equal(state.categories[0].id, 'flower');
+  assert.equal(state.categories[0].name, 'Flower & Botanicals');
+  assert.equal(state.categories[0].archived, true);
+  assert.equal(state.products[0].categoryId, 'flower');
+  assert.equal(state.products[0].id, 'blue-dream-id');
+  assert.deepEqual(state.products[0].attributes, { Brand: 'Brand A', Strain: 'Blue Dream' });
+  assert.equal(state.products[0].active, false);
+  assert.equal(state.products[0].weight, 112_000_000_000);
+  assert.equal(state.summary.inventory, 10000);
+});
+
+test('new products cannot be assigned to archived categories; legacy uncategorized products still replay', () => {
+  const rows = [
+    row('product', { name: 'Legacy Product' }, 1),
+    row('categoryCreate', { categoryId: 'archived', name: 'Archived', fields: [] }, 2),
+    row('categoryArchive', { categoryId: 'archived' }, 3),
+  ];
+  assert.equal(replay(rows, date).products[0].categoryId, null);
+  assert.throws(() => replay([...rows, row('product', { name: 'Invalid', categoryId: 'archived', attributes: {} }, 4)], date),
+    /Restore this category/);
+});
