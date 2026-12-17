@@ -18,7 +18,7 @@ async function runtime(env) {
       const ownerId = required(env, 'BUILDA_OWNER_TELEGRAM_ID');
       const key = required(env, 'BUILDA_LEDGER_KEY');
       const webhookSecret = required(env, 'TELEGRAM_WEBHOOK_SECRET');
-      if (!/^\\d{1,20}$/.test(ownerId)) throw new Error('Invalid BUILDA_OWNER_TELEGRAM_ID.');
+      if (!/^[0-9]{1,20}$/.test(ownerId)) throw new Error('Invalid BUILDA_OWNER_TELEGRAM_ID.');
       if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error('Invalid BUILDA_LEDGER_KEY.');
       if (!/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) throw new Error('Invalid TELEGRAM_WEBHOOK_SECRET.');
       return { api: new TelegramApi(token), ownerId, key, webhookSecret };
