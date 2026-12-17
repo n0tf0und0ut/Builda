@@ -22,7 +22,7 @@ test('outbox delivery claims one notification immediately before each send', asy
   service.markNotificationFailed=async()=>null;
   const sends=[];
   const result=await service.deliverNotifications({sendMessage:async(id,message)=>{sends.push([id,message]);}},'owner',2);
-  assert.deepEqual(claimSizes,[1,1,1]);
+  assert.deepEqual(claimSizes,[1,1]);
   assert.deepEqual(delivered,['first','second']);
   assert.deepEqual(sends,[['1','first'],['2','second']]);
   assert.deepEqual(result,{claimed:2,delivered:2,retryable:0,failed:0});
