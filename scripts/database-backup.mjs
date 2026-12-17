@@ -290,6 +290,9 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
   if(typeof manifest.hmac!=='string'||! /^[a-f0-9]{64}$/i.test(manifest.hmac)||
       !timingSafeEqual(Buffer.from(manifest.hmac,'hex'),Buffer.from(expectedMac,'hex')))
     throw new Error('Backup manifest authentication failed.');
+  if(JSON.stringify(manifest.schemaVersions?.ledger)!==JSON.stringify([1])||
+      JSON.stringify(manifest.schemaVersions?.application)!==JSON.stringify([1]))
+    throw new Error('Backup schema migration versions are unsupported by this application revision.');
   if(databaseFingerprint(databaseUrl)===manifest.sourceDatabaseFingerprint)
     throw new Error('Restore target resolves to the source database. A separate database is required.');
   if(await hashFile(backupPath)!==manifest.ciphertextSha256)
@@ -331,7 +334,7 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     await rm(temporary,{recursive:true,force:true});
   }
 }
-export { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, databaseFingerprint, captureSnapshot };
+export { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, databaseFingerprint, captureSnapshot, manifestMac };
 
 if(import.meta.url===new URL(process.argv[1]??'', 'file:').href) {
   const [operation,...args]=process.argv.slice(2);
