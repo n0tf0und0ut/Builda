@@ -24,7 +24,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         await api.answerCallback(callback.id);
         await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cocancelask:')){
-        const id=data.slice(11);
+        const id=data.slice(12);
         await api.answerCallback(callback.id);
         await api.sendMessage(chat.id,'Cancel order '+id+'? This releases its reserved inventory.',kb([
           [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
