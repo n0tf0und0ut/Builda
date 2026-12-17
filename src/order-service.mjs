@@ -11,7 +11,7 @@ const TRANSITIONS = {
 };
 const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0,120);
 const displayQuantity = (value) => { const [whole,fraction='']=String(value).split('.'); const trimmed=fraction.replace(/0+$/,''); return trimmed ? whole+'.'+trimmed : whole; };
-const decimalUnits = value => { const [whole,fraction='']=String(value).split('.'); if(!/^\\d+$/.test(whole)||!/^\\d{0,9}$/.test(fraction)) throw new BuildaError('Invalid cart quantity precision.'); return BigInt(whole)*1000000000n+BigInt(fraction.padEnd(9,'0')); };
+const decimalUnits = value => { const [whole,fraction='']=String(value).split('.'); if(!/^\d+$/.test(whole)||!/^\d{0,9}$/.test(fraction)) throw new BuildaError('Invalid cart quantity precision.'); return BigInt(whole)*1000000000n+BigInt(fraction.padEnd(9,'0')); };
 const decimalString = value => { const whole=(value/1000000000n).toString(),fraction=(value%1000000000n).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
 const addDecimal = (a,b) => decimalString(decimalUnits(a)+decimalUnits(b));
 const subtractDecimal = (a,b) => { const result=decimalUnits(a)-decimalUnits(b); return result>0n?decimalString(result):'0'; };
