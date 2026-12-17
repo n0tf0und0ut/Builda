@@ -315,7 +315,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const equivalents = inventoryUnitsAvailable(product.weight).map((row) => row.quantity + ' ' + unitLabel(row.unit)).join(', ') || 'None';
       return { text: 'PRODUCT: ' + safe(product.name) + '\nStatus: ' + (product.active === false ? 'Archived' : 'Active') +
         '\nCategory: ' + safe(category?.name ?? 'Legacy / uncategorized') + '\nAttributes:\n' + fields +
-        '\nOn hand: ' + grams(product.weight) + '\nInventory cost: ' + dollars(product.cost) +
+        '\nOn hand: ' + grams(product.weight) + '\nPackage equivalents (alternatives): ' + equivalents + '\nInventory cost: ' + dollars(product.cost) +
         '\nWeighted cost per gram: ' + (product.weight ? dollars(Number((BigInt(product.cost) * 1_000_000_000n + BigInt(product.weight) / 2n) / BigInt(product.weight))) : 'Not established') +
         '\nSold: ' + grams(product.sold) + '\nSales revenue: ' + dollars(product.revenue) +
         '\nCOGS: ' + dollars(product.cogs) + '\nPrices: ' + prices +
