@@ -141,7 +141,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         keyboard: { inline_keyboard: [
           ...categories.slice(0, 20).map((category) => [{ text: safe(category.name).slice(0, 45),
             callback_data: 'productcategory ' + category.id }]),
-          [{ text: 'Back to catalog', callback_data: 'catalog' }],
+          [{ text: 'Browse all categories', callback_data: 'categories' }, { text: 'Back to catalog', callback_data: 'catalog' }],
         ] } };
     }
     case 'productcategory': {
