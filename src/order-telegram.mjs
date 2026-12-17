@@ -92,13 +92,13 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null){
   const items=await orders.catalog(ownerId);
   if(!categoryId){
     const categories=[...new Map(items.map(x=>[x.categoryId,{id:x.categoryId,name:x.category}])).values()];
-    const rows=categories.map(x=>[{text:clean(x.name),callback_data:'cshop:'+x.id}]);
+    const rows=categories.slice(0,45).map(x=>[{text:clean(x.name).slice(0,60),callback_data:'cshop:'+x.id}]);
     await api.sendMessage(chatId,categories.length?'PRODUCT CATEGORIES\nChoose a category to browse.':'No products are currently published for ordering.',kb([...rows,[{text:'View cart',callback_data:'ccart'}]]));
     return;
   }
   const shown=items.filter(x=>x.categoryId===categoryId);
   const products=[...new Map(shown.map(x=>[x.id,{id:x.id,name:x.name}])).values()];
-  const rows=products.slice(0,45).map(x=>[{text:clean(x.name),callback_data:'cview:'+x.id}]);
+  const rows=products.slice(0,45).map(x=>[{text:clean(x.name).slice(0,60),callback_data:'cview:'+x.id}]);
   await api.sendMessage(chatId,products.length?'AVAILABLE PRODUCTS — '+clean(shown[0].category)+'\nSelect a product to view its details and selling units.':'No available products in this category.',kb([...rows,[{text:'Back to categories',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
 }
 async function showProduct(api,chatId,orders,ownerId,productId){
@@ -187,13 +187,13 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
 }
 async function showOwnerHistory(api,chatId,orders,ownerId){
   const rows=await orders.list(ownerId);
-  const buttons=rows.map(x=>[{text:clean(x.customer_name)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
+  const buttons=rows.map(x=>[{text:clean(x.customer_name).slice(0,24)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
   await api.sendMessage(chatId,rows.length?'ORDER HISTORY\nSelect an order to inspect its saved lines and payment status.':'No orders have been recorded.',kb([...buttons,[{text:'Back to inbox',callback_data:'orders'}]]));
 }
 async function showOwnerOrders(api,chatId,orders,ownerId){
   await orders.expire(ownerId);
   const rows=await orders.list(ownerId);
   const active=rows.filter(x=>['pending','accepted','processing','ready'].includes(x.status));
-  const buttons=active.slice(0,30).map(x=>[{text:x.customer_name+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
+  const buttons=active.slice(0,30).map(x=>[{text:clean(x.customer_name).slice(0,24)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
   await api.sendMessage(chatId,active.length?'ORDER INBOX\n'+active.length+' active order(s). Select one to review.':'No active orders.',kb([...buttons,[{text:'Refresh',callback_data:'orders'},{text:'Order history',callback_data:'orderhistory'}]]));
 }
