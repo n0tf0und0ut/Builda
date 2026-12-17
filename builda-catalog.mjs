@@ -136,12 +136,23 @@ export function quotePrice(pricing, unit, quantity) {
 export function projectedRevenueByUnit(product) {
   const rows = [];
   const availableNanograms = BigInt(product.weight ?? 0);
-  for (const [unit] of Object.entries(product.pricing?.unitPrices ?? {})) {
+  const config = validatePricing(product.pricing ?? {});
+  for (const [unit, unitPrice] of Object.entries(config.unitPrices)) {
     const capacityBig = availableNanograms / BigInt(RETAIL_UNITS[unit]);
     if (capacityBig < 1n) continue;
-    const capacity = Number(capacityBig);
-    const quote = quotePrice(product.pricing, unit, capacityBig.toString());
-    rows.push({ unit, capacity, revenueCents: quote.totalCents, revenue: quote.total });
+    // A projection is aggregate sell-through across many potential orders, not one
+    // transaction. Do not apply quotePrice's per-transaction ceiling to this total.
+    const grossCents = BigInt(cents(unitPrice)) * capacityBig;
+    const applicable = config.quantityDiscounts
+      .filter((rule) => rule.unit === unit && Number(capacityBig) >= rule.minQuantity)
+      .sort((a, b) => b.percent - a.percent)[0];
+    const discountRate = BigInt(Math.round((applicable?.percent ?? 0) * 10000));
+    const discountCents = (grossCents * discountRate + 500000n) / 1000000n;
+    const totalCents = grossCents - discountCents;
+    if (totalCents > BigInt(Number.MAX_SAFE_INTEGER))
+      throw new Error('Projected revenue exceeds the supported display range.');
+    const revenueCents = Number(totalCents);
+    rows.push({ unit, capacity: Number(capacityBig), revenueCents, revenue: formatCents(revenueCents) });
   }
   return rows;
 }
