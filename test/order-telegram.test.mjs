@@ -35,7 +35,7 @@ test('customer catalog paginates categories beyond the first 30', async () => {
   assert.equal(await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' }), true);
   const markup = h.sent[0][2];
   assert.equal(markup.inline_keyboard[0][0].text, 'Category 31');
-  assert.equal(markup.inline_keyboard[0][0].callback_data, 'cshop:c:category-31:1');
+  assert.equal(markup.inline_keyboard[0][0].callback_data, 'cshop:c:category-31:1:2');
   assert.deepEqual(markup.inline_keyboard[1], [{ text: 'Previous', callback_data: 'cshop:p:1' }]);
   assert.match(h.sent[0][1], /Page 2 of 2/);
 });
@@ -49,12 +49,13 @@ test('customer product lists paginate beyond the first 30 and preserve category 
     unit: 'g',
     price: '10.00',
   }));
-  const h = harness(catalog, 'cshop:c:category-01:2');
+  const h = harness(catalog, 'cshop:c:category-01:2:2');
   assert.equal(await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' }), true);
   const markup = h.sent[0][2];
   assert.equal(markup.inline_keyboard[0][0].text, 'Product 31');
   assert.equal(markup.inline_keyboard[0][0].callback_data, 'cview:product-31');
-  assert.deepEqual(markup.inline_keyboard[1], [{ text: 'Previous', callback_data: 'cshop:c:category-01:1' }]);
+  assert.deepEqual(markup.inline_keyboard[1], [{ text: 'Previous', callback_data: 'cshop:c:category-01:1:2' }]);
+  assert.deepEqual(markup.inline_keyboard[2], [{ text: 'Back to categories', callback_data: 'cshop:p:2' }]);
   assert.match(h.sent[0][1], /Page 2 of 2/);
 });
 
