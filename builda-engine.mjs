@@ -659,7 +659,10 @@ export function applyRow(books, { event: e, id, seq }, today) {
       m.minutes = add(m.minutes, minutes);
       const method = methods[e.method];
       method.count++;
-      if (e.minutes == null || e.minutes === '') method.unmeasuredTime = (method.unmeasuredTime ?? 0) + 1;
+      if (e.minutes == null || e.minutes === '') {
+        method.unmeasuredTime = (method.unmeasuredTime ?? 0) + 1;
+        m.unmeasuredTime = (m.unmeasuredTime ?? 0) + 1;
+      }
       if (e.distributionCost == null || e.distributionCost === '')
         method.unmeasuredCost = (method.unmeasuredCost ?? 0) + 1;
       method.revenue = add(method.revenue, c);
@@ -1243,7 +1246,7 @@ export const monthSummary = (x) => ({
   ...x,
   grossProfit: add(x.revenue, -x.cogs),
   netProfit: add(add(add(x.revenue, -x.cogs), -x.expenses), x.assetGain ?? 0),
-  profitPerHour: hourly(add(x.revenue - x.cogs - x.expenses, x.assetGain ?? 0), x.minutes),
+  profitPerHour: x.unmeasuredTime ? null : hourly(add(x.revenue - x.cogs - x.expenses, x.assetGain ?? 0), x.minutes),
 });
 export function productMetric(product, period, today) {
   const x = product;
