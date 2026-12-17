@@ -13,7 +13,7 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 ## Current implementation
 
 - Preserved deterministic accounting engine: double-entry journal, weighted-average inventory costing, integer-cent money, nanogram quantities, separate personal/business accounts, debt, receivables, payables, assets, corrections and replay.
-- Category-first product catalog with flat customizable categories, per-category product fields, stable identities, linked/paginated category and product detail screens, product archive/restore, legacy-product compatibility and immutable ledger history.
+- Category-first product catalog with flat customizable categories, per-category product fields, stable identities, linked/paginated category and product detail screens, transaction history with immutable category/attribute snapshots, product archive/restore, legacy-product compatibility and immutable ledger history.
 - Retail selling units (g, eighth, quarter, half, 28g retail oz, qp, hp and p) normalized to the existing nanogram inventory ledger; per-product unit pricing, quantity discounts, replay-verified automatic sale snapshots, package-equivalent stock views and non-additive projected sell-through revenue.
 - PostgreSQL event ledger with per-owner sequencing, transaction locking, Telegram update idempotency, encrypted event payloads and atomic validation.
 - Private Telegram long-polling bot with strict owner ID checks, inline menu, customer profiles, sales, purchases, expenses, reports and history.
