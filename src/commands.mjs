@@ -20,6 +20,12 @@ const findCustomer = (state, value) => state.customers.find((x) => customerKey(x
 const catalogKey = (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 const findProduct = (state, value) => state.products.find((x) => catalogKey(x.name) === catalogKey(value));
 const findCategory = (state, value) => state.categories.find((x) => catalogKey(x.name) === catalogKey(value));
+const catalogLabel = (value, kind) => {
+  const label = String(value ?? '').trim();
+  if (!label || label.length > 100 || /[|\\u0000-\\u001F\\u007F]/.test(label))
+    throw new BuildaError(kind + ' must be 1–100 characters and cannot contain pipes or line breaks.');
+  return label;
+};
 const productSnapshotFor = (state, product) => {
   const category = state.categories.find((item) => item.id === product.categoryId);
   return {
@@ -182,7 +188,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const { state } = await stateResult();
       if (findCategory(state, values[0])) throw new BuildaError('That category already exists.');
       const fields = parseCategoryFields(values[1] ? values[1].split(',') : []);
-      return append({ kind: 'categoryCreate', date: today, categoryId: randomUUID(), name: values[0], fields });
+      return append({ kind: 'categoryCreate', date: today, categoryId: randomUUID(), name: categoryName, fields });
     }
     case 'categories': {
       const { state } = await stateResult();
@@ -268,8 +274,9 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const { state } = await stateResult();
       const category = findCategory(state, values[0]);
       if (!category) throw new BuildaError('Category not found.');
-      if (findCategory(state, values[1])) throw new BuildaError('A category with that name already exists.');
-      return append({ kind: 'categoryRename', date: today, categoryId: category.id, name: values[1] });
+      const newName = catalogLabel(values[1], 'Category name');
+      if (findCategory(state, newName)) throw new BuildaError('A category with that name already exists.');
+      return append({ kind: 'categoryRename', date: today, categoryId: category.id, name: newName });
     }
     case 'categoryfields': {
       requireFields(2, '/categoryfields Category | Field 1, Field 2');
@@ -312,11 +319,12 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!category) throw new BuildaError('Category not found. Create or restore the category first.');
       if (category.archived) throw new BuildaError('Restore this category before assigning products to it.');
       const attributes = validateProductAttributes(category.fields, parseAttributes(values.slice(2)));
-      const existing = findProduct(state, values[0]);
+      const productName = command === 'product' ? catalogLabel(values[0], 'Product name') : values[0];
+      const existing = findProduct(state, productName);
       if (command === 'product' && existing) throw new BuildaError('Product already exists. Use /productedit to change its classification.');
       if (command === 'productedit' && !existing) throw new BuildaError('Product not found.');
       return append(command === 'product'
-        ? { kind: 'product', date: today, productId: randomUUID(), name: values[0], categoryId: category.id, attributes }
+        ? { kind: 'product', date: today, productId: randomUUID(), name: productName, categoryId: category.id, attributes }
         : { kind: 'productUpdate', date: today, product: existing.name, categoryId: category.id, attributes });
     }
     case 'products': {
