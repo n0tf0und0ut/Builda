@@ -1,5 +1,6 @@
 import { handleUpdate } from './app.mjs';
-import { PostgresStore, createPool } from './store/postgres.mjs';
+import { createPool } from './store/postgres.mjs';
+import { WorkerPostgresStore } from './store/worker-postgres.mjs';
 import { TelegramApi } from './telegram.mjs';
 
 let runtimePromise;
@@ -22,7 +23,7 @@ async function runtime(env) {
       if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error('Invalid BUILDA_LEDGER_KEY.');
       if (!/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) throw new Error('Invalid TELEGRAM_WEBHOOK_SECRET.');
       const pool = await createPool(env.HYPERDRIVE.connectionString);
-      const store = new PostgresStore(pool, key);
+      const store = new WorkerPostgresStore(pool, key);
       await store.migrate();
       return { api: new TelegramApi(token), store, ownerId, webhookSecret };
     })().catch((error) => {
