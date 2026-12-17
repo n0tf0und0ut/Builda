@@ -126,6 +126,12 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       requireFields(3, '/account Name | business or personal | opening balance');
       if (!['business', 'personal'].includes(values[1]) || !amount(values[2])) throw new BuildaError('Enter a valid account domain and USD amount.');
       return append({ kind: 'account', date: today, name: values[0], domain: values[1], amount: values[2] });
+    case 'categoryaddhelp':
+      return { text: 'ADD A CATEGORY\\nSend: /categoryadd Category name | Field 1, Field 2\\nExample: /categoryadd Flower | Brand, Strain\\nAdd ? after a field name to make it optional.',
+        keyboard: { inline_keyboard: [[{ text: 'Back to catalog', callback_data: 'catalog' }]] } };
+    case 'productaddhelp':
+      return { text: 'ADD A PRODUCT\\nSend: /product Product name | Category | Field=Value | Field=Value\\nExample: /product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream\\nEvery new product needs one active category and all required category fields.',
+        keyboard: { inline_keyboard: [[{ text: 'Back to catalog', callback_data: 'catalog' }]] } };
     case 'categoryadd': {
       requireFields(1, '/categoryadd Category name | Field 1, Field 2 (optional)');
       const { state } = await stateResult();
@@ -171,7 +177,11 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const count = state.categories.filter((c) => !c.archived).length;
       return { text: 'PRODUCT CATALOG\n' + count + ' active categor' + (count === 1 ? 'y' : 'ies') +
         '.\n\nCreate categories first, then assign every new product to one category. Use /categories and /products to manage the catalog.',
-        keyboard: { inline_keyboard: [[{ text: 'Categories', callback_data: 'categories' }, { text: 'Products', callback_data: 'products' }], [{ text: 'Inventory', callback_data: 'stock' }, { text: 'Main menu', callback_data: 'menu' }]] } };
+        keyboard: { inline_keyboard: [
+          [{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Add product', callback_data: 'productaddhelp' }],
+          [{ text: 'Categories', callback_data: 'categories' }, { text: 'Products', callback_data: 'products' }],
+          [{ text: 'Inventory', callback_data: 'stock' }, { text: 'Main menu', callback_data: 'menu' }],
+        ] } };
     }
     case 'product':
     case 'productedit': {
