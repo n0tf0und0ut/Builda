@@ -170,6 +170,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         '\nFields: ' + fieldText + '\nProducts: ' + products.length +
         (products.length ? '\n' + products.slice(0, 20).map((p) => safe(p.name) + (p.active === false ? ' (archived)' : '')).join('\n') : ''),
         keyboard: { inline_keyboard: [
+          ...products.slice(0, 10).map((product) => [{ text: product.name.slice(0, 45),
+            callback_data: 'productview ' + product.id }]),
           [{ text: 'Edit fields', callback_data: 'categoryfieldshelp ' + category.id }],
           [{ text: category.archived ? 'Restore category' : 'Archive category',
             callback_data: (category.archived ? 'categoryrestoreid ' : 'categoryarchiveid ') + category.id }],
@@ -272,7 +274,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return { text: 'PRODUCT: ' + safe(product.name) + '\nStatus: ' + (product.active === false ? 'Archived' : 'Active') +
         '\nCategory: ' + safe(category?.name ?? 'Legacy / uncategorized') + '\nAttributes:\n' + fields +
         '\nOn hand: ' + grams(product.weight) + '\nInventory cost: ' + dollars(product.cost) +
-        '\nWeighted cost per gram: ' + (product.weight ? dollars(Math.round(product.cost * 1e9 / product.weight)) : 'Not established') +
+        '\nWeighted cost per gram: ' + (product.weight ? dollars(Number((BigInt(product.cost) * 1_000_000_000n + BigInt(product.weight) / 2n) / BigInt(product.weight))) : 'Not established') +
         '\nSold: ' + grams(product.sold) + '\nSales revenue: ' + dollars(product.revenue) +
         '\nCOGS: ' + dollars(product.cogs) + '\nPrices: ' + prices +
         '\nProjected sell-through (alternatives):\n' + (projections || 'Not established'),
@@ -339,6 +341,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'productPricing', date: today, product: product.name, pricing: validatePricing(pricing) });
     }
     case 'pricing':
+    case 'productpricing':
     case 'quote': {
       requireFields(['pricing', 'productpricing'].includes(command) ? 1 : 3, command === 'quote' ? '/quote Product | quantity | unit' : '/pricing Product');
       const { state } = await stateResult();
@@ -347,7 +350,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (command === 'quote') {
         const quote = quotePrice(product.pricing ?? {}, values[2].toLowerCase(), values[1]);
         return { text: 'PRICE QUOTE\n' + safe(product.name) + '\n' + quote.quantity + ' × ' + unitLabel(quote.unit) +
-          ' at $' + quote.unitPrice + '\nDiscount: ' + quote.discountPercent + '%\nTotal: ' + dollars(quote.totalCents), keyboard: mainMenu };
+          ' at $' + quote.unitPrice + '\nDiscount: ' + quote.discountPercent + '%\nTotal: ' + dollars(quote.totalCents),
+          keyboard: { inline_keyboard: [[{ text: 'Back to product', callback_data: 'productview ' + product.id }]] } };
       }
       const prices = Object.entries(product.pricing?.unitPrices ?? {}).map(([unit, price]) => unit + ': $' + price);
       const discounts = (product.pricing?.quantityDiscounts ?? []).map((r) => r.minQuantity + '+ ' + unitLabel(r.unit) + ': ' + r.percent + '% off');
