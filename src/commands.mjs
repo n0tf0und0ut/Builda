@@ -20,6 +20,14 @@ const findCustomer = (state, value) => state.customers.find((x) => customerKey(x
 const catalogKey = (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 const findProduct = (state, value) => state.products.find((x) => catalogKey(x.name) === catalogKey(value));
 const findCategory = (state, value) => state.categories.find((x) => catalogKey(x.name) === catalogKey(value));
+const productSnapshotFor = (state, product) => {
+  const category = state.categories.find((item) => item.id === product.categoryId);
+  return {
+    productId: product.id, name: product.name,
+    categoryId: product.categoryId ?? null, categoryName: category?.name ?? null,
+    attributes: { ...(product.attributes ?? {}) },
+  };
+};
 const parseAttributes = (items) => {
   const attributes = {};
   for (const item of items) {
@@ -458,21 +466,37 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'opening':
       requireFields(4, '/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost');
       if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit and USD cost.');
-      return append({ kind: 'openingStock', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
+      {
+        const { state } = await stateResult();
+        const product = findProduct(state, values[0]);
+        if (!product) throw new BuildaError('Product not found.');
+        return append({ kind: 'openingStock', date: today, product: product.name, productId: product.id,
+          productSnapshot: productSnapshotFor(state, product), quantity: retailQuantity(values[1], values[2].toLowerCase()),
+          unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
+      }
     case 'purchase':
       requireFields(7, '/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier');
       if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit, cost and paid amount.');
-      return append({ kind: 'purchase', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
+      {
+        const { state } = await stateResult();
+        const product = findProduct(state, values[0]);
+        if (!product) throw new BuildaError('Product not found.');
+        return append({ kind: 'purchase', date: today, product: product.name, productId: product.id,
+          productSnapshot: productSnapshotFor(state, product), quantity: retailQuantity(values[1], values[2].toLowerCase()),
+          unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3],
+          paid: values[4], account: values[5], supplier: values[6] });
+      }
     case 'sale': {
       requireFields(7, '/sale Product | quantity | unit | amount or auto | cash received or auto | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
       if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !(values[3].toLowerCase() === 'auto' || amount(values[3])) ||
           !(values[4].toLowerCase() === 'auto' || amount(values[4])) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
+      const { state } = await stateResult();
+      const product = findProduct(state, values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      const productSnapshot = productSnapshotFor(state, product);
       let saleAmount = values[3];
       let pricingSnapshot = null;
       if (saleAmount.toLowerCase() === 'auto') {
-        const { state } = await stateResult();
-        const product = findProduct(state, values[0]);
-        if (!product) throw new BuildaError('Product not found.');
         const quote = quotePrice(product.pricing ?? {}, values[2].toLowerCase(), values[1]);
         saleAmount = quote.total;
         pricingSnapshot = { unit: quote.unit, quantity: quote.quantity, unitPrice: quote.unitPrice,
@@ -490,7 +514,6 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const receivedAmount = formatCents(receivedCents);
       let customer = values[7] ?? '', customerId = '';
       if (customer) {
-        const { state } = await stateResult();
         const existing = findCustomer(state, customer);
         if (existing) { customer = existing.name; customerId = existing.id; }
         else customerId = randomUUID();
@@ -498,8 +521,10 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (values[11] && !['yes', 'no'].includes(values[11].toLowerCase())) throw new BuildaError('Close order must be yes or no.');
       const orderId = values[10] || randomUUID();
       const closeOrder = !values[10] || values[11]?.toLowerCase() === 'yes';
-      return append({ kind: 'sale', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g',
-        enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: saleAmount, received: receivedAmount, pricingSnapshot, settled: true, method: values[5], account: values[6],
+      return append({ kind: 'sale', date: today, product: product.name, productId: product.id, productSnapshot,
+        quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g',
+        enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: saleAmount, received: receivedAmount,
+        pricingSnapshot, settled: true, method: values[5], account: values[6],
         customer, customerId, creditId: values[8] ?? '', creditApplied, orderId, closeOrder });
     }
     case 'orderclose':
