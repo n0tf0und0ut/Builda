@@ -128,25 +128,30 @@ test('customer-credit commands resolve immutable identities and reject unsupport
 });
 
 
-test('owner help is concise and navigates to complete command reference sections', async () => {
+test('owner help is button-driven and exposes no slash-command instructions', async () => {
   const ctx = { store: {}, ownerId: '42', updateId: 1, today: '2026-12-17' };
   const home = await executeText('/help', ctx);
-  assert.match(home.text, /^BUILDA HELP/);
-  assert.ok(home.text.length < 700);
+  assert.match(home.text, /^BUILDA/);
+  assert.ok(home.text.length < 200);
   const callbacks = home.keyboard.inline_keyboard.flat().map((button) => button.callback_data);
   assert.deepEqual(callbacks, ['helpcatalog', 'helpinventory', 'helporders', 'helpfinance', 'helpsystem', 'menu']);
 
   const expected = {
-    helpcatalog: ['/categoryadd', '/product', '/price', '/discount', '/quote'],
-    helpinventory: ['/opening', '/purchase', '/supplierterms'],
-    helporders: ['/newcustomer', '/orderfulfill', '/orderclose', '/sale'],
-    helpfinance: ['/account', '/expense', '/creditissue', '/rewardvalue', '/loyaltyadjust'],
-    helpsystem: ['/backup', '/restore', '/history'],
+    helpcatalog: ['catalog', 'categories', 'products'],
+    helpinventory: ['stock', 'replenish'],
+    helporders: ['customers', 'orders'],
+    helpfinance: ['report', 'creditbalance', 'loyalty', 'rewardreview'],
+    helpsystem: ['history', 'backup', 'restore'],
   };
-  for (const [command, requiredCommands] of Object.entries(expected)) {
-    const page = await executeText('/' + command, ctx);
-    for (const required of requiredCommands) assert.ok(page.text.includes(required), command + ' missing ' + required);
-    assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'help'));
-    assert.ok(page.text.length < 1800, command + ' page is too long to scan');
+  for (const [section, destinations] of Object.entries(expected)) {
+    const page = await executeText('/' + section, ctx);
+    assert.doesNotMatch(page.text, /\\/[a-z_]+/i, section + ' must not display slash commands');
+    const buttons = page.keyboard.inline_keyboard.flat();
+    for (const destination of destinations) {
+      assert.ok(buttons.some((button) => button.callback_data === destination), section + ' missing button ' + destination);
+    }
+    assert.ok(buttons.some((button) => button.callback_data === 'help'));
+    assert.ok(buttons.some((button) => button.callback_data === 'menu'));
+    assert.ok(page.text.length < 500, section + ' page should remain concise');
   }
 });
