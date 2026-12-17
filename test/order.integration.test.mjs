@@ -145,7 +145,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(final.state.customers.find(x=>x.id==='telegram:customer-101').id,'telegram:customer-101');
     assert.equal(final.state.customers.find(x=>x.id==='telegram:customer-101').creditBalance,0);
     assert.equal(final.state.customerCredits.find(x=>x.id===customerCredit.id).remaining,0);
-    assert.equal(final.state.summary.businessCash,110000);
+    assert.equal(final.state.summary.businessCash,112000,'opening cash plus the successful adjustment sale, Trim sale, and fulfillment cash must reconcile');
 
     // Distinct Telegram users can share a display name without sharing a
     // customer ledger identity or customer-credit balance.
