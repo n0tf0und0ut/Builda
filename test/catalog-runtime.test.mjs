@@ -126,3 +126,12 @@ test('category field edit guidance uses real line breaks and preserves optional 
   assert.match(result.text, /EDIT CATEGORY FIELDS\nSend:/);
   assert.doesNotMatch(result.text, /\\nSend:/);
 });
+
+test('pricing detail and quote screens link back to the selected product', async () => {
+  const ctx = context({ categories: [category], products: [product], customers: [] });
+  const pricing = await executeCallback('productpricing ' + product.id, ctx);
+  assert.match(pricing.text, /PRICING — Blue Dream/);
+  assert.ok(pricing.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
+  const quote = await executeText('/quote Blue Dream | 1 | oz', ctx);
+  assert.ok(quote.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
+});
