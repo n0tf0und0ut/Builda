@@ -99,3 +99,17 @@ test('new products cannot be assigned to archived categories; legacy uncategoriz
   assert.throws(() => replay([...rows, row('product', { name: 'Invalid', categoryId: 'archived', attributes: {} }, 4)], date),
     /Restore this category/);
 });
+
+test('archived products retain stock but reject additional stock entries', () => {
+  const rows = [
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: [] }, 1),
+    row('product', { name: 'Blue Dream', categoryId: 'flower', attributes: {} }, 2),
+    row('openingStock', { product: 'Blue Dream', quantity: '28', unit: 'g', amount: '50.00' }, 3),
+    row('productArchive', { product: 'Blue Dream' }, 4),
+  ];
+  const state = replay(rows, date);
+  assert.equal(state.products[0].weight, 28_000_000_000);
+  assert.throws(() => replay([...rows, row('openingStock', {
+    product: 'Blue Dream', quantity: '1', unit: 'g', amount: '1.00',
+  }, 5)], date), /Restore this product/);
+});
