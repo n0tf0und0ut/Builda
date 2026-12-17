@@ -53,7 +53,8 @@ const inventoryQuantityLabel = (p) => (p.inventoryUnit??'g')==='unit' ? gramsStr
 
 
 const menu = [
-  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Products & categories', callback_data: 'catalog' }],
+  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Cash scenarios', callback_data: 'simulate' }],
+  [{ text: 'Products & categories', callback_data: 'catalog' }],
   [{ text: 'Inventory', callback_data: 'stock' }],
   [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Customers', callback_data: 'customers' }],
   [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
@@ -97,7 +98,7 @@ Review customer activity and manage incoming customer orders. Choose an action b
   helpfinance: {
     text: `FINANCE, CREDIT & LOYALTY
 
-Review business performance, customer credit, and loyalty activity. Choose an action below.`,
+Review business performance, customer credit, loyalty activity, and owner-defined cash stress scenarios. Choose an action below.`,
     buttons: [
       [{ text: 'Financial summary', callback_data: 'report' }],
       [{ text: 'Customer credits', callback_data: 'creditbalance' }, { text: 'Loyalty', callback_data: 'loyalty' }],
@@ -121,6 +122,7 @@ const helpHomeKeyboard = { inline_keyboard: [
   [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Replenishment', callback_data: 'replenish' }],
   [{ text: 'Customers', callback_data: 'customers' }, { text: 'Order inbox', callback_data: 'orders' }],
   [{ text: 'Ledger history', callback_data: 'history' }],
+  [{ text: 'Cash scenarios', callback_data: 'simulate' }],
   [{ text: 'Catalog & pricing', callback_data: 'helpcatalog' }, { text: 'Inventory help', callback_data: 'helpinventory' }],
   [{ text: 'Customers & orders help', callback_data: 'helporders' }, { text: 'Finance & loyalty help', callback_data: 'helpfinance' }],
   [{ text: 'System & records help', callback_data: 'helpsystem' }],
