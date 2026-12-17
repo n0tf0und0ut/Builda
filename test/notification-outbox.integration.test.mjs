@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createPool, PostgresStore } from '../src/store/postgres.mjs';
+import { OrderService } from '../src/order-service.mjs';
+
+const enabled=Boolean(process.env.TEST_DATABASE_URL);
+
+test('durable notification outbox survives retries, deduplicates expiry, and serializes concurrent workers', {skip:!enabled}, async()=>{
+  const pool=await createPool(process.env.TEST_DATABASE_URL);
+  const store=new PostgresStore(pool,'d'.repeat(64));
+  const orders=new OrderService(store);
+  const restartedOrders=new OrderService(store);
+  const owner='notification-test-'+randomUUID();
+  const orderId=randomUUID();
+  try {
+    await store.migrate();
+    await orders.migrate();
+    await pool.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT DO NOTHING',[owner]);
+    await pool.query(`INSERT INTO builda_orders
+      (id,owner_id,customer_id,customer_name,status,total_cents,expires_at,idempotency_key)
+      VALUES($1,$2,'900001','Customer','pending',100,NOW()-INTERVAL '1 minute','notification-expiry')`,
+      [orderId,owner]);
+    await pool.query(`INSERT INTO builda_inventory_reservations
+      (owner_id,order_id,product_id,quantity_nanograms,status)
+      VALUES($1,$2,'product-notification',100,'active')`,[owner,orderId]);
+
+    const expired=await orders.expire(owner);
+    assert.equal(expired.length,1);
+    assert.equal(expired[0].id,orderId);
+    assert.equal((await orders.expire(owner)).length,0);
+
+    const outbox=await pool.query('SELECT notification_key,status FROM builda_notification_outbox WHERE owner_id=$1 ORDER BY notification_key',[owner]);
+    assert.equal(outbox.rowCount,2);
+    assert.ok(outbox.rows.every((row)=>row.status==='pending'));
+    assert.ok(outbox.rows.some((row)=>row.notification_key==='order-expired:'+orderId+':customer'));
+    assert.ok(outbox.rows.some((row)=>row.notification_key==='order-expired:'+orderId+':owner'));
+
+    const reservation=await pool.query('SELECT status FROM builda_inventory_reservations WHERE order_id=$1',[orderId]);
+    assert.equal(reservation.rows[0].status,'released');
+    const order=await pool.query('SELECT status FROM builda_orders WHERE id=$1',[orderId]);
+    assert.equal(order.rows[0].status,'expired');
+    const head=await pool.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1',[owner]);
+    assert.equal(Number(head.rows[0].revision),0,'expiry notifications must not create financial ledger events');
+
+    const [workerA,workerB]=await Promise.all([
+      orders.claimNotifications(owner,1),
+      restartedOrders.claimNotifications(owner,1),
+    ]);
+    assert.equal(workerA.length,1);
+    assert.equal(workerB.length,1);
+    assert.notEqual(workerA[0].id,workerB[0].id,'concurrent workers must claim distinct notifications');
+
+    const retry=await orders.markNotificationFailed(workerA[0].id,{status:503});
+    assert.equal(retry.status,'pending');
+    const permanent=await orders.markNotificationFailed(workerB[0].id,{status:400});
+    assert.equal(permanent.status,'failed','non-rate-limit Telegram 4xx failures are permanent');
+    await pool.query('UPDATE builda_notification_outbox SET next_attempt_at=NOW() WHERE id=$1',[workerA[0].id]);
+
+    let sends=0;
+    const delivered=await restartedOrders.deliverNotifications({sendMessage:async()=>{sends++;}},owner);
+    assert.equal(delivered.claimed,1);
+    assert.equal(delivered.delivered,1);
+    assert.equal(sends,1);
+    const final=await pool.query('SELECT status,attempts FROM builda_notification_outbox WHERE id=$1',[workerA[0].id]);
+    assert.equal(final.rows[0].status,'delivered');
+    assert.equal(Number(final.rows[0].attempts),2);
+
+    const failed=await orders.failedNotifications(owner);
+    assert.equal(failed.length,1);
+    assert.equal(failed[0].failure_code,'TELEGRAM_HTTP_400');
+    assert.equal(await orders.retryFailedNotification(owner,failed[0].id),true);
+    assert.equal((await orders.claimNotifications(owner,1)).length,1);
+  } finally {
+    await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
+    await pool.end();
+  }
+});
