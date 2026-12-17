@@ -115,7 +115,18 @@ export class PostgresStore {
   }
 
   async migrate() {
-    await this.pool.query(INITIAL_SCHEMA);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(746271, 1)');
+      await client.query(INITIAL_SCHEMA);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async events(ownerId, client = this.pool) {
