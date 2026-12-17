@@ -256,9 +256,17 @@ export class PostgresStore {
       if(current.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const today=dayAt(Date.now());
       const state=replay(current,today);
-      const customer=state.customers.find(x=>x.name.normalize('NFKC').trim().toLocaleLowerCase('en-US')===String(order.customer_name).normalize('NFKC').trim().toLocaleLowerCase('en-US'));
-      const customerId=customer?.id??('telegram:'+order.customer_id);
-      if(customer&&customer.id!==customerId) throw new BuildaError('Customer identity could not be reconciled.');
+      // Telegram identity is immutable. Never merge two Telegram users merely
+      // because their display names match an existing customer record.
+      const customerId='telegram:'+order.customer_id;
+      const existingTelegramCustomer=state.customers.find(x=>x.id===customerId);
+      const normalizedName=String(order.customer_name).normalize('NFKC').trim().toLocaleLowerCase('en-US');
+      const nameCollision=state.customers.some(x=>
+        x.id!==customerId&&x.name.normalize('NFKC').trim().toLocaleLowerCase('en-US')===normalizedName
+      );
+      const customerName=existingTelegramCustomer?.name??(
+        nameCollision?String(order.customer_name)+' (Telegram '+order.customer_id+')':String(order.customer_name)
+      );
       const ids=[];
       let candidateRows=current.slice(), seq=Number(head.rows[0].revision);
       for(let i=0;i<lines.rows.length;i++) {
@@ -280,7 +288,7 @@ export class PostgresStore {
           kind:'sale',date:today,product:currentProduct.name,productId:line.product_id,productSnapshot,
           quantity:saleQuantity,unit:saleUnit,enteredQuantity:String(line.quantity),enteredUnit:line.unit,
           amount,received,settled:true,method,account,
-          customer:order.customer_name,customerId,creditId:lineCredit>0?creditId:'',creditApplied:(lineCredit/100).toFixed(2),orderId:String(order.id),closeOrder:i===lines.rows.length-1,
+          customer:customerName,customerId,creditId:lineCredit>0?creditId:'',creditApplied:(lineCredit/100).toFixed(2),orderId:String(order.id),closeOrder:i===lines.rows.length-1,
         },id);
         const row={seq:++seq,id,created,event};
         candidateRows.push(row);
