@@ -39,12 +39,13 @@ export class OrderService {
         idempotency_key TEXT NOT NULL, sale_event_ids UUID[] NOT NULL DEFAULT '{}',
         UNIQUE(owner_id,customer_id,idempotency_key)
       );
+      ALTER TABLE builda_order_lines ADD COLUMN IF NOT EXISTS category_id TEXT;
       CREATE INDEX IF NOT EXISTS builda_orders_owner_status ON builda_orders(owner_id,status,created_at DESC);
       CREATE INDEX IF NOT EXISTS builda_orders_customer ON builda_orders(owner_id,customer_id,created_at DESC);
       CREATE TABLE IF NOT EXISTS builda_order_lines (
         order_id UUID NOT NULL REFERENCES builda_orders(id) ON DELETE CASCADE,
         line_no INTEGER NOT NULL, product_id TEXT NOT NULL, product_name TEXT NOT NULL,
-        category_name TEXT NOT NULL, attributes JSONB NOT NULL DEFAULT '{}',
+        category_id TEXT, category_name TEXT NOT NULL, attributes JSONB NOT NULL DEFAULT '{}',
         quantity NUMERIC(24,9) NOT NULL CHECK(quantity > 0), unit TEXT NOT NULL,
         quantity_nanograms NUMERIC(30,0) NOT NULL CHECK(quantity_nanograms > 0),
         unit_price_cents BIGINT NOT NULL CHECK(unit_price_cents >= 0),
@@ -148,6 +149,7 @@ export class OrderService {
         if(ng+reserved>BigInt(p.weight)) throw new BuildaError('Stock changed. Your cart was not submitted; review availability.');
         const quote=quotePrice(p.pricing,line.unit,line.quantity);
         const lineCents=quote.totalCents;
+        if(lineCents<=0) throw new BuildaError('Products must have a positive configured price before they can be ordered.');
         total+=lineCents;
         lines.push({productId:p.id,name:p.name,category:c.name,attributes:p.attributes??{},quantity:line.quantity,unit:line.unit,nanograms:ng.toString(),unitPriceCents:Math.round(Number(quote.unitPrice)*100),lineTotalCents:lineCents,pricing:{...quote,unitPrices:p.pricing.unitPrices,quantityDiscounts:p.pricing.quantityDiscounts}});
       }
@@ -157,9 +159,9 @@ export class OrderService {
         [id,owner,customer,safe(customerName)||'Telegram customer',total,idempotencyKey]);
       for(let i=0;i<lines.length;i++){
         const x=lines[i];
-        await client.query(`INSERT INTO builda_order_lines(order_id,line_no,product_id,product_name,category_name,attributes,quantity,unit,quantity_nanograms,unit_price_cents,line_total_cents,pricing_snapshot)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-          [id,i+1,x.productId,x.name,x.category,JSON.stringify(x.attributes),x.quantity,x.unit,x.nanograms,x.unitPriceCents,x.lineTotalCents,JSON.stringify(x.pricing)]);
+        await client.query(`INSERT INTO builda_order_lines(order_id,line_no,product_id,product_name,category_id,category_name,attributes,quantity,unit,quantity_nanograms,unit_price_cents,line_total_cents,pricing_snapshot)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          [id,i+1,x.productId,x.name,state.products.find(p=>p.id===x.productId).categoryId,x.category,JSON.stringify(x.attributes),x.quantity,x.unit,x.nanograms,x.unitPriceCents,x.lineTotalCents,JSON.stringify(x.pricing)]);
         await client.query(`INSERT INTO builda_inventory_reservations(owner_id,order_id,product_id,quantity_nanograms,status) VALUES($1,$2,$3,$4,'active')`,
           [owner,id,x.productId,x.nanograms]);
       }
