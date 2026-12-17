@@ -65,3 +65,43 @@ test('customer catalog rejects an invalid page without exposing a broken navigat
   assert.match(h.sent[0][1], /catalog page does not exist/i);
   assert.deepEqual(h.answers[0], ['callback-1']);
 });
+
+test('customer order history opens details instead of cancelling an order', async () => {
+  const orderId = '11111111-1111-4111-8111-111111111111';
+  const h = harness([], 'corder:' + orderId);
+  let cancelled = false;
+  h.orders.customerDetail = async (ownerId, id, customerId) => ({
+    order: { id, customer_id: customerId, status: 'pending', payment_status: 'unpaid', total_cents: 2500 },
+    lines: [{ product_name: 'Flower', quantity: '1', unit: 'eighth', line_total_cents: 2500 }],
+  });
+  h.orders.cancelCustomer = async () => { cancelled = true; };
+  await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
+  assert.match(h.sent[0][1], /Status: pending/);
+  assert.match(h.sent[0][1], /Flower/);
+  assert.equal(h.sent[0][2].inline_keyboard[0][0].text, 'Cancel this order');
+  assert.equal(h.sent[0][2].inline_keyboard[0][0].callback_data, 'cocancelask:' + orderId);
+  assert.equal(cancelled, false);
+});
+
+test('customer cancellation requires an explicit confirmation callback', async () => {
+  const orderId = '22222222-2222-4222-8222-222222222222';
+  const h = harness([], 'cocancelask:' + orderId);
+  let cancelled = false;
+  h.orders.cancelCustomer = async () => { cancelled = true; };
+  await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
+  const buttons = h.sent[0][2].inline_keyboard;
+  assert.equal(buttons[0][0].text, 'Confirm cancellation');
+  assert.equal(buttons[0][0].callback_data, 'cocancel:' + orderId);
+  assert.equal(buttons[1][0].text, 'Keep order');
+  assert.equal(cancelled, false);
+});
+
+test('confirmed customer cancellation releases the order through the service', async () => {
+  const orderId = '33333333-3333-4333-8333-333333333333';
+  const h = harness([], 'cocancel:' + orderId);
+  const calls = [];
+  h.orders.cancelCustomer = async (...args) => { calls.push(args); };
+  await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
+  assert.deepEqual(calls, [['1001', orderId, '2001', '9001']]);
+  assert.match(h.sent[0][1], /cancelled/i);
+});
