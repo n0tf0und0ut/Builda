@@ -45,7 +45,7 @@ export function weight(value, unit) {
     'Enter weight with up to nine decimal places.',
   );
   if (unit === 'unit') {
-    check(/^\\d{1,6}$/.test(value), 'Countable inventory quantities must be whole units.');
+    check(/^\d{1,6}$/.test(value), 'Countable inventory quantities must be whole units.');
     const n = BigInt(value) * 1000000000n;
     check(n > 0n && n <= BigInt(Number.MAX_SAFE_INTEGER), 'Quantity outside supported range.');
     return Number(n);
