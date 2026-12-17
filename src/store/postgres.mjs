@@ -241,9 +241,15 @@ export class PostgresStore {
         const line=lines.rows[i], id=crypto.randomUUID(), created=Date.now();
         const amount=(Number(line.line_total_cents)/100).toFixed(2);
         const grams=(BigInt(line.quantity_nanograms)/1000000000n).toString()+((BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/)?'.'+(BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/):'');
-        const productSnapshot={productId:line.product_id,name:line.product_name,categoryId:line.category_id,categoryName:line.category_name,attributes:line.attributes??{}};
+        const currentProduct=state.products.find(x=>x.id===line.product_id);
+        const currentCategory=currentProduct&&state.categories.find(x=>x.id===currentProduct.categoryId);
+        if(!currentProduct||!currentCategory) throw new BuildaError('The ordered product no longer exists in the catalog.');
+        // The order line remains an immutable checkout snapshot. The ledger sale
+        // uses the catalog identity at the sale's ledger position, as required by
+        // the existing replay validator.
+        const productSnapshot={productId:currentProduct.id,name:currentProduct.name,categoryId:currentProduct.categoryId,categoryName:currentCategory.name,attributes:currentProduct.attributes??{}};
         const event=validateNewEvent({
-          kind:'sale',date:today,product:line.product_name,productId:line.product_id,productSnapshot,
+          kind:'sale',date:today,product:currentProduct.name,productId:line.product_id,productSnapshot,
           quantity:grams,unit:'g',enteredQuantity:String(line.quantity),enteredUnit:line.unit,
           amount,received:amount,pricingSnapshot:line.pricing_snapshot,settled:true,method,account,
           customer:order.customer_name,customerId,creditId:'',creditApplied:'0',orderId:String(order.id),closeOrder:i===lines.rows.length-1,
