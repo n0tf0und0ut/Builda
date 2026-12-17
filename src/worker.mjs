@@ -57,7 +57,6 @@ export default {
       const pool = await createWorkerPool(env.HYPERDRIVE?.connectionString);
       try {
         const store = new WorkerPostgresStore(pool, configured.key);
-        await store.migrate();
         await handleUpdate(update, { api: configured.api, store, ownerId: configured.ownerId });
       } finally {
         await pool.end();
