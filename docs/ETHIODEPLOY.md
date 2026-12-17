@@ -67,3 +67,7 @@ EthioDeploy's Background Worker is the correct service type for Telegram long po
 ## Deployment status
 
 This repository contains the application-side configuration and instructions. Creating the EthioDeploy project, granting its GitHub App access, entering production secrets, selecting Background Worker, and running a live staging acceptance test require the account owner to perform the authenticated setup in EthioDeploy. Those actions are not represented as completed by a GitHub code change.
+
+## Deployment status clarification
+
+This is the legacy long-polling deployment path. The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md), using Telegram webhooks and the existing PostgreSQL ledger. Never run polling and webhook deployments against the same bot token concurrently. EthioDeploy setup is not required for the Cloudflare deployment path.

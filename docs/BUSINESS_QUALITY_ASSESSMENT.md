@@ -125,3 +125,9 @@ The assessment layer is not complete until tests demonstrate that:
 - Regression, persistence, authorization, and integration tests cover the new behavior before production deployment.
 
 This document defines product requirements. It does not claim that these capabilities are already implemented. Implementation status must be reported separately and backed by tests.
+
+## Inventory lot and supplier terms
+
+Inventory lots retain receipt date, supplier, original acquisition cost and remaining quantity/cost. FIFO depletion explains the age and provenance of remaining stock; official COGS and carrying value remain weighted-average ledger calculations. A 30-day review includes holding, controlled discount, bundling, liquidation and discontinuation as owner-reviewed alternatives. No markdown is automatic. A weighted-cost floor is not an optimal markdown price; optimal pricing requires observed price-response evidence or an explicit defensible demand assumption.
+
+Supplier-specific lead time and MOQ are optional recorded inputs. Replenishment identifies the latest known supplier, displays recorded terms and surfaces missing terms. It withholds a purchase quantity when incoming stock, available cash or required supplier constraints are not established.

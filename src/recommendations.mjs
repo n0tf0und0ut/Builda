@@ -17,7 +17,7 @@ function unitEconomics(product) {
   };
 }
 
-function stockDisposition(product, sales, today) {
+function stockDisposition(product, sales, today, batches = []) {
   const anchor = stockRiskDate(product);
   if (!anchor || dateDays(today, anchor) < 30) return null;
   const { stockGrams, costPerGramCents, historicPricePerGramCents } = unitEconomics(product);
@@ -26,6 +26,11 @@ function stockDisposition(product, sales, today) {
   const recentSoldGrams = grams(recent.reduce((sum, sale) => sum + sale.quantity, 0));
   const dailyVelocity = recentSoldGrams / WINDOW_DAYS;
   const daysToClear = dailyVelocity > 0 ? stockGrams / dailyVelocity : null;
+  const batchAging = batches.filter((batch) => batch.productId === product.id && BigInt(batch.remainingQuantity ?? batch.quantity) > 0n)
+    .map((batch) => ({ date: batch.date, ageDays: dateDays(today, batch.date), supplier: batch.supplier ?? null,
+      remainingQuantity: Number(BigInt(batch.remainingQuantity ?? batch.quantity)) / 1e9,
+      remainingOriginalCostCents: Number(batch.remainingCost ?? batch.cost ?? 0) }))
+    .sort((a,b) => b.ageDays-a.ageDays);
   const priceScenarios = historicPricePerGramCents === null || costPerGramCents === null ? [] :
     [0, 10, 20].map((discountPercent) => {
       const pricePerGramCents = historicPricePerGramCents * (1 - discountPercent / 100);
@@ -40,7 +45,7 @@ function stockDisposition(product, sales, today) {
     });
   let action, rationale;
   if (dailyVelocity <= 0) {
-    action = 'HOLD; PAUSE REORDERING';
+    action = 'REVIEW DISCONTINUATION OR HOLD; PAUSE REORDERING';
     rationale = 'No sale is recorded in the last 60 days. A markdown would change price without evidence that lower pricing will create demand. Review product condition, presentation, and whether demand was recorded completely.';
   } else if (daysToClear > 60) {
     action = 'COMPARE HOLDING WITH A CONTROLLED MARKDOWN';
@@ -59,7 +64,14 @@ function stockDisposition(product, sales, today) {
     recentDailySalesGrams: dailyVelocity > 0 ? round(dailyVelocity, 3) : null,
     estimatedDaysToClear: daysToClear === null ? null : Math.ceil(daysToClear),
     action, rationale, priceGuidance, priceScenarios,
-    alternatives: ['Continue at current price', 'Controlled markdown', 'Bundle with another product', 'Liquidate', 'Hold and reassess'],
+    alternatives: ['Continue at current price', 'Controlled markdown', 'Bundle with another product', 'Liquidate', 'Discontinue', 'Hold and reassess'],
+    batchAging, batchCount: batchAging.length,
+    breakEvenFloorPriceCents: costPerGramCents === null ? null : Math.ceil(costPerGramCents),
+    priceDecision: historicPricePerGramCents === null || costPerGramCents === null
+      ? 'No defensible markdown price: realized price or current cost is missing.'
+      : historicPricePerGramCents <= costPerGramCents
+        ? 'No discount is recommended: realized price is already at or below weighted cost.'
+        : 'Weighted-cost floor is available, but an optimal markdown cannot be inferred without observed price-response evidence. Owner approval is required.'
     missingInputs: ['price elasticity or observed response to prior discounts', 'carrying/storage cost', 'product condition and remaining shelf life where relevant'],
     confidence: dailyVelocity > 0 ? 'moderate: recorded sales and inventory only' : 'low: no recent sales signal',
     automaticAction: false,
@@ -124,7 +136,7 @@ export function businessRecommendations(state, today = new Date().toISOString().
   const recommendations = [];
   for (const product of state.products ?? []) {
     if (product.weight > 0) {
-      const item = stockDisposition(product, state.sales ?? [], today);
+      const item = stockDisposition(product, state.sales ?? [], today, state.batches ?? []);
       if (item) recommendations.push(item);
     }
   }
@@ -146,6 +158,9 @@ export function replenishmentAssessment(state, today = new Date().toISOString().
     const recentSold = recent.reduce((sum, sale) => sum + sale.quantity, 0);
     const stockGrams = grams(product.weight), recentDailyGrams = grams(recentSold) / WINDOW_DAYS;
     const estimatedDaysOfStock = recentDailyGrams > 0 ? Math.ceil(stockGrams / recentDailyGrams) : null;
+    const latestBatch = (state.batches ?? []).filter((batch) => batch.productId === product.id && batch.supplier).sort((a,b)=>b.seq-a.seq)[0];
+    const supplier = latestBatch ? (state.suppliers ?? []).find((item) => item.name === latestBatch.supplier) : null;
+    const minimumOrder = supplier?.minimumOrderQuantity != null ? `${supplier.minimumOrderQuantity} ${supplier.minimumOrderUnit}` : null;
     return {
       product: product.name, currentStockGrams: round(stockGrams, 3),
       recordedLifetimeSalesGrams: round(grams(lifetimeSold), 3), recentSoldGrams: round(grams(recentSold), 3),
@@ -153,9 +168,10 @@ export function replenishmentAssessment(state, today = new Date().toISOString().
       estimatedDaysOfStock,
       recommendation: recentDailyGrams <= 0 ? 'DO NOT REORDER: no recent demand is recorded' :
         'PLAN REORDER USING RECORDED SALES AND STOCK; VERIFY DELIVERY TIMING IF POSSIBLE',
-      missingInputs: ['supplier lead time (optional; improves reorder timing)', 'confirmed incoming quantity', 'owner-approved cash allocation'],
-      reason: `The 60-day sales pace is descriptive, not a demand forecast. Supplier minimum order is one unit for every product, so no supplier-specific minimum is needed. Unknown delivery time lowers timing confidence but does not block a stock-coverage recommendation. A purchase quantity remains withheld until incoming stock and available cash are confirmed.`,
-      confidence: recentSold > 0 ? 'moderate: 60 days of recorded sales' : 'low: no recent sales signal',
+      supplier: supplier?.name ?? latestBatch?.supplier ?? null, leadTimeDays: supplier?.leadTimeDays ?? null, minimumOrder,
+      missingInputs: [...(supplier?.leadTimeDays == null ? ['supplier-specific lead time'] : []), ...(supplier?.minimumOrderQuantity == null ? ['supplier-specific minimum order quantity (MOQ)'] : []), 'confirmed incoming quantity', 'owner-approved cash allocation'],
+      reason: `The 60-day sales pace is descriptive, not a demand forecast. Supplier lead time and MOQ are applied only when recorded for the latest known supplier. Missing terms remain unknown; no universal supplier term is assumed. A purchase quantity remains withheld until incoming stock and available cash are confirmed.`,
+      confidence: recentSold > 0 ? (supplier?.leadTimeDays != null && supplier?.minimumOrderQuantity != null ? 'moderate: recorded demand and supplier terms' : 'low to moderate: supplier terms incomplete') : 'low: no recent sales signal',
       automaticAction: false,
     };
   });

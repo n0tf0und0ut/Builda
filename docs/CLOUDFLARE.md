@@ -67,3 +67,9 @@ To return to the polling deployment, first remove the Telegram webhook with `del
 ## Deployment boundary
 
 Repository configuration does not create Cloudflare or Neon accounts, provision a database, create Hyperdrive, enter secrets, or configure Telegram. Those authenticated account actions must be completed in the provider dashboards. Do not treat a successful GitHub build as proof of a live Telegram deployment.
+
+## Connection and migration notes
+
+Use the Neon direct connection string when creating Cloudflare Hyperdrive. Hyperdrive provides Worker-side connection pooling; the repository migration uses a transaction-scoped advisory lock to serialize concurrent schema creation. Keep administrative backup and restore operations on a direct PostgreSQL connection where required. See [Cloudflare's Neon integration guidance](https://developers.cloudflare.com/workers/databases/third-party-integrations/neon/) and [Neon's connection pooling guidance](https://neon.com/docs/connect/connection-pooling).
+
+The repository does not contain live account credentials or a Hyperdrive ID. Replace the placeholder in `wrangler.toml`, configure secrets in the provider dashboard, and complete staging backup/restore before production.

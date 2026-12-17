@@ -63,8 +63,8 @@ test('replenishment reports stock coverage and withholds quantity until constrai
   assert.equal(row.automaticAction, false);
   assert.ok(row.missingInputs.includes('supplier lead time (optional; improves reorder timing)'));
   assert.ok(!row.missingInputs.some((input) => /minimum order|MOQ/i.test(input)));
-  assert.match(row.reason, /minimum order is one unit for every product/);
-  assert.match(row.reason, /does not block a stock-coverage recommendation/);
+  assert.match(row.reason,/no universal supplier term is assumed/);
+  assert.ok(row.missingInputs.includes('supplier-specific minimum order quantity (MOQ)'));
 });
 
 test('no recent demand does not produce a reorder quantity or a fabricated markdown price', () => {
@@ -74,7 +74,7 @@ test('no recent demand does not produce a reorder quantity or a fabricated markd
     row('purchase', { product: 'Dormant', quantity: '100', unit: 'g', amount: '100', account: 'Cash' }, 3, '2026-10-01'),
   ], '2026-12-01');
   const recommendations = businessRecommendations(state, '2026-12-01');
-  assert.equal(recommendations[0].action, 'HOLD; PAUSE REORDERING');
+  assert.equal(recommendations[0].action, 'REVIEW DISCONTINUATION OR HOLD; PAUSE REORDERING');
   assert.equal(recommendations[0].priceScenarios.length, 0);
   assert.equal(replenishmentAssessment(state, '2026-12-01')[0].estimatedDaysOfStock, null);
 });
@@ -106,4 +106,9 @@ test('archived products and archived categories are excluded from replenishment'
     row('categoryArchive', { categoryId: 'vape' }, 8),
   ], '2026-12-17');
   assert.deepEqual(replenishmentAssessment(state, '2026-12-17'), []);
+});
+
+test('supplier-specific lead time and MOQ flow into replenishment assessment',()=>{
+ const state=replay([row('account',{name:'Cash',domain:'business',amount:'1000'},1,'2026-10-01'),row('product',{name:'Termed'},2,'2026-10-01'),row('purchase',{product:'Termed',quantity:'100',unit:'g',amount:'100',account:'Cash',supplier:'Supplier A'},3,'2026-11-01'),row('supplierTerms',{name:'Supplier A',leadTimeDays:'14',minimumOrderQuantity:'2',minimumOrderUnit:'unit'},4,'2026-11-02')],'2026-12-01');
+ const item=replenishmentAssessment(state,'2026-12-01')[0];assert.equal(item.supplier,'Supplier A');assert.equal(item.leadTimeDays,14);assert.equal(item.minimumOrder,'2 unit');
 });

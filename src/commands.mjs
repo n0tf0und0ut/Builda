@@ -93,6 +93,7 @@ Record activity (use | between fields)
 /productarchive Product name
 /productrestore Product name
 /productunit Product | g or unit — set before recording stock
+/supplierterms Supplier | lead days or blank | MOQ quantity or blank | MOQ unit or blank
 /price Product | unit | price (or off)
 /discount Product | unit | minimum quantity | percent
 /pricing Product — prices and revenue capacity by selling unit
@@ -443,6 +444,14 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         '\nConfigured fields: ' + (category?.fields.map((field) => field.name + (field.required ? ' *' : ' (optional)')).join(', ') || 'Choose an active category first.') +
         '\nRequired fields must be supplied as Field=Value; optional fields may be omitted.',
         keyboard: { inline_keyboard: [[{ text: 'Back to product', callback_data: 'productview ' + product.id }]] } };
+    }
+    case 'supplierterms': {
+      requireFields(1,'/supplierterms Supplier | lead days or blank | MOQ quantity or blank | MOQ unit or blank');
+      const leadTimeDays=values[1]??'',minimumOrderQuantity=values[2]??'',minimumOrderUnit=values[3]?.toLowerCase()??'';
+      if(leadTimeDays&&(!Number.isInteger(Number(leadTimeDays))||Number(leadTimeDays)<0||Number(leadTimeDays)>365))throw new BuildaError('Lead time must be 0–365 days.');
+      if(minimumOrderQuantity&&(!qty(minimumOrderQuantity)||!minimumOrderUnit||!Object.hasOwn(RETAIL_UNITS,minimumOrderUnit)))throw new BuildaError('Enter a valid MOQ quantity and unit.');
+      if(!minimumOrderQuantity&&minimumOrderUnit)throw new BuildaError('MOQ unit requires a quantity.');
+      return append({kind:'supplierTerms',date:today,name:catalogLabel(values[0],'Supplier name'),leadTimeDays,minimumOrderQuantity,minimumOrderUnit});
     }
     case 'productunit': {
       requireFields(2,'/productunit Product | g or unit');const inventoryUnit=values[1].toLowerCase();if(!['g','unit'].includes(inventoryUnit))throw new BuildaError('Choose g or unit.');

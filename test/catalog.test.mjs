@@ -279,3 +279,8 @@ test('archiving a category blocks new assignments but does not freeze existing a
 });
 
 test('countable inventory is a distinct whole-number dimension',()=>{assert.equal(quantityInNanograms('3','unit'),'3000000000');assert.throws(()=>quantityInNanograms('1.5','unit'),/whole units/);});
+
+test('FIFO lot depletion tracks remaining lot age without replacing weighted-average COGS',()=>{
+ const state=replay([row('account',{name:'Cash',domain:'business',amount:'1000'},1),row('product',{name:'Lot Product'},2),row('openingStock',{product:'Lot Product',quantity:'5',unit:'g',amount:'5'},3),row('purchase',{product:'Lot Product',quantity:'5',unit:'g',amount:'10',paid:'10',account:'Cash',supplier:'Supplier A'},4),row('sale',{product:'Lot Product',quantity:'6',unit:'g',amount:'20',received:'20',method:'pickup',account:'Cash',settled:true},5)],'2026-12-17');
+ assert.equal(state.batches[0].remainingQuantity,'0');assert.equal(state.batches[1].remainingQuantity,'4000000000');
+});

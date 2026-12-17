@@ -67,3 +67,9 @@ The fixed reward value is a one-time owner-approved configuration. Both the Tele
 - A 30-day stock age triggers a private disposition evaluation, not an alert or automatic markdown.
 - A markdown price is never fabricated. The engine reports historic realized price and weighted cost per gram and calculates a break-even floor when the data supports it.
 - The six-month sustainable income measure still requires six months of owner-recorded close and reconciliation evidence.
+
+## Inventory dimensions and lot traceability
+
+Weight inventory remains stored in integer nanograms. Countable products use a distinct `unit` dimension represented in integer nanounits solely to reuse exact integer arithmetic; count is never converted to grams. Select a product's inventory dimension before the first stock movement; it cannot change after stock or sales exist.
+
+Opening-stock and purchase events create lots with receipt date, supplier, original cost and remaining quantity/cost. Sales and stock losses deplete lot quantities FIFO for age and provenance reporting. Official COGS and carrying value remain weighted-average outputs from the existing deterministic accounting engine; lot-level remaining cost is operational traceability, not a second valuation method.

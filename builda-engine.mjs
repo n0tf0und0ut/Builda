@@ -111,7 +111,7 @@ const sum = (rows, fn) => rows.reduce((a, r) => add(a, fn(r)), 0);
 const fraction = (c, q, total) => rounded(BigInt(c) * BigInt(q), BigInt(total));
 export const kinds = [
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','supplierTerms',
   'account',
   'inflow',
   'expense',
@@ -172,7 +172,7 @@ const nonfinancial = new Set([
   'reconcile',
   'product',
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','supplierTerms',
 ]);
 export const financialMonth = (e) =>
   e && validDate(e.date) && (!nonfinancial.has(e.kind) ||
@@ -511,6 +511,14 @@ export function applyRow(books, { event: e, id, seq }, today) {
     case 'productUnit': {
       const p=entity(products,e.product,'Product');check(['g','unit'].includes(e.inventoryUnit),'Choose g or unit.');
       check(p.weight===0&&p.cost===0&&p.bought===0&&p.sold===0,'Inventory measure cannot change after stock or sales have been recorded.');p.inventoryUnit=e.inventoryUnit;break;
+    }
+    case 'supplierTerms': {
+      const supplierName=name(e.name),lead=e.leadTimeDays===''||e.leadTimeDays==null?null:Number(e.leadTimeDays);
+      check(lead===null||(Number.isInteger(lead)&&lead>=0&&lead<=365),'Supplier lead time must be 0–365 days or blank.');
+      const quantity=e.minimumOrderQuantity===''||e.minimumOrderQuantity==null?null:String(e.minimumOrderQuantity),unit=e.minimumOrderUnit||null;
+      if(quantity!==null){check(unit&&['unit','g','eighth','quarter','half','oz','qp','hp','p'].includes(unit),'Supplier MOQ requires a supported unit.');check(BigInt(quantityInNanograms(quantity,unit))>0n,'Supplier MOQ must be positive.');}
+      else check(unit===null,'Minimum-order unit requires a quantity.');
+      const supplier=suppliers.get(supplierName)??{name:supplierName,purchases:0,cost:0};supplier.leadTimeDays=lead;supplier.minimumOrderQuantity=quantity;supplier.minimumOrderUnit=unit;suppliers.set(supplierName,supplier);break;
     }
     case 'openingStock':
     case 'purchase': {
