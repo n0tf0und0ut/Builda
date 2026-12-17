@@ -100,7 +100,7 @@ test('confirmed customer cancellation releases the order through the service', a
   const orderId = '33333333-3333-4333-8333-333333333333';
   const h = harness([], 'cocancel:' + orderId);
   const calls = [];
-  h.orders.cancelCustomer = async (...args) => { calls.push(args); };
+  h.orders.cancelCustomer = async (...args) => { calls.push(args); return { duplicate: false }; };
   await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
   assert.deepEqual(calls, [['1001', orderId, '2001', '9001']]);
   assert.match(h.sent[0][1], /cancelled/i);
