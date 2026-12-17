@@ -30,6 +30,7 @@ test('category fields are customizable, normalized, and required only when confi
   assert.deepEqual(validateProductAttributes(fields, { brand: 'Brand A', strain: 'Blue Dream' }),
     { Brand: 'Brand A', Strain: 'Blue Dream' });
   assert.throws(() => validateProductAttributes(fields, { Brand: 'Brand A' }), /Strain/);
+  assert.throws(() => validateProductAttributes(fields, { Brand: 'A', brand: 'B', Strain: 'Blue Dream' }), /more than once/);
   assert.throws(() => parseCategoryFields('Brand, brand'), /unique category fields/);
   assert.deepEqual(validateProductAttributes([], {}), {});
   const optional = parseCategoryFields('Brand, Flavor?');
