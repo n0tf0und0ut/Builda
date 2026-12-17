@@ -173,7 +173,7 @@ test('duplicate checkout callbacks do not send a second owner notification', asy
   h.orders.expiryMinutes = 30;
   h.orders.submit = async () => ({ id: orderId, duplicate: true, totalCents: 2500 });
   await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
-  assert.deepEqual(recipients.map(x => x.chatId), ['2001']);
+  assert.deepEqual(recipients.map(x => x.chatId), [2001]);
   assert.match(recipients[0].message, /already submitted/);
 });
 
