@@ -154,7 +154,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
   };
   for (const [section, destinations] of Object.entries(expected)) {
     const page = await executeText('/' + section, ctx);
-    assert.doesNotMatch(page.text, /\\/[a-z_]+/i, section + ' must not display slash commands');
+    assert.doesNotMatch(page.text, /\/[a-z_]+/i, section + ' must not display slash commands');
     const buttons = page.keyboard.inline_keyboard.flat();
     for (const destination of destinations) {
       assert.ok(buttons.some((button) => button.callback_data === destination), section + ' missing button ' + destination);
