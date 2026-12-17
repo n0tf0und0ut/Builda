@@ -211,11 +211,13 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'categoryproducts': {
       requireFields(1, '/categoryproducts Category-ID | page (optional)');
       const { state } = await stateResult();
-      const category = state.categories.find((item) => item.id === values[0]);
+      const categoryId = raw.trim().split(/\\s+/)[0];
+      const pageValue = raw.trim().split(/\\s+/)[1];
+      const category = state.categories.find((item) => item.id === categoryId);
       if (!category) throw new BuildaError('Category not found.');
       const rows = state.products.filter((product) => product.categoryId === category.id).sort((a, b) => a.name.localeCompare(b.name));
       const totalPages = Math.max(1, Math.ceil(rows.length / 20));
-      const page = values[1] ? Number(values[1]) : 1;
+      const page = pageValue ? Number(pageValue) : 1;
       if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Product page does not exist.');
       const shown = rows.slice((page - 1) * 20, page * 20);
       return { text: 'PRODUCTS IN ' + safe(category.name) + '\n' +
