@@ -211,7 +211,7 @@ export class PostgresStore {
     }
   }
 
-  async fulfillOrder(ownerId, orderId, { account, method, requestKey = 'fulfill:' + orderId } = {}) {
+  async fulfillOrder(ownerId, orderId, { account, method, creditId = '', creditApplied = '0', requestKey = 'fulfill:' + orderId } = {}) {
     if (!account || !['pickup','delivery'].includes(method)) throw new BuildaError('Choose a business cash account and pickup or delivery.');
     const owner=String(ownerId), client=await this.pool.connect();
     try {
@@ -228,6 +228,12 @@ export class PostgresStore {
       if(!lines.rowCount) throw new BuildaError('Order has no line items.');
       const reservations=await client.query("SELECT product_id,quantity_nanograms::text FROM builda_inventory_reservations WHERE order_id=$1 AND status='active' FOR UPDATE",[orderId]);
       if(reservations.rowCount!==lines.rowCount) throw new BuildaError('The order reservation is incomplete. Fulfillment was stopped.');
+      const creditCents=cents(String(creditApplied));
+      const totalCents=Number(order.total_cents);
+      if(!Number.isSafeInteger(totalCents)||creditCents>totalCents) throw new BuildaError('Credit applied exceeds the order total.');
+      if(creditCents>0&&!creditId) throw new BuildaError('A customer credit ID is required when applying credit.');
+      if(creditId&&creditCents<=0) throw new BuildaError('Enter a positive credit amount when supplying a credit ID.');
+      let creditRemaining=creditCents;
       const current=await this.events(owner,client);
       if(current.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const today=dayAt(Date.now());
@@ -239,7 +245,7 @@ export class PostgresStore {
       let candidateRows=current.slice(), seq=Number(head.rows[0].revision);
       for(let i=0;i<lines.rows.length;i++) {
         const line=lines.rows[i], id=crypto.randomUUID(), created=Date.now();
-        const amount=(Number(line.line_total_cents)/100).toFixed(2);
+        const lineCents=Number(line.line_total_cents);\n        const lineCredit=Math.min(lineCents,creditRemaining);\n        creditRemaining-=lineCredit;\n        const amount=(lineCents/100).toFixed(2);\n        const received=((lineCents-lineCredit)/100).toFixed(2);
         const grams=(BigInt(line.quantity_nanograms)/1000000000n).toString()+((BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/)?'.'+(BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/):'');
         const currentProduct=state.products.find(x=>x.id===line.product_id);
         const currentCategory=currentProduct&&state.categories.find(x=>x.id===currentProduct.categoryId);
@@ -265,7 +271,7 @@ export class PostgresStore {
         await client.query('INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',[owner,seq,id,created,requestKey+':'+line.line_no,encrypted]);
         ids.push(id);
       }
-      await client.query('UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1',[owner,seq]);
+      if(creditRemaining!==0) throw new BuildaError('Credit allocation did not reconcile to the order total.');\n      await client.query('UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1',[owner,seq]);
       await client.query("UPDATE builda_inventory_reservations SET status='consumed',updated_at=NOW() WHERE order_id=$1 AND status='active'",[orderId]);
       await client.query("UPDATE builda_orders SET status='completed',payment_status='paid',sale_event_ids=$3,updated_at=NOW() WHERE owner_id=$1 AND id=$2",[owner,orderId,ids]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[owner,requestKey,orderId,'completed']);
