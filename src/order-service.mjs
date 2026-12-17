@@ -244,12 +244,15 @@ export class OrderService {
   async fulfill(ownerId,orderId,details) { return this.store.fulfillOrder(ownerId,orderId,details); }
   async expire(ownerId) {
     const client=await this.pool.connect();
-    try{
+    try {
       await client.query('BEGIN');
-      await this.#lockedState(ownerId,client);
-      const r=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id",[String(ownerId)]);
-      for(const x of r.rows) await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[x.id]);
-      await client.query('COMMIT');return r.rowCount;
-    }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+      const owner=String(ownerId);
+      await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
+      await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
+      const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id,customer_id",[owner]);
+      for(const item of expired.rows) await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
+      await client.query('COMMIT');
+      return expired.rows;
+    } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
 }
