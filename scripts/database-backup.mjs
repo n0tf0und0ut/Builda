@@ -216,11 +216,12 @@ async function captureSnapshot(client,store,asOfDate) {
     const credits=[...(state.customerCredits??[])].sort((a,b)=>String(a.id).localeCompare(String(b.id)));
     const loyalty={
       stamps:state.loyaltyStamps??[],entitlements:state.loyaltyEntitlements??[],
-      exceptions:state.loyaltyExceptions??[],adjustments:state.loyaltyAdjustments??[]
+      exceptions:state.loyaltyExceptions??[],adjustments:state.loyaltyAdjustments??[],rewardValue:state.rewardValue??null
     };
     ownerSnapshots.push({
       ownerFingerprint:stableHash(ownerId),
       revision,
+      ledgerEventsHash:stableHash(rows),
       productCount:inventory.length,
       customerCount:customerBalances.length,
       inventoryHash:stableHash(inventory),
