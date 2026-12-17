@@ -70,6 +70,8 @@ test('quote and automatic sale use configured unit pricing and record the price 
   assert.equal(sale.received, '324.00');
   assert.equal(sale.pricingSnapshot.discountPercent, 10);
   assert.equal(sale.pricingSnapshot.totalCents, 32400);
+  assert.equal(sale.productId, product.id);
+  assert.equal(sale.productSnapshot.categoryName, 'Flower');
 });
 
 test('category archive does not erase products and archived categories cannot receive new products', async () => {
@@ -88,9 +90,12 @@ test('opening stock and purchases normalize retail package sizes to grams', asyn
   assert.equal(calls[0].event.quantity, '112');
   assert.equal(calls[0].event.unit, 'g');
   assert.equal(calls[0].event.enteredUnit, 'qp');
+  assert.equal(calls[0].event.productId, product.id);
+  assert.equal(calls[0].event.productSnapshot.categoryName, 'Flower');
   assert.equal(calls[1].event.quantity, '7');
   assert.equal(calls[1].event.unit, 'g');
   assert.equal(calls[1].event.enteredUnit, 'eighth');
+  assert.equal(calls[1].event.productSnapshot.attributes.Str​​ain, 'Blue Dream');
 });
 
 test('catalog navigation exposes category and product creation actions without a Mini App', async () => {
@@ -261,4 +266,25 @@ test('product category selection paginates active categories', async () => {
   const page = await executeText('/productaddhelp 2', ctx);
   assert.match(page.text, /Page 2 of 2/);
   assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productcategory cat-20'));
+});
+
+test('product detail opens a chronological transaction history with classification snapshots', async () => {
+  const snapshot = { productId: product.id, name: product.name, categoryId: category.id,
+    categoryName: category.name, attributes: product.attributes };
+  const ctx = context({
+    categories: [category], products: [product],
+    batches: [{ id: 'batch-1', seq: 1, date: '2026-12-01', product: product.name, productId: product.id,
+      productSnapshot: snapshot, source: 'openingStock', quantity: 112_000_000_000, enteredQuantity: '1',
+      enteredUnit: 'qp', cost: 10000 }],
+    sales: [{ id: 'sale-1', seq: 2, date: '2026-12-02', product: product.name, productId: product.id,
+      productSnapshot: snapshot, quantity: 28_000_000_000, enteredQuantity: '1', enteredUnit: 'oz',
+      revenue: 18000, customer: 'Jordan', method: 'pickup', pricingSnapshot: null }],
+  });
+  const detail = await executeCallback('productview ' + product.id, ctx);
+  assert.ok(detail.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'producthistory ' + product.id));
+  const history = await executeCallback('producthistory ' + product.id, ctx);
+  assert.match(history.text, /TRANSACTION HISTORY — Blue Dream/);
+  assert.match(history.text, /SALE · 1 ounce · \$180\.00/);
+  assert.match(history.text, /Flower · Brand=Brand A · Strain=Blue Dream/);
+  assert.ok(history.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
 });
