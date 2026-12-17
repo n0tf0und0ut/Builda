@@ -1,16 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { ledgerKey, unseal } from '../builda-crypto.mjs';
-import { replay, dayAt, BuildaError } from '../builda-engine.mjs';
-import { quantityInNanograms, quotePrice, gramsStringFromNanograms } from '../builda-catalog.mjs';
 
-const ACTIVE = new Set(['pending','accepted','processing','ready']);
+import { replay, dayAt, BuildaError } from '../builda-engine.mjs';
+import { quantityInNanograms, quotePrice } from '../builda-catalog.mjs';
+
 const TRANSITIONS = {
   pending: new Set(['accepted','declined','cancelled']),
   accepted: new Set(['processing','declined','cancelled']),
   processing: new Set(['ready','declined','cancelled']),
   ready: new Set(['completed','cancelled']),
 };
-const money = (cents) => '$' + (cents / 100).toFixed(2);
 const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0,120);
 const addDecimal = (a,b) => { const scale=1000000000n; const units=(v)=>{const [w,f='']=String(v).split('.');return BigInt(w)*scale+BigInt(f.padEnd(9,'0'));}; const n=units(a)+units(b), whole=(n/scale).toString(), fraction=(n%scale).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
 
