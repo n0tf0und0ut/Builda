@@ -162,7 +162,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         const count = state.products.filter((p) => p.categoryId === c.id).length;
         return (c.archived ? 'ARCHIVED · ' : '') + safe(c.name) + ' — ' + count + ' product(s)\nFields: ' +
           (c.fields.length ? c.fields.map((field) => field.name + (field.required ? ' *' : '')).join(', ') : 'None');
-      }).join('\n') + (rows.length > shown.length ? '\nShowing 20 of ' + rows.length + ' categories.' : '') :
+      }).join('\n') + (totalPages > 1 ? '\nPage ' + page + ' of ' + totalPages : '') :
         'No product categories yet. Create one with /categoryadd Category | Brand, Strain.',
         keyboard: { inline_keyboard: keyboard } };
     }
@@ -272,7 +272,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         const fields = Object.entries(p.attributes ?? {}).map(([k, v]) => k + ': ' + safe(v)).join(' · ');
         return (p.active === false ? 'ARCHIVED · ' : '') + safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') +
           (fields ? ' — ' + fields : '') + ' — ' + grams(p.weight);
-      }).join('\n') + (rows.length > shown.length ? '\nShowing 20 of ' + rows.length + ' products.' : '') :
+      }).join('\n') + (totalPages > 1 ? '\nPage ' + page + ' of ' + totalPages : '') :
         'No products yet. Use /product Name | Category | Field=Value.',
         keyboard: { inline_keyboard: keyboard } };
     }
@@ -373,7 +373,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return { text: 'PRICING — ' + safe(product.name) + '\nPrices: ' + (prices.join(' · ') || 'Not configured') +
         '\nQuantity discounts: ' + (discounts.join(' · ') || 'None') +
         '\nProjected sell-through (one package size at a time):\n' + (projections.join('\n') || 'Not established — configure prices and record stock.') +
-        '\nProjected figures are alternatives, not additive.', keyboard: mainMenu };
+        '\nProjected figures are alternatives, not additive.',
+        keyboard: { inline_keyboard: [[{ text: 'Back to product', callback_data: 'productview ' + product.id }, { text: 'All products', callback_data: 'products' }]] } };
     }
 
     case 'newcustomer':
