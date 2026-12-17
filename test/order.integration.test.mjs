@@ -13,7 +13,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
   const orders=new OrderService(store);
   const owner='order-test-'+randomUUID();
   const date=dayAt(Date.now());
-  const categoryId=randomUUID(),productId=randomUUID();
+  const categoryId=randomUUID(),productId=randomUUID(),product2Id=randomUUID();
   try {
     await store.migrate();
     await orders.migrate();
@@ -23,9 +23,15 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const productSnapshot={productId,name:'Flower',categoryId,categoryName:'Flower',attributes:{}};
     await store.append(owner,{kind:'openingStock',date,product:'Flower',productId,productSnapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'100.00'},{requestKey:'stock'});
     await store.append(owner,{kind:'productPricing',date,product:'Flower',pricing:{unitPrices:{g:'10.00',eighth:'70.00'},quantityDiscounts:[]}},{requestKey:'pricing'});
+    await store.append(owner,{kind:'product',date,productId:product2Id,categoryId,name:'Trim',attributes:{}},{requestKey:'product-2'});
+    const product2Snapshot={productId:product2Id,name:'Trim',categoryId,categoryName:'Flower',attributes:{}};
+    await store.append(owner,{kind:'openingStock',date,product:'Trim',productId:product2Id,productSnapshot:product2Snapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'50.00'},{requestKey:'stock-2'});
+    await store.append(owner,{kind:'productPricing',date,product:'Trim',pricing:{unitPrices:{g:'10.00'},quantityDiscounts:[]}},{requestKey:'pricing-2'});
 
     await orders.add(owner,'customer-101',productId,'6','g');
     await orders.add(owner,'customer-202',productId,'2','eighth');
+    await orders.add(owner,'customer-303',productId,'1','g');
+    await orders.add(owner,'customer-303',product2Id,'5','g');
     const submitted=await orders.submit(owner,'customer-101','Customer One','submit-101');
     assert.equal(submitted.duplicate,false);
     assert.equal(submitted.totalCents,6000);
@@ -34,6 +40,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(repeated.id,submitted.id);
     // Later catalog price edits must not alter the submitted order snapshot.
     await store.append(owner,{kind:'productPricing',date,product:'Flower',pricing:{unitPrices:{g:'99.00',eighth:'70.00'},quantityDiscounts:[]}},{requestKey:'pricing-after-checkout'});
+    await store.append(owner,{kind:'sale',date,product:'Trim',productId:product2Id,productSnapshot:product2Snapshot,quantity:'6',unit:'g',amount:'60.00',received:'60.00',method:'pickup',account:'Business Cash',customer:'Walk-in'},{requestKey:'trim-sale'});
 
     await assert.rejects(
       orders.submit(owner,'customer-202','Customer Two','submit-202'),
@@ -64,7 +71,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
 
     await orders.add(owner,'customer-303',productId,'1','g');
     const cancelled=await orders.submit(owner,'customer-303','Customer Three','submit-303');
-    await orders.cancelCustomer(owner,cancelled.id,'customer-303','cancel-303');
+    await orders.cancelCustomer(owner,cancelled.id,'customer-404','cancel-404');
     assert.equal((await orders.detail(owner,cancelled.id)).order.status,'cancelled');
     const released=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[cancelled.id]);
     assert.equal(released.rows[0].status,'released');
