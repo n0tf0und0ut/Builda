@@ -14,6 +14,7 @@ Customers use private bot chat:
 
 Owners use the private owner dashboard:
 - `/orders`: active order inbox and order detail.
+- `/orderhistory`: inspect recent completed, declined, cancelled, and expired orders.
 - Accept, decline, move to processing, mark ready, or cancel.
 - `/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | optional credit ID | optional credit applied`: post the fully settled order through the existing sale engine.
 
@@ -62,7 +63,7 @@ All tables are created by the runtime migration. No existing ledger events or fi
 
 ## Verification
 
-The PostgreSQL integration test covers checkout idempotency, two customers competing for insufficient stock, owner sale rejection when it would consume reserved stock, lifecycle transitions, and one-transaction sale fulfillment. Run with:
+The PostgreSQL integration test covers cross-unit stock equivalence, competing checkouts, all-or-nothing multi-line checkout, checkout idempotency, owner sale rejection when it would consume reserved stock, immutable prices, cancellation/expiry release, and one-transaction fully settled sale fulfillment using cash plus existing customer credit. Run with:
 
 ```sh
 TEST_DATABASE_URL=postgres://... npm test
