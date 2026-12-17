@@ -18,6 +18,18 @@ Corrections are new immutable `correct` events that point to the original event 
 
 Money remains integer USD cents inside the engine. Weight remains integer nanograms. The Telegram interface accepts decimal USD and grams/ounces and passes original strings to the domain engine for its existing exact rounding rules.
 
+## Product catalog, inventory units and pricing
+
+The product catalog is replayed from the same encrypted event ledger as accounting. Categories are flat, customizable owner-managed records with stable IDs; each category defines its own product fields. For example, Flower can define Brand and Strain, while other categories can define their own descriptors. These are product attributes, not nested subcategories.
+
+New products require an active category and all required category fields. Legacy products remain visible as uncategorized until explicitly classified; historical purchase and sale events are never rewritten. Product names remain immutable ledger-facing identities because existing inventory and sale events reference products by name. Product metadata changes do not change historical transaction descriptions or accounting results.
+
+Category creation, rename, field changes, archive and restore; product classification, archive and restore; and product pricing changes are append-only events. Archived categories retain product associations. Archived products retain stock and history; remaining stock may be sold down, but stock cannot be added until the product and its category are active again.
+
+The accounting engine continues to store weight as integer nanograms and money as integer USD cents. Retail units (g, eighth, quarter, half, retail oz=28g, qp, hp and p) are converted to grams before new inventory events enter the engine. This is a retail package convention. Historical events with `unit: "oz"` keep their original conversion and are not migrated.
+
+Pricing is product-specific and supports configured unit prices, quantity thresholds and percentage discounts. The strongest single applicable discount is used; discounts do not stack. Automatic sale quotes store a pricing snapshot and the actual sale amount. Later price changes affect future sales only. Projected revenue is shown separately for each possible package size; those scenarios are alternatives, not additive, because the same stock cannot be sold in multiple package sizes simultaneously.
+
 ## Encryption
 
 The ledger key is a 32-byte hex secret held only in the deployment secret store. Each event is encrypted using AES-256-GCM. Authenticated additional data binds ciphertext to the owner ID, event ID and creation timestamp. A ciphertext copied to another owner or row cannot be decrypted as if it belonged there.
