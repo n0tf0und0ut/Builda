@@ -5,11 +5,11 @@
 Builda uses the existing Telegram bot and PostgreSQL database. No Mini App, separate storefront, parallel catalog, or second accounting system is introduced.
 
 Customers use private bot chat:
-- `/shop`: browse active categories, then published products and configured selling units.
+- `/shop`: browse active categories and published products through paginated Telegram inline keyboards; returning from product details preserves the current catalog page.
 - Select a product to view its available selling units and public prices; add one unit per tap.
-- `/cart`: increase/decrease quantities or remove cart lines; every change is checked against current availability.
+- `/cart`: increase/decrease quantities or remove cart lines; every change is checked against current availability. The cart displays current quantity discounts and a correctly quoted estimated total, which is recalculated at checkout.
 - Submit: create a pending order and reserve every line atomically.
-- `/myorders`: check status and payment status, with cancellation controls for active orders.
+- `/myorders`: open customer-scoped order details to inspect line items, status, and payment status. Cancelling an active order requires a separate confirmation tap.
 - `/cancelorder Order-ID`: cancel an active order and release its reservation.
 
 Owners use the private owner dashboard:
