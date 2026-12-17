@@ -144,8 +144,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const afterMulti=await store.state(owner,date);
     assert.equal(afterMulti.state.products.find(p=>p.id===productId).weight,3_000_000_000);
     assert.equal(afterMulti.state.products.find(p=>p.id===product2Id).weight,3_000_000_000);
-    assert.equal(afterMulti.state.sales.length,4);
-    assert.equal(afterMulti.state.summary.businessCash,120900);
+    assert.equal(afterMulti.state.sales.length,5);
+    assert.equal(afterMulti.state.summary.businessCash,127900);
 
     await orders.add(owner,'customer-404',productId,'1','g');
     const cancelled=await orders.submit(owner,'customer-404','Customer Four','submit-404');
