@@ -78,3 +78,32 @@ test('no recent demand does not produce a reorder quantity or a fabricated markd
   assert.equal(recommendations[0].priceScenarios.length, 0);
   assert.equal(replenishmentAssessment(state, '2026-12-01')[0].estimatedDaysOfStock, null);
 });
+
+test('replenishment includes stockout products with recorded demand', () => {
+  const state = replay([
+    row('account', { name: 'Cash', domain: 'business', amount: '1000' }, 1, '2026-12-01'),
+    row('product', { name: 'Sold Out' }, 2, '2026-12-01'),
+    row('openingStock', { product: 'Sold Out', quantity: '10', unit: 'g', amount: '100' }, 3, '2026-12-01'),
+    row('sale', { product: 'Sold Out', quantity: '10', unit: 'g', amount: '200', received: '200',
+      method: 'pickup', account: 'Cash' }, 4, '2026-12-10'),
+  ], '2026-12-17');
+  const row = replenishmentAssessment(state, '2026-12-17')[0];
+  assert.equal(row.currentStockGrams, 0);
+  assert.equal(row.recentSoldGrams, 10);
+  assert.equal(row.estimatedDaysOfStock, 0);
+  assert.match(row.recommendation, /PLAN REORDER/);
+});
+
+test('archived products and archived categories are excluded from replenishment', () => {
+  const state = replay([
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: [] }, 1),
+    row('categoryCreate', { categoryId: 'vape', name: 'Vape', fields: [] }, 2),
+    row('product', { name: 'Archived Product', productId: 'p1', categoryId: 'flower', attributes: {} }, 3),
+    row('product', { name: 'Archived Category Product', productId: 'p2', categoryId: 'vape', attributes: {} }, 4),
+    row('openingStock', { product: 'Archived Product', quantity: '10', unit: 'g', amount: '10' }, 5),
+    row('openingStock', { product: 'Archived Category Product', quantity: '10', unit: 'g', amount: '10' }, 6),
+    row('productArchive', { product: 'Archived Product' }, 7),
+    row('categoryArchive', { categoryId: 'vape' }, 8),
+  ], '2026-12-17');
+  assert.deepEqual(replenishmentAssessment(state, '2026-12-17'), []);
+});
