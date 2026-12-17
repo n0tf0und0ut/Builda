@@ -24,7 +24,7 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 - Thirty-day stock disposition explicitly compares hold and controlled-markdown scenarios and exposes bundle, liquidation and discontinuation paths. Bundle/liquidation remain unquantified until their price and composition inputs exist; below-weighted-cost markdown scenarios expose the estimated loss. No automatic markdown, demand lift or optimal markdown is invented.
 - Customer economics shows customer-level revenue, attributable product cost, gross profit, repeat interval and outstanding balances. Contribution remains explicitly unknown until customer-specific servicing costs can be attributed.
 - Replenishment reports 60-day sales pace and estimated stock coverage. Supplier-specific lead time and MOQ are recorded when known; missing terms are explicitly surfaced. Incoming stock and owner-approved cash allocation remain relevant before committing to a purchase.
-- Financial summaries distinguish recorded operating profit from business cash flow and show recent gross-profit/margin trends; owner-entered 1–36-month cash stress scenarios are read-only and never post transactions.
+- Financial summaries show recorded revenue, COGS, operating expenses, gross/net profit, business cash flow, and measured profit per hour when time data exists; owner-entered 1–36-month cash stress scenarios are read-only and never post transactions.
 - Business recommendations surface reserve shortfalls, payables, receivables, business debt, issued customer-credit liability, pending loyalty reward payables, and earned-but-unpriced loyalty entitlements whose monetary exposure remains explicitly unknown.
 - CI runs domain tests and PostgreSQL integration tests on Node 22 with PostgreSQL 16.
 
