@@ -128,6 +128,29 @@ test('customer-credit commands resolve immutable identities and reject unsupport
 });
 
 
+test('cash scenario command reuses the deterministic engine without writing ledger events', async () => {
+  let appends = 0;
+  const state = {
+    summary: { deployable: 100000, businessDebt: 50000, businessCash: 200000, personalCash: 5000 },
+    settings: { businessReserve: 20000 },
+  };
+  const store = {
+    state: async () => ({ state, rows: [] }),
+    append: async () => { appends++; },
+  };
+  const ctx = { store, ownerId: '42', updateId: 2, today: '2026-12-17' };
+  const result = await executeText('/simulate 6 | 500.00 | 100.00 | 50.00 | 100.00 | 0.00 | 100.00 | 500.00', ctx);
+  assert.match(result.text, /CASH RESILIENCE SCENARIOS/);
+  assert.match(result.text, /Conservative ending unallocated cash/);
+  assert.match(result.text, /First shortfall month/);
+  assert.match(result.text, /not a prediction/);
+  assert.equal(appends, 0);
+  await assert.rejects(
+    executeText('/simulate 37 | 500 | 100 | 50 | 100 | 0 | 100 | 500', ctx),
+    /Choose 1–36 months/,
+  );
+});
+
 test('owner help is button-driven and exposes no slash-command instructions', async () => {
   const emptyState = {
     products: [], categories: [], customers: [], customerCredits: [], creditApplications: [],
@@ -143,7 +166,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
   assert.ok(home.text.length < 200);
   const callbacks = home.keyboard.inline_keyboard.flat().map((button) => button.callback_data);
   assert.deepEqual(callbacks, [
-    'report', 'stock', 'recommend', 'replenish', 'customers', 'orders', 'history',
+    'report', 'stock', 'recommend', 'replenish', 'customers', 'orders', 'history', 'simulate',
     'helpcatalog', 'helpinventory', 'helporders', 'helpfinance', 'helpsystem', 'menu',
   ]);
   assert.ok(home.keyboard.inline_keyboard.flat().every((button) =>
@@ -157,7 +180,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
     helpcatalog: ['catalog', 'categories', 'products'],
     helpinventory: ['stock', 'replenish'],
     helporders: ['customers', 'orders'],
-    helpfinance: ['report', 'creditbalance', 'loyalty', 'rewardreview'],
+    helpfinance: ['report', 'creditbalance', 'loyalty', 'rewardreview', 'simulate'],
     helpsystem: ['history', 'notifications', 'backup', 'restore'],
   };
   for (const [section, destinations] of Object.entries(expected)) {
