@@ -32,6 +32,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const repeated=await orders.submit(owner,'customer-101','Customer One','submit-101');
     assert.equal(repeated.duplicate,true);
     assert.equal(repeated.id,submitted.id);
+    // Later catalog price edits must not alter the submitted order snapshot.
+    await store.append(owner,{kind:'productPricing',date,product:'Flower',pricing:{unitPrices:{g:'99.00',eighth:'70.00'},quantityDiscounts:[]}},{requestKey:'pricing-after-checkout'});
 
     await assert.rejects(
       orders.submit(owner,'customer-202','Customer Two','submit-202'),
@@ -59,6 +61,21 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(final.state.sales.length,1);
     assert.equal(final.state.sales[0].revenue,6000);
     assert.equal(final.state.customers[0].id,'telegram:customer-101');
+
+    await orders.add(owner,'customer-303',productId,'1','g');
+    const cancelled=await orders.submit(owner,'customer-303','Customer Three','submit-303');
+    await orders.cancelCustomer(owner,cancelled.id,'customer-303','cancel-303');
+    assert.equal((await orders.detail(owner,cancelled.id)).order.status,'cancelled');
+    const released=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[cancelled.id]);
+    assert.equal(released.rows[0].status,'released');
+
+    await orders.add(owner,'customer-404',productId,'1','g');
+    const expiring=await orders.submit(owner,'customer-404','Customer Four','submit-404');
+    await pool.query("UPDATE builda_orders SET expires_at=NOW()-INTERVAL '1 minute' WHERE id=$1",[expiring.id]);
+    await orders.expire(owner);
+    assert.equal((await orders.detail(owner,expiring.id)).order.status,'expired');
+    const expiredReservation=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[expiring.id]);
+    assert.equal(expiredReservation.rows[0].status,'released');
   } finally {
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});
