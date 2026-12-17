@@ -73,3 +73,7 @@ The fixed reward value is a one-time owner-approved configuration. Both the Tele
 Weight inventory remains stored in integer nanograms. Countable products use a distinct `unit` dimension represented in integer nanounits solely to reuse exact integer arithmetic; count is never converted to grams. Select a product's inventory dimension before the first stock movement; it cannot change after stock or sales exist.
 
 Opening-stock and purchase events create lots with receipt date, supplier, original cost and remaining quantity/cost. Sales and stock losses deplete lot quantities FIFO for age and provenance reporting. Official COGS and carrying value remain weighted-average outputs from the existing deterministic accounting engine; lot-level remaining cost is operational traceability, not a second valuation method.
+
+## Batch accounting boundary
+
+FIFO lot depletion supports inventory age and supplier provenance only. The ledger's weighted-average COGS calculation remains unchanged and authoritative. The two representations must not be added together or treated as separate inventory balances.
