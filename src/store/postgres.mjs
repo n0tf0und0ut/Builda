@@ -26,6 +26,7 @@ INSERT INTO builda_schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
 import { ledgerKey, seal, unseal } from '../../builda-crypto.mjs';
 import { replay, dayAt, BuildaError, correctionEdits } from '../../builda-engine.mjs';
 import { rewardReview } from '../../builda-loyalty.mjs';
+import { gramsStringFromNanograms } from '../../builda-catalog.mjs';
 
 function cents(value) {
   if (typeof value !== 'string' || !/^\d{1,9}(\.\d{1,2})?$/.test(value)) throw new BuildaError('Enter a valid USD amount.');
@@ -256,7 +257,7 @@ export class PostgresStore {
         creditRemaining-=lineCredit;
         const amount=(lineCents/100).toFixed(2);
         const received=((lineCents-lineCredit)/100).toFixed(2);
-        const grams=(BigInt(line.quantity_nanograms)/1000000000n).toString()+((BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/)?'.'+(BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/):'');
+        const grams=gramsStringFromNanograms(line.quantity_nanograms);
         const currentProduct=state.products.find(x=>x.id===line.product_id);
         const currentCategory=currentProduct&&state.categories.find(x=>x.id===currentProduct.categoryId);
         if(!currentProduct||!currentCategory) throw new BuildaError('The ordered product no longer exists in the catalog.');
