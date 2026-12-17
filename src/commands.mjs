@@ -47,7 +47,9 @@ const parseAttributes = (items) => {
   return attributes;
 };
 const unitLabel = (unit) => RETAIL_UNIT_LABELS[unit] ?? unit;
-const retailQuantity = (quantity, unit) => gramsStringFromNanograms(quantityInNanograms(quantity, unit));
+const retailQuantity = (quantity, unit) => unit === 'unit' ? String(quantity) : gramsStringFromNanograms(quantityInNanograms(quantity, unit));
+const ledgerUnit = (unit) => unit === 'unit' ? 'unit' : 'g';
+const inventoryQuantityLabel = (p) => (p.inventoryUnit??'g')==='unit' ? gramsStringFromNanograms(p.weight)+' unit(s)' : gramsStringFromNanograms(p.weight)+' g';
 
 
 const menu = [
@@ -90,6 +92,7 @@ Record activity (use | between fields)
 /productedit Product name | Category name | Field=Value | Field=Value
 /productarchive Product name
 /productrestore Product name
+/productunit Product | g or unit — set before recording stock
 /price Product | unit | price (or off)
 /discount Product | unit | minimum quantity | percent
 /pricing Product — prices and revenue capacity by selling unit
@@ -109,7 +112,7 @@ Record activity (use | between fields)
 /settings business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
 /void Event-ID | reason
 
-All money is USD. Inventory is stored in nanograms; product quantities accept g, eighth, quarter, half, oz (28g retail), qp, hp and p. Quantity supports up to six decimal places. The bot only accepts private messages from the configured owner. Records are immutable; corrections append a void record and preserve the original.
+All money is USD. Inventory uses scaled integer base quantities: nanograms for weight products and nanounits for count products. Weight products accept g, eighth, quarter, half, oz (28g retail), qp, hp and p; count products accept whole unit quantities only. Quantity supports up to six decimal places. The bot only accepts private messages from the configured owner. Records are immutable; corrections append a void record and preserve the original.
 Example:
 /sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Business Cash | Sam`;
 
@@ -441,6 +444,10 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         '\nRequired fields must be supplied as Field=Value; optional fields may be omitted.',
         keyboard: { inline_keyboard: [[{ text: 'Back to product', callback_data: 'productview ' + product.id }]] } };
     }
+    case 'productunit': {
+      requireFields(2,'/productunit Product | g or unit');const inventoryUnit=values[1].toLowerCase();if(!['g','unit'].includes(inventoryUnit))throw new BuildaError('Choose g or unit.');
+      const {state}=await stateResult(),product=findProduct(state,values[0]);if(!product)throw new BuildaError('Product not found.');return append({kind:'productUnit',date:today,product:product.name,inventoryUnit});
+    }
     case 'productarchive':
     case 'productrestore':
     case 'productarchiveid':
@@ -526,25 +533,25 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'customer', date: today, customerId: randomUUID(), name: values[0], contact: values[1] ?? '', note: values[2] ?? '' });
     case 'opening':
       requireFields(4, '/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost');
-      if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit and USD cost.');
+      if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit or unit count, and USD cost.');
       {
         const { state } = await stateResult();
         const product = findProduct(state, values[0]);
         if (!product) throw new BuildaError('Product not found.');
         return append({ kind: 'openingStock', date: today, product: product.name, productId: product.id,
           productSnapshot: productSnapshotFor(state, product), quantity: retailQuantity(values[1], values[2].toLowerCase()),
-          unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
+          unit: ledgerUnit(values[2].toLowerCase()), enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
       }
     case 'purchase':
       requireFields(7, '/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier');
-      if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit, cost and paid amount.');
+      if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit or unit count, cost and paid amount.');
       {
         const { state } = await stateResult();
         const product = findProduct(state, values[0]);
         if (!product) throw new BuildaError('Product not found.');
         return append({ kind: 'purchase', date: today, product: product.name, productId: product.id,
           productSnapshot: productSnapshotFor(state, product), quantity: retailQuantity(values[1], values[2].toLowerCase()),
-          unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3],
+          unit: ledgerUnit(values[2].toLowerCase()), enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3],
           paid: values[4], account: values[5], supplier: values[6] });
       }
     case 'sale': {
@@ -554,7 +561,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const { state } = await stateResult();
       const product = findProduct(state, values[0]);
       if (!product) throw new BuildaError('Product not found.');
-      const productSnapshot = productSnapshotFor(state, product);
+      const productSnapshot = productSnapshotFor(state, product), enteredUnit=values[2].toLowerCase();
+      if((product.inventoryUnit??'g')!==(enteredUnit==='unit'?'unit':'g'))throw new BuildaError((product.inventoryUnit??'g')==='unit'?'This product is tracked by count. Choose unit.':'This product is tracked by weight. Choose a weight unit.');
       let saleAmount = values[3];
       let pricingSnapshot = null;
       if (saleAmount.toLowerCase() === 'auto') {
@@ -583,8 +591,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const orderId = values[10] || randomUUID();
       const closeOrder = !values[10] || values[11]?.toLowerCase() === 'yes';
       return append({ kind: 'sale', date: today, product: product.name, productId: product.id, productSnapshot,
-        quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g',
-        enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: saleAmount, received: receivedAmount,
+        quantity: retailQuantity(values[1], enteredUnit), unit: ledgerUnit(enteredUnit),
+        enteredQuantity: values[1], enteredUnit, amount: saleAmount, received: receivedAmount,
         pricingSnapshot, settled: true, method: values[5], account: values[6],
         customer, customerId, creditId: values[8] ?? '', creditApplied, orderId, closeOrder });
     }
@@ -699,7 +707,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         const fields = Object.entries(p.attributes ?? {}).map(([k, v]) => k + ': ' + safe(v)).join(' · ');
         const projections = projectedRevenueByUnit(p).map((r) => r.capacity + ' ' + r.unit + ' = $' + r.revenue).join(', ');
         return safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') + (fields ? ' — ' + fields : '') +
-          ' — ' + grams(p.weight) + ' — cost ' + dollars(p.cost) + (projections ? ' — revenue options: ' + projections : '');
+          ' — ' + inventoryQuantityLabel(p) + ' — cost ' + dollars(p.cost) + (projections ? ' — revenue options: ' + projections : '');
       }).join('\n') + (totalPages > 1 ? '\nPage ' + page + ' of ' + totalPages : '') :
         'No inventory has been recorded.', keyboard: { inline_keyboard: keyboard } };
     }

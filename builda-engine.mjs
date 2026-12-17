@@ -44,6 +44,12 @@ export function weight(value, unit) {
     typeof value === 'string' && /^\d{1,6}(\.\d{1,9})?$/.test(value),
     'Enter weight with up to nine decimal places.',
   );
+  if (unit === 'unit') {
+    check(/^\\d{1,6}$/.test(value), 'Countable inventory quantities must be whole units.');
+    const n = BigInt(value) * 1000000000n;
+    check(n > 0n && n <= BigInt(Number.MAX_SAFE_INTEGER), 'Quantity outside supported range.');
+    return Number(n);
+  }
   check(unit === 'g' || unit === 'oz', 'Choose grams or ounces.');
   const [a, b = ''] = value.split('.');
   const nanograms = BigInt(a) * 1000000000n + BigInt(b.padEnd(9, '0'));
@@ -105,7 +111,7 @@ const sum = (rows, fn) => rows.reduce((a, r) => add(a, fn(r)), 0);
 const fraction = (c, q, total) => rounded(BigInt(c) * BigInt(q), BigInt(total));
 export const kinds = [
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit',
   'account',
   'inflow',
   'expense',
@@ -166,7 +172,7 @@ const nonfinancial = new Set([
   'reconcile',
   'product',
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit',
 ]);
 export const financialMonth = (e) =>
   e && validDate(e.date) && (!nonfinancial.has(e.kind) ||
@@ -252,6 +258,8 @@ export function newBooks() {
   };
 }
 const dayNumber = (date) => BigInt(Date.parse(date + 'T00:00:00Z') / 86400000);
+const assertInventoryDimension=(p,unit)=>check((p.inventoryUnit??'g')===(unit==='unit'?'unit':'g'),(p.inventoryUnit??'g')==='unit'?'This product is tracked by count. Use unit.':'This product is tracked by weight. Use a weight unit.');
+function consumeBatchQuantities(batches,productId,quantity){let remaining=BigInt(quantity);for(const lot of batches.filter(x=>x.productId===productId).sort((a,b)=>a.seq-b.seq)){if(remaining<=0n)break;const available=BigInt(lot.remainingQuantity??lot.quantity);if(available<=0n)continue;const used=available<remaining?available:remaining,cost=BigInt(lot.remainingCost??lot.cost??0),costUsed=used===available?cost:(cost*used+available/2n)/available;lot.remainingQuantity=(available-used).toString();lot.remainingCost=(cost-costUsed).toString();remaining-=used;}return {allocated:(BigInt(quantity)-remaining).toString(),unallocated:remaining.toString()};}
 function productSnapshotAt(event, product, books) {
   if (event.productId == null && event.productSnapshot == null) return null;
   const snapshot = event.productSnapshot;
@@ -466,6 +474,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
         categoryId: category?.id ?? null,
         attributes: category ? validateProductAttributes(category.fields, e.attributes) : {},
         active: true,
+        inventoryUnit: e.inventoryUnit === 'unit' ? 'unit' : 'g',
         pricing: { unitPrices: {}, quantityDiscounts: [] },
         weight: 0,
         cost: 0,
@@ -499,11 +508,16 @@ export function applyRow(books, { event: e, id, seq }, today) {
       p.pricing = validatePricing(e.pricing);
       break;
     }
+    case 'productUnit': {
+      const p=entity(products,e.product,'Product');check(['g','unit'].includes(e.inventoryUnit),'Choose g or unit.');
+      check(p.weight===0&&p.cost===0&&p.bought===0&&p.sold===0,'Inventory measure cannot change after stock or sales have been recorded.');p.inventoryUnit=e.inventoryUnit;break;
+    }
     case 'openingStock':
     case 'purchase': {
       const p = entity(products, e.product, 'Product'),
         q = weight(e.quantity, e.unit),
         c = money(e.amount, true);
+      assertInventoryDimension(p,e.unit);
       check(p.active !== false, 'Restore this product before adding stock.');
       p.weight = add(p.weight, q);
       p.cost = add(p.cost, c);
@@ -519,9 +533,8 @@ export function applyRow(books, { event: e, id, seq }, today) {
         enteredQuantity: optional(e, 'enteredQuantity') || null,
         enteredUnit: optional(e, 'enteredUnit') || e.unit,
         supplier: optional(e, 'supplier') || null,
-        quantity: q,
-        cost: c,
-        source: e.kind,
+        quantity:q,remainingQuantity:String(q),cost:c,remainingCost:String(c),
+        source:e.kind,
       });
       if (e.kind === 'purchase') {
         const paid = e.paid == null || e.paid === '' ? c : money(e.paid, true);
@@ -553,6 +566,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
         creditApplied = e.creditApplied == null || e.creditApplied === '' ? 0 : money(e.creditApplied, true),
         creditId = optional(e, 'creditId'),
         orderId = optional(e, 'orderId') || id;
+      assertInventoryDimension(p,e.unit);
       check(paid + creditApplied <= c, 'Cash plus customer credit exceeds sale amount.');
       if (e.settled === true) check(paid + creditApplied === c, 'New customer sales must be fully settled by cash and/or one customer credit.');
       const capturedProduct = productSnapshotAt(e, p, books);
@@ -571,6 +585,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
           'Automatic pricing snapshot does not match the product price in effect at this ledger position.');
       }
       check(q <= p.weight, 'Sale exceeds recorded inventory.');
+      consumeBatchQuantities(batches,p.id,q);
       check(['delivery', 'pickup'].includes(e.method), 'Choose delivery or pickup.');
       const cust = customer(e.customer, optional(e, 'customerId') || null);
       check(!creditApplied || (cust && creditId), 'A customer and one credit ID are required to apply credit.');
@@ -872,7 +887,9 @@ export function applyRow(books, { event: e, id, seq }, today) {
     case 'stockLoss': {
       const p = entity(products, e.product, 'Product'),
         q = weight(e.quantity, e.unit);
+      assertInventoryDimension(p,e.unit);
       check(q <= p.weight, 'Loss exceeds stock.');
+      consumeBatchQuantities(batches,p.id,q);
       const cost = fraction(p.cost, q, p.weight);
       p.weight -= q;
       p.cost -= cost;

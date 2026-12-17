@@ -277,3 +277,5 @@ test('archiving a category blocks new assignments but does not freeze existing a
   ];
   assert.equal(replay(rows, date).products[0].weight, 35_000_000_000);
 });
+
+test('countable inventory is a distinct whole-number dimension',()=>{assert.equal(quantityInNanograms('3','unit'),'3000000000');assert.throws(()=>quantityInNanograms('1.5','unit'),/whole units/);});

@@ -128,6 +128,7 @@ export class OrderService {
       const p=state.products.find(x=>x.id===productId&&x.active!==false);
       const category=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
       if(!p||!category) throw new BuildaError('That product is no longer available.');
+      if((p.inventoryUnit??'g')!==(unit==='unit'?'unit':'g'))throw new BuildaError((p.inventoryUnit??'g')==='unit'?'This product is sold by count. Choose unit.':'This product is sold by weight. Choose a weight unit.');
       if(!Object.hasOwn(p.pricing?.unitPrices??{},unit)||Number(p.pricing.unitPrices[unit])<=0) throw new BuildaError('That selling unit is not currently published.');
       const q=quantityInNanograms(String(quantity),unit), ng=BigInt(q);
       const reserved=await this.#reserved(ownerId,productId,client);
@@ -198,6 +199,7 @@ export class OrderService {
         const p=state.products.find(x=>x.id===line.product_id&&x.active!==false);
         const c=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
         if(!p||!c) throw new BuildaError('A product in your cart is no longer published.');
+        if((p.inventoryUnit??'g')!==(line.unit==='unit'?'unit':'g'))throw new BuildaError('Product inventory measure mismatch. Remove it and add it again.');
         const ng=BigInt(quantityInNanograms(line.quantity,line.unit));
         const reserved=await this.#reserved(owner,p.id,client);
         if(ng+reserved>BigInt(p.weight)) throw new BuildaError('Stock changed. Your cart was not submitted; review availability.');

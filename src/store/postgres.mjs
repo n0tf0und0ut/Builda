@@ -268,7 +268,7 @@ export class PostgresStore {
         creditRemaining-=lineCredit;
         const amount=(lineCents/100).toFixed(2);
         const received=((lineCents-lineCredit)/100).toFixed(2);
-        const grams=gramsStringFromNanograms(line.quantity_nanograms);
+        const saleQuantity=gramsStringFromNanograms(line.quantity_nanograms), saleUnit=line.unit==='unit'?'unit':'g';
         const currentProduct=state.products.find(x=>x.id===line.product_id);
         const currentCategory=currentProduct&&state.categories.find(x=>x.id===currentProduct.categoryId);
         if(!currentProduct||!currentCategory) throw new BuildaError('The ordered product no longer exists in the catalog.');
@@ -278,7 +278,7 @@ export class PostgresStore {
         const productSnapshot={productId:currentProduct.id,name:currentProduct.name,categoryId:currentProduct.categoryId,categoryName:currentCategory.name,attributes:currentProduct.attributes??{}};
         const event=validateNewEvent({
           kind:'sale',date:today,product:currentProduct.name,productId:line.product_id,productSnapshot,
-          quantity:grams,unit:'g',enteredQuantity:String(line.quantity),enteredUnit:line.unit,
+          quantity:saleQuantity,unit:saleUnit,enteredQuantity:String(line.quantity),enteredUnit:line.unit,
           amount,received,settled:true,method,account,
           customer:order.customer_name,customerId,creditId:lineCredit>0?creditId:'',creditApplied:(lineCredit/100).toFixed(2),orderId:String(order.id),closeOrder:i===lines.rows.length-1,
         },id);
