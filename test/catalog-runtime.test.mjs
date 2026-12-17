@@ -288,3 +288,11 @@ test('product detail opens a chronological transaction history with classificati
   assert.match(history.text, /Flower · Brand=Brand A · Strain=Blue Dream/);
   assert.ok(history.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
 });
+
+test('stock commands preserve one-nanogram quantities without rounding', async () => {
+  const calls = [];
+  const ctx = context({ categories: [category], products: [product] }, calls);
+  await executeText('/opening Blue Dream | 0.000000001 | g | 0.01', ctx);
+  assert.equal(calls[0].event.quantity, '0.000000001');
+  assert.equal(calls[0].event.unit, 'g');
+});
