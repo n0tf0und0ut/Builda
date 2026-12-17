@@ -201,7 +201,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'price': {
       requireFields(3, '/price Product | unit | price (or off)');
       const unit = values[1].toLowerCase();
-      if (!(unit in RETAIL_UNITS)) throw new BuildaError('Choose g, eighth, quarter, half, oz, qp, hp or p.');
+      if (!Object.hasOwn(RETAIL_UNITS, unit)) throw new BuildaError('Choose g, eighth, quarter, half, oz, qp, hp or p.');
       const { state } = await stateResult();
       const product = findProduct(state, values[0]);
       if (!product) throw new BuildaError('Product not found.');
@@ -216,7 +216,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'discount': {
       requireFields(4, '/discount Product | unit | minimum quantity | percent');
       const unit = values[1].toLowerCase();
-      if (!(unit in RETAIL_UNITS) || unit === 'g' || !/^\d+(?:\.\d{1,3})?$/.test(values[2]) ||
+      if (!Object.hasOwn(RETAIL_UNITS, unit) || unit === 'g' || !/^\d+(?:\.\d{1,3})?$/.test(values[2]) ||
           !/^\d+(?:\.\d{1,3})?$/.test(values[3])) throw new BuildaError('Enter a package unit, minimum quantity and discount percentage.');
       const { state } = await stateResult();
       const product = findProduct(state, values[0]);
@@ -251,15 +251,15 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'customer', date: today, customerId: randomUUID(), name: values[0], contact: values[1] ?? '', note: values[2] ?? '' });
     case 'opening':
       requireFields(4, '/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost');
-      if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit and USD cost.');
+      if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit and USD cost.');
       return append({ kind: 'openingStock', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
     case 'purchase':
       requireFields(7, '/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier');
-      if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit, cost and paid amount.');
+      if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit, cost and paid amount.');
       return append({ kind: 'purchase', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
     case 'sale': {
       requireFields(7, '/sale Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
-      if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !(values[3].toLowerCase() === 'auto' || amount(values[3])) ||
+      if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !(values[3].toLowerCase() === 'auto' || amount(values[3])) ||
           !(values[4].toLowerCase() === 'auto' || amount(values[4])) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
       let saleAmount = values[3];
       let pricingSnapshot = null;
