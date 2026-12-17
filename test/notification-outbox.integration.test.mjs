@@ -6,6 +6,29 @@ import { OrderService } from '../src/order-service.mjs';
 
 const enabled=Boolean(process.env.TEST_DATABASE_URL);
 
+test('outbox delivery claims one notification immediately before each send', async()=>{
+  const service=Object.create(OrderService.prototype);
+  const claimSizes=[];
+  const delivered=[];
+  const queue=[
+    {id:'first',recipient_id:'1',payload:{text:'first'}},
+    {id:'second',recipient_id:'2',payload:{text:'second'}},
+  ];
+  service.claimNotifications=async(_owner,limit)=>{
+    claimSizes.push(limit);
+    return queue.length?[queue.shift()]:[];
+  };
+  service.markNotificationDelivered=async id=>{delivered.push(id);return true;};
+  service.markNotificationFailed=async()=>null;
+  const sends=[];
+  const result=await service.deliverNotifications({sendMessage:async(id,message)=>{sends.push([id,message]);}},'owner',2);
+  assert.deepEqual(claimSizes,[1,1,1]);
+  assert.deepEqual(delivered,['first','second']);
+  assert.deepEqual(sends,[['1','first'],['2','second']]);
+  assert.deepEqual(result,{claimed:2,delivered:2,retryable:0,failed:0});
+});
+
+
 test('durable notification outbox survives retries, deduplicates expiry, and serializes concurrent workers', {skip:!enabled}, async()=>{
   const pool=await createPool(process.env.TEST_DATABASE_URL);
   const store=new PostgresStore(pool,'d'.repeat(64));
