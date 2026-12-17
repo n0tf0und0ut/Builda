@@ -67,14 +67,14 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
     else if(command==='/myorders'){
       const rows=await orders.list(ownerId,customerId);
       const buttons=rows.filter(x=>['pending','accepted','processing','ready'].includes(x.status)).map(x=>[{text:x.id.slice(0,8)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'cocancel:'+x.id}]);
-      await api.sendMessage(chat.id,rows.length?('YOUR ORDERS\\n'+rows.map(x=>x.id+' — '+x.status+' — '+dollars(x.total_cents)).join('\\n')+'\\nSelect an active order below to cancel it.'):'No orders yet.',kb(buttons));
+      await api.sendMessage(chat.id,rows.length?('YOUR ORDERS\n'+rows.map(x=>x.id+' — '+x.status+' — '+dollars(x.total_cents)).join('\n')+'\nSelect an active order below to cancel it.'):'No orders yet.',kb(buttons));
     } else if(command==='/cancelorder'){
       const id=text.slice(command.length).trim();
       if(!id) throw new BuildaError('Syntax: /cancelorder Order-ID');
       await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
       await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
     } else if(command==='/help'){
-      await api.sendMessage(chat.id,'/shop — browse products\\n/cart — review your cart\\n/myorders — check order status\\n/cancelorder Order-ID — cancel an active order');
+      await api.sendMessage(chat.id,'/shop — browse products\n/cart — review your cart\n/myorders — check order status\n/cancelorder Order-ID — cancel an active order');
     }else {
       await api.sendMessage(chat.id,'Use /shop to browse, /cart to review your cart, /myorders to check order status, or /cancelorder Order-ID to cancel an active order.');
     }
@@ -97,13 +97,13 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null){
   const shown=items.filter(x=>x.categoryId===categoryId);
   const products=[...new Map(shown.map(x=>[x.id,{id:x.id,name:x.name}])).values()];
   const rows=products.slice(0,45).map(x=>[{text:clean(x.name),callback_data:'cview:'+x.id}]);
-  await api.sendMessage(chatId,products.length?'AVAILABLE PRODUCTS — '+clean(shown[0].category)+'\\nSelect a product to view its details and selling units.':'No available products in this category.',kb([...rows,[{text:'Back to categories',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
+  await api.sendMessage(chatId,products.length?'AVAILABLE PRODUCTS — '+clean(shown[0].category)+'\nSelect a product to view its details and selling units.':'No available products in this category.',kb([...rows,[{text:'Back to categories',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
 }
 async function showProduct(api,chatId,orders,ownerId,productId){
   const items=(await orders.catalog(ownerId)).filter(x=>x.id===productId);
   if(!items.length){await api.sendMessage(chatId,'This product is no longer available.');return;}
   const product=items[0];
-  const text='PRODUCT\\n'+clean(product.name)+'\\nCategory: '+clean(product.category)+'\\n\\nAvailable selling units and prices:';
+  const text='PRODUCT\n'+clean(product.name)+'\nCategory: '+clean(product.category)+'\n\nAvailable selling units and prices:';
   const rows=items.map(x=>[{text:'Add 1 '+x.unit+' · $'+x.price,callback_data:'cadd:'+x.id+':'+x.unit}]);
   await api.sendMessage(chatId,text,kb([...rows,[{text:'Back to products',callback_data:'cshop:'+product.categoryId}],[{text:'View cart',callback_data:'ccart'}]]));
 }
