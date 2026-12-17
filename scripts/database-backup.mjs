@@ -347,10 +347,10 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     if(clientMajor(pgRestoreVersion)!==major)
       throw new Error('pg_restore major version must match PostgreSQL '+major+'. Install the matching PostgreSQL client package.');
     const {args,env}=connectionArgs(databaseUrl);
-    await runStreamingProcess(pgRestore,['--list','-'],env,{
+    await runStreamingProcess(pgRestore,['--list'],env,{
       input:backupPath,key:backupKey,iv:manifest.encryption?.iv,authTag:manifest.encryption?.authTag
     });
-    await runStreamingProcess(pgRestore,[...args,'--exit-on-error','--single-transaction','--no-owner','--no-acl','-'],env,{
+    await runStreamingProcess(pgRestore,[...args,'--exit-on-error','--single-transaction','--no-owner','--no-acl'],env,{
       input:backupPath,key:backupKey,iv:manifest.encryption?.iv,authTag:manifest.encryption?.authTag
     });
     const store=new PostgresStore(pool,ledgerKey);
