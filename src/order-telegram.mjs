@@ -28,6 +28,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
         await api.answerCallback(callback.id,'Order cancelled. Reserved stock released.');
         await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
+        await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\n'+id).catch(()=>{});
       } else if(data.startsWith('cadd:')){
         const [,productId,unit]=data.split(':');
         const catalog=await orders.catalog(ownerId), item=catalog.find(x=>x.id===productId&&x.unit===unit);
@@ -73,6 +74,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
       if(!id) throw new BuildaError('Syntax: /cancelorder Order-ID');
       await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
       await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
+      await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\n'+id).catch(()=>{});
     } else if(command==='/help'){
       await api.sendMessage(chat.id,'/shop — browse products\n/cart — review your cart\n/myorders — check order status\n/cancelorder Order-ID — cancel an active order');
     }else {
