@@ -182,6 +182,13 @@ function financialResilience(state) {
     amountCents: summary.loyaltyRewardPayable,
     confidence: 'high: replayed loyalty reward payable',
   });
+  if (state.rewardValue == null && (state.loyaltyEntitlements ?? []).length > 0) recommendations.push({
+    type: 'unpriced_loyalty_entitlement', action: 'DO NOT TREAT UNPRICED LOYALTY ENTITLEMENTS AS A ZERO-VALUE REWARD',
+    rationale: `There are ${state.loyaltyEntitlements.length} earned unissued loyalty entitlements, but no owner-approved fixed reward value exists. The monetary obligation is not established and must remain unknown, not assumed to be zero.`,
+    amountCents: null,
+    confidence: 'high: entitlement count is recorded; monetary value is unknown',
+    missingInputs: ['owner-approved fixed reward value'],
+  });
   return recommendations;
 }
 
