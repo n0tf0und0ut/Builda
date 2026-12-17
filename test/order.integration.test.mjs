@@ -139,7 +139,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(final.state.sales.find(s=>s.productId===productId).pricingSnapshot,null);
     assert.equal(final.state.products.find(p=>p.id===productId).weight,4_000_000_000);
     assert.equal(final.state.products.find(p=>p.id===product2Id).weight,4_000_000_000);
-    assert.equal(final.state.sales.length,2);
+    assert.equal(final.state.sales.length,3,'one stock-adjustment sale, one Trim sale, and one fulfilled order sale are recorded');
+    assert.equal(final.state.sales.filter(s=>s.orderId===submitted.id).length,1,'fulfillment must create exactly one order sale');
     assert.equal(final.state.sales.find(s=>s.productId===productId).revenue,6000);
     assert.equal(final.state.customers.find(x=>x.id==='telegram:customer-101').id,'telegram:customer-101');
     assert.equal(final.state.customers.find(x=>x.id==='telegram:customer-101').creditBalance,0);
