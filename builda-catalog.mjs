@@ -68,6 +68,7 @@ export function validateProductAttributes(fields, attributes = {}) {
   }
   return result;
 }
+const formatCents = (value) => Math.floor(value / 100) + '.' + String(value % 100).padStart(2, '0');
 const cents = (value) => {
   const raw = String(value ?? '').trim();
   if (!/^\d{1,7}(?:\.\d{1,2})?$/.test(raw)) throw new Error('Prices must be non-negative USD amounts with at most two decimal places.');
@@ -78,7 +79,7 @@ export function validatePricing(pricing = {}) {
   const unitPrices = {};
   for (const [unit, value] of Object.entries(pricing.unitPrices ?? {})) {
     if (!Object.hasOwn(RETAIL_UNITS, unit)) throw new Error('Unsupported selling unit: ' + unit);
-    unitPrices[unit] = (cents(value) / 100).toFixed(2);
+    unitPrices[unit] = formatCents(cents(value));
   }
   const quantityDiscounts = (pricing.quantityDiscounts ?? []).map((rule) => {
     if (!Object.hasOwn(RETAIL_UNITS, rule.unit) || rule.unit === 'g') throw new Error('Quantity discounts must use a package unit.');
@@ -116,7 +117,7 @@ export function quotePrice(pricing, unit, quantity) {
     unit, quantity: count, unitPrice, grossCents,
     discountCents, totalCents,
     discountPercent: applicable?.percent ?? 0,
-    total: (totalCents / 100).toFixed(2),
+    total: formatCents(totalCents),
   };
 }
 export function projectedRevenueByUnit(product) {
