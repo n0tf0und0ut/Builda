@@ -16,6 +16,23 @@ test('durable notification outbox survives retries, deduplicates expiry, and ser
   try {
     await store.migrate();
     await orders.migrate();
+    await pool.query(`ALTER TABLE builda_notification_outbox
+      DROP CONSTRAINT builda_notification_outbox_status_check;
+      ALTER TABLE builda_notification_outbox
+      ADD CONSTRAINT builda_notification_outbox_status_check
+      CHECK(status IN ('pending','sending','delivered','failed'));
+      DROP INDEX builda_notification_due;
+      CREATE INDEX builda_notification_due
+      ON builda_notification_outbox(owner_id,next_attempt_at,created_at) WHERE status='pending';
+      DELETE FROM builda_application_schema_migrations WHERE version=2;`);
+    await orders.migrate();
+    await orders.migrate();
+    const versions=await pool.query('SELECT version FROM builda_application_schema_migrations ORDER BY version');
+    assert.deepEqual(versions.rows.map(row=>Number(row.version)),[1,2]);
+    const constraint=await pool.query(`SELECT pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint WHERE conrelid='builda_notification_outbox'::regclass
+        AND conname='builda_notification_outbox_status_check'`);
+    assert.match(constraint.rows[0].definition,/retryable/);
     await pool.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT DO NOTHING',[owner]);
     await pool.query(`INSERT INTO builda_orders
       (id,owner_id,customer_id,customer_name,status,total_cents,expires_at,idempotency_key)
