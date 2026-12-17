@@ -110,7 +110,7 @@ export class OrderService {
       if(available<=0n) return [];
       const pricing=p.pricing??{unitPrices:{}};
       return Object.entries(pricing.unitPrices??{}).filter(([unit,price])=>factors[unit]&&((p.inventoryUnit??'g')==='unit'?unit==='unit':unit!=='unit')&&available>=BigInt(factors[unit])&&Number(price)>0).map(([unit,price])=>({
-        id:p.id,name:p.name,categoryId:category.id,category:category.name,attributes:p.attributes??{},unit,price,
+        id:p.id,name:p.name,categoryId:category.id,category:category.name,attributes:p.attributes??{},pricing,unit,price,
       }));
     });
   }
