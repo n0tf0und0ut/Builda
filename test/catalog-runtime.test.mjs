@@ -179,3 +179,9 @@ test('pricing actions generate product-specific command instructions', async () 
   const discount = await executeCallback('discounthelp ' + product.id, ctx);
   assert.match(discount.text, /\/discount Blue Dream \| package unit/);
 });
+
+test('inventory rows link to the matching product detail screen', async () => {
+  const ctx = context({ categories: [category], products: [product] });
+  const stock = await executeText('/stock', ctx);
+  assert.ok(stock.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
+});
