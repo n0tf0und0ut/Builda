@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { executeText } from '../src/commands.mjs';
+
+const context = (state, calls = []) => ({
+  store: {
+    state: async () => ({ state, rows: [] }),
+    append: async (_owner, event, options) => {
+      calls.push({ event, options });
+      return { duplicate: false, seq: calls.length, id: 'event-' + calls.length };
+    },
+  },
+  ownerId: '42', updateId: 100, today: '2026-12-17',
+});
+const category = { id: 'cat-flower', name: 'Flower', fields: [
+  { name: 'Brand', required: true }, { name: 'Strain', required: true },
+], archived: false };
+const product = { id: 'product-1', name: 'Blue Dream', categoryId: category.id,
+  attributes: { Brand: 'Brand A', Strain: 'Blue Dream' }, active: true,
+  pricing: { unitPrices: { g: '10.00', eighth: '30.00', oz: '180.00' },
+    quantityDiscounts: [{ unit: 'oz', minQuantity: 2, percent: 10 }] },
+  weight: 112_000_000_000, cost: 10000 };
+
+test('category creation writes a stable, customizable flat category event', async () => {
+  const calls = [];
+  const ctx = context({ categories: [], products: [] }, calls);
+  await executeText('/categoryadd Flower | Brand, Strain', ctx);
+  assert.equal(calls[0].event.kind, 'categoryCreate');
+  assert.equal(calls[0].event.name, 'Flower');
+  assert.deepEqual(calls[0].event.fields, [
+    { name: 'Brand', required: true }, { name: 'Strain', required: true },
+  ]);
+  assert.ok(calls[0].event.categoryId);
+});
+
+test('new products require a category and all configured required attributes', async () => {
+  const calls = [];
+  const ctx = context({ categories: [category], products: [] }, calls);
+  await assert.rejects(executeText('/product Blue Dream', ctx), /Syntax/);
+  await assert.rejects(executeText('/product Blue Dream | Flower | Brand=Brand A', ctx), /Strain/);
+  assert.equal(calls.length, 0);
+  await executeText('/product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream', ctx);
+  assert.equal(calls[0].event.kind, 'product');
+  assert.equal(calls[0].event.categoryId, category.id);
+  assert.deepEqual(calls[0].event.attributes, { Brand: 'Brand A', Strain: 'Blue Dream' });
+});
+
+test('product price and quantity discount commands preserve the other configured prices', async () => {
+  const calls = [];
+  const ctx = context({ categories: [category], products: [product] }, calls);
+  await executeText('/price Blue Dream | qp | 600', ctx);
+  assert.equal(calls[0].event.kind, 'productPricing');
+  assert.equal(calls[0].event.pricing.unitPrices.qp, '600.00');
+  assert.equal(calls[0].event.pricing.unitPrices.oz, '180.00');
+  await executeText('/discount Blue Dream | oz | 4 | 20', ctx);
+  assert.equal(calls[1].event.pricing.quantityDiscounts.length, 2);
+});
+
+test('quote and automatic sale use configured unit pricing and record the price snapshot', async () => {
+  const calls = [];
+  const ctx = context({ categories: [category], products: [product], customers: [] }, calls);
+  const quote = await executeText('/quote Blue Dream | 2 | oz', ctx);
+  assert.match(quote.text, /Total: \$324\.00/);
+  await executeText('/sale Blue Dream | 2 | oz | auto | auto | pickup | Cash', ctx);
+  const sale = calls[0].event;
+  assert.equal(sale.kind, 'sale');
+  assert.equal(sale.quantity, '56');
+  assert.equal(sale.unit, 'g');
+  assert.equal(sale.amount, '324.00');
+  assert.equal(sale.received, '324.00');
+  assert.equal(sale.pricingSnapshot.discountPercent, 10);
+  assert.equal(sale.pricingSnapshot.totalCents, 32400);
+});
+
+test('category archive does not erase products and archived categories cannot receive new products', async () => {
+  const calls = [];
+  const archived = { ...category, archived: true };
+  const ctx = context({ categories: [archived], products: [product] }, calls);
+  await assert.rejects(executeText('/product New Product | Flower | Brand=Brand A | Strain=New', ctx), /Restore this category/);
+  assert.equal(calls.length, 0);
+});
