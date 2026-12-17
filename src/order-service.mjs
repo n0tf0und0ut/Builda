@@ -114,7 +114,7 @@ export class OrderService {
         version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       INSERT INTO builda_application_schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
-      DO $$
+      DO $builda$
       BEGIN
         IF NOT EXISTS (SELECT 1 FROM builda_application_schema_migrations WHERE version=2) THEN
           ALTER TABLE builda_notification_outbox
@@ -128,7 +128,8 @@ export class OrderService {
             WHERE status IN ('pending','retryable');
           INSERT INTO builda_application_schema_migrations(version) VALUES (2);
         END IF;
-      END; $;
+      END;
+      $builda$;
       `);
       await client.query('COMMIT');
     } catch (error) {
