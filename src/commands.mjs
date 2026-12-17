@@ -728,6 +728,8 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
         `Business payables: ${dollars(s.businessPayables)}`,
         `Customer credit liability: ${dollars(s.customerCreditLiability ?? 0)}`,
         `Pending loyalty reward payable: ${dollars(s.loyaltyRewardPayable ?? 0)}`,
+        `Approved loyalty reward value: ${state.rewardValue == null ? 'Not established' : dollars(state.rewardValue)}`,
+        `Earned unpriced loyalty entitlements: ${state.rewardValue == null ? (state.loyaltyEntitlements ?? []).length : 0}`,
         `Business debt: ${dollars(s.businessDebt)}`,
         `Business equity: ${dollars(s.businessEquity)}`,
         `Personal net worth: ${dollars(s.personalWorth)}`,
