@@ -67,9 +67,9 @@ Record activity (use | between fields)
 /pricing Product — prices and revenue capacity by selling unit
 /quote Product | quantity | unit — calculate the configured price
 /newcustomer Name | contact (optional) | note (optional)
-/opening Product | quantity | g or oz | total cost
-/purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier
-/sale Product | quantity | g or oz | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
+/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost
+/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier
+/sale Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
 /orderclose Order-ID — close a multi-line order and award its stamp
 /creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
 /creditadjust Credit-ID | amount | reason — cancel unused customer credit with an audit record
@@ -250,15 +250,15 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       requireFields(1, '/newcustomer Name | contact (optional) | note (optional)');
       return append({ kind: 'customer', date: today, customerId: randomUUID(), name: values[0], contact: values[1] ?? '', note: values[2] ?? '' });
     case 'opening':
-      requireFields(4, '/opening Product | quantity | g or oz | total cost');
+      requireFields(4, '/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost');
       if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit and USD cost.');
       return append({ kind: 'openingStock', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
     case 'purchase':
-      requireFields(7, '/purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier');
+      requireFields(7, '/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier');
       if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit, cost and paid amount.');
       return append({ kind: 'purchase', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
     case 'sale': {
-      requireFields(7, '/sale Product | quantity | g or oz | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
+      requireFields(7, '/sale Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
       if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !(values[3].toLowerCase() === 'auto' || amount(values[3])) ||
           !(values[4].toLowerCase() === 'auto' || amount(values[4])) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
       let saleAmount = values[3];
