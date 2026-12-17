@@ -59,7 +59,8 @@ test('replenishment reports stock coverage and withholds quantity until constrai
   assert.equal(row.currentStockGrams, 850);
   assert.equal(row.recentSoldGrams, 150);
   assert.equal(row.estimatedDaysOfStock, 340);
-  assert.match(row.recommendation, /PLAN REORDER USING RECORDED SALES AND STOCK/);
+  assert.match(row.recommendation, /DO NOT REORDER: current on-hand stock exceeds the last 60 days/);
+  assert.equal(row.stockAccumulating, true);
   assert.equal(row.automaticAction, false);
   assert.ok(row.missingInputs.includes('supplier-specific lead time'));
   assert.match(row.reason,/no universal supplier term is assumed/);
@@ -78,6 +79,21 @@ test('no recent demand does not produce a reorder quantity or a fabricated markd
   assert.equal(replenishmentAssessment(state, '2026-12-01')[0].estimatedDaysOfStock, null);
 });
 
+test('known supplier lead time prevents premature reorder when stock coverage is sufficient', () => {
+  const state = replay([
+    row('account', { name: 'Cash', domain: 'business', amount: '1000' }, 1, '2026-10-01'),
+    row('product', { name: 'Covered Stock' }, 2, '2026-10-01'),
+    row('purchase', { product: 'Covered Stock', quantity: '150', unit: 'g', amount: '150', account: 'Cash', supplier: 'Supplier A' }, 3, '2026-10-01'),
+    row('sale', { product: 'Covered Stock', quantity: '100', unit: 'g', amount: '200', received: '200', method: 'pickup', account: 'Cash' }, 4, '2026-11-20'),
+    row('supplierTerms', { name: 'Supplier A', leadTimeDays: '14', minimumOrderQuantity: '1', minimumOrderUnit: 'unit' }, 5, '2026-11-21'),
+  ], '2026-12-01');
+  const assessment = replenishmentAssessment(state, '2026-12-01')[0];
+  assert.equal(assessment.currentStockGrams, 50);
+  assert.equal(assessment.stockAccumulating, false);
+  assert.equal(assessment.estimatedDaysOfStock, 30);
+  assert.match(assessment.recommendation, /HOLD REORDER/);
+});
+
 test('replenishment includes stockout products with recorded demand', () => {
   const state = replay([
     row('account', { name: 'Cash', domain: 'business', amount: '1000' }, 1, '2026-12-01'),
@@ -90,7 +106,7 @@ test('replenishment includes stockout products with recorded demand', () => {
   assert.equal(assessment.currentStockGrams, 0);
   assert.equal(assessment.recentSoldGrams, 10);
   assert.equal(assessment.estimatedDaysOfStock, 0);
-  assert.match(assessment.recommendation, /PLAN REORDER/);
+  assert.match(assessment.recommendation, /REVIEW REORDER/);
 });
 
 test('archived products and archived categories are excluded from replenishment', () => {
