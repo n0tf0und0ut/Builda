@@ -48,7 +48,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         await api.answerCallback(callback.id,result.duplicate?'Already cancelled.':'Order cancelled. Reserved stock released.');
         if(!result.duplicate) {
           await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
-          await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\\n'+id).catch(()=>{});
+          await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\n'+id).catch(()=>{});
         }
       } else if(data.startsWith('cadd:')){
         const [,productId,unit]=data.split(':');
@@ -79,7 +79,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
           await api.sendMessage(chat.id,'That checkout was already submitted as order '+result.id+'. Use /myorders to check its status.');
         } else {
           await api.sendMessage(chat.id,'Order '+result.id+' submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for '+orders.expiryMinutes+' minutes while the business reviews the order. Use /myorders to check status.');
-          await api.sendMessage(ownerId,'NEW CUSTOMER ORDER\\n'+result.id+'\\nCustomer: '+clean(name)+'\\nTotal: '+dollars(result.totalCents??0),kb([[{text:'Review order',callback_data:'o:'+result.id}]]));
+          await api.sendMessage(ownerId,'NEW CUSTOMER ORDER\n'+result.id+'\nCustomer: '+clean(name)+'\nTotal: '+dollars(result.totalCents??0),kb([[{text:'Review order',callback_data:'o:'+result.id}]]));
         }
       } else if(data.startsWith('cremove:')){
         await orders.remove(ownerId,customerId,data.slice(8),String(update.update_id));
