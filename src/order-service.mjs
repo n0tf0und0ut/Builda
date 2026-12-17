@@ -10,6 +10,7 @@ const TRANSITIONS = {
   ready: new Set(['completed','cancelled']),
 };
 const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0,120);
+const displayQuantity = (value) => { const [whole,fraction='']=String(value).split('.'); const trimmed=fraction.replace(/0+$/,''); return trimmed ? whole+'.'+trimmed : whole; };
 const addDecimal = (a,b) => { const scale=1000000000n; const units=(v)=>{const [w,f='']=String(v).split('.');return BigInt(w)*scale+BigInt(f.padEnd(9,'0'));}; const n=units(a)+units(b), whole=(n/scale).toString(), fraction=(n%scale).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
 
 export class OrderService {
@@ -104,7 +105,7 @@ export class OrderService {
   }
   async cart(ownerId, customerId) {
     const r=await this.pool.query('SELECT product_id,quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 ORDER BY product_id',[String(ownerId),String(customerId)]);
-    return r.rows;
+    return r.rows.map(row=>({...row,quantity:displayQuantity(row.quantity)}));
   }
   async add(ownerId, customerId, productId, quantity, unit, updateKey=randomUUID()) {
     const client=await this.pool.connect();
