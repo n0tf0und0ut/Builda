@@ -72,8 +72,9 @@ test('no recent demand does not produce a reorder quantity or a fabricated markd
     row('purchase', { product: 'Dormant', quantity: '100', unit: 'g', amount: '100', account: 'Cash' }, 3, '2026-10-01'),
   ], '2026-12-01');
   const recommendations = businessRecommendations(state, '2026-12-01');
-  assert.equal(recommendations[0].action, 'REVIEW DISCONTINUATION OR HOLD; PAUSE REORDERING');
-  assert.equal(recommendations[0].priceScenarios.length, 0);
+  const disposition = recommendations.find((item) => item.type === 'stock_disposition');
+  assert.equal(disposition.action, 'REVIEW DISCONTINUATION OR HOLD; PAUSE REORDERING');
+  assert.equal(disposition.priceScenarios.length, 0);
   assert.equal(replenishmentAssessment(state, '2026-12-01')[0].estimatedDaysOfStock, null);
 });
 
