@@ -150,7 +150,7 @@ export class PostgresStore {
 
   async createCatalogCategory(ownerId, value) {
     const owner = String(ownerId);
-    const name = String(value ?? '').normalize('NFKC').trim().replace(/\\s+/g, ' ');
+    const name = String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     if (!name || name.length > 128) throw new BuildaError('Category name must be 1–128 characters.');
     const normalized = name.toLocaleLowerCase('en-US');
     const id = crypto.randomUUID();
@@ -166,8 +166,8 @@ export class PostgresStore {
 
   async renameCatalogCategory(ownerId, oldValue, newValue) {
     const owner = String(ownerId);
-    const oldName = String(oldValue ?? '').normalize('NFKC').trim().replace(/\\s+/g, ' ');
-    const newName = String(newValue ?? '').normalize('NFKC').trim().replace(/\\s+/g, ' ');
+    const oldName = String(oldValue ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const newName = String(newValue ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     if (!oldName || !newName || newName.length > 128) throw new BuildaError('Enter valid old and new category names.');
     const result = await this.pool.query(
       `UPDATE builda_catalog_categories
@@ -182,12 +182,12 @@ export class PostgresStore {
 
   async registerCatalogProduct(ownerId, productValue, categoryValue) {
     const owner = String(ownerId);
-    const productName = String(productValue ?? '').normalize('NFKC').trim().replace(/\\s+/g, ' ');
-    const categoryName = String(categoryValue ?? '').normalize('NFKC').trim().replace(/\\s+/g, ' ');
+    const productName = String(productValue ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const categoryName = String(categoryValue ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     if (!productName || !categoryName) throw new BuildaError('A product and category are required.');
     const { state } = await this.state(owner);
     const canonicalProduct = state.products.find((product) =>
-      product.name.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US') ===
+      product.name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US') ===
       productName.toLocaleLowerCase('en-US'));
     if (!canonicalProduct)
       throw new BuildaError('Create the financial inventory product before adding it to the catalog.');
@@ -216,7 +216,7 @@ export class PostgresStore {
     if (priceCents <= 0) throw new BuildaError('Catalog prices must be greater than zero.');
     const product = await this.pool.query(
       'SELECT id FROM builda_catalog_products WHERE owner_id=$1 AND product_name=$2',
-      [owner, String(productValue ?? '').normalize('NFKC').trim().replace(/\\s+/g, ' ')],
+      [owner, String(productValue ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')],
     );
     if (!product.rowCount) throw new BuildaError('Catalog product not found. Categorize it first.');
     await this.pool.query(
@@ -402,7 +402,7 @@ export class PostgresStore {
           await client.query(
             `INSERT INTO builda_catalog_categories(id, owner_id, name, normalized_name)
              VALUES($1,$2,$3,$4)`,
-            [category.id, owner, category.name, String(category.name).normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US')],
+            [category.id, owner, category.name, String(category.name).normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US')],
           );
         }
         for (const product of catalogSnapshot.products) {
