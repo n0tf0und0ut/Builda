@@ -188,7 +188,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const { state } = await stateResult();
       if (findCategory(state, values[0])) throw new BuildaError('That category already exists.');
       const fields = parseCategoryFields(values[1] ? values[1].split(',') : []);
-      return append({ kind: 'categoryCreate', date: today, categoryId: randomUUID(), name: categoryName, fields });
+      return append({ kind: 'categoryCreate', date: today, categoryId: randomUUID(), name: values[0], fields });
     }
     case 'categories': {
       const { state } = await stateResult();
