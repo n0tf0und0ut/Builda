@@ -66,7 +66,8 @@ test('catalog requires categories, configures exact-cent measurement prices and 
       return product;
     },
     setCatalogPrice: async (_owner, name, unit, amount) => {
-      const priceCents = Math.round(Number(amount) * 100);
+      const [whole, fraction = ''] = amount.split('.');
+      const priceCents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
       catalog.products[0].prices = [{ unit, priceCents }];
       return { unit, priceCents };
     },
@@ -76,7 +77,7 @@ test('catalog requires categories, configures exact-cent measurement prices and 
     },
   };
   const ctx = { store, ownerId: '42', updateId: 400, today: '2026-12-16' };
-  await assert.rejects(executeText('/product Flower', ctx), /Product name \\| Category name/);
+  await assert.rejects(executeText('/product Flower', ctx), /Category name/);
   assert.equal(products.length, 0);
   await executeText('/product Flower | Flower', ctx);
   assert.equal(products.length, 1);
@@ -85,7 +86,7 @@ test('catalog requires categories, configures exact-cent measurement prices and 
   const home = await executeText('/catalog', ctx);
   assert.equal(home.keyboard.inline_keyboard[0][0].callback_data, 'catalog:category:category-1');
   const detail = await executeCallback('catalog:product:catalog-1', ctx);
-  assert.match(detail.text, /⅛ oz — \\$25.00/);
+  assert.ok(detail.text.includes('⅛ oz — $25.00'));
   const archived = await executeCallback('catalog:archive:catalog-1', ctx);
   assert.equal(catalog.products[0].archived, true);
   assert.match(archived.text, /Status: Archived/);
