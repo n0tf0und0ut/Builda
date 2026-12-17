@@ -1,0 +1,210 @@
+import { randomUUID } from 'node:crypto';
+import { ledgerKey, unseal } from '../builda-crypto.mjs';
+import { replay, dayAt, BuildaError } from '../builda-engine.mjs';
+import { quantityInNanograms, quotePrice, gramsStringFromNanograms } from '../builda-catalog.mjs';
+
+const ACTIVE = new Set(['pending','accepted','processing','ready']);
+const TRANSITIONS = {
+  pending: new Set(['accepted','declined','cancelled']),
+  accepted: new Set(['processing','declined','cancelled']),
+  processing: new Set(['ready','declined','cancelled']),
+  ready: new Set(['completed','cancelled']),
+};
+const money = (cents) => '$' + (cents / 100).toFixed(2);
+const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0,120);
+
+export class OrderService {
+  constructor(store) { this.store = store; this.pool = store.pool; this.secret = store.secret; }
+
+  async migrate() {
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS builda_carts (
+        owner_id TEXT NOT NULL, customer_id TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(owner_id,customer_id)
+      );
+      CREATE TABLE IF NOT EXISTS builda_cart_lines (
+        owner_id TEXT NOT NULL, customer_id TEXT NOT NULL, product_id TEXT NOT NULL,
+        quantity NUMERIC(24,9) NOT NULL CHECK(quantity > 0), unit TEXT NOT NULL,
+        PRIMARY KEY(owner_id,customer_id,product_id),
+        FOREIGN KEY(owner_id,customer_id) REFERENCES builda_carts(owner_id,customer_id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS builda_orders (
+        id UUID PRIMARY KEY, owner_id TEXT NOT NULL, customer_id TEXT NOT NULL,
+        customer_name TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN
+          ('pending','accepted','processing','ready','completed','declined','cancelled','expired')),
+        payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK(payment_status IN ('unpaid','partially_paid','paid')),
+        total_cents BIGINT NOT NULL CHECK(total_cents >= 0), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL,
+        idempotency_key TEXT NOT NULL, sale_event_ids UUID[] NOT NULL DEFAULT '{}',
+        UNIQUE(owner_id,customer_id,idempotency_key)
+      );
+      CREATE INDEX IF NOT EXISTS builda_orders_owner_status ON builda_orders(owner_id,status,created_at DESC);
+      CREATE INDEX IF NOT EXISTS builda_orders_customer ON builda_orders(owner_id,customer_id,created_at DESC);
+      CREATE TABLE IF NOT EXISTS builda_order_lines (
+        order_id UUID NOT NULL REFERENCES builda_orders(id) ON DELETE CASCADE,
+        line_no INTEGER NOT NULL, product_id TEXT NOT NULL, product_name TEXT NOT NULL,
+        category_name TEXT NOT NULL, attributes JSONB NOT NULL DEFAULT '{}',
+        quantity NUMERIC(24,9) NOT NULL CHECK(quantity > 0), unit TEXT NOT NULL,
+        quantity_nanograms NUMERIC(30,0) NOT NULL CHECK(quantity_nanograms > 0),
+        unit_price_cents BIGINT NOT NULL CHECK(unit_price_cents >= 0),
+        line_total_cents BIGINT NOT NULL CHECK(line_total_cents >= 0),
+        pricing_snapshot JSONB NOT NULL, PRIMARY KEY(order_id,line_no)
+      );
+      CREATE TABLE IF NOT EXISTS builda_inventory_reservations (
+        owner_id TEXT NOT NULL, order_id UUID NOT NULL REFERENCES builda_orders(id) ON DELETE CASCADE,
+        product_id TEXT NOT NULL, quantity_nanograms NUMERIC(30,0) NOT NULL CHECK(quantity_nanograms > 0),
+        status TEXT NOT NULL CHECK(status IN ('active','consumed','released')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(order_id,product_id)
+      );
+      CREATE INDEX IF NOT EXISTS builda_reservations_active ON builda_inventory_reservations(owner_id,product_id) WHERE status='active';
+      CREATE TABLE IF NOT EXISTS builda_order_actions (
+        owner_id TEXT NOT NULL, update_key TEXT NOT NULL, order_id UUID NOT NULL,
+        action TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(owner_id,update_key)
+      );
+    `);
+  }
+
+  async #lockedState(ownerId, client) {
+    const owner=String(ownerId);
+    await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
+    const head=await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
+    const rows=await this.store.events(owner,client);
+    if(rows.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
+    return replay(rows,dayAt(Date.now()));
+  }
+  async #reserved(ownerId, productId, client) {
+    const r=await client.query("SELECT COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND product_id=$2 AND status='active'",[String(ownerId),productId]);
+    return BigInt(r.rows[0].quantity);
+  }
+  async catalog(ownerId) {
+    const {state}=await this.store.state(ownerId);
+    return state.products.filter(p=>!p.archived).flatMap(p=>{
+      const c=state.categories.find(x=>x.id===p.categoryId);
+      if(!c||c.archived) return [];
+      const available=BigInt(p.weight??0);
+      const pricing=p.pricing??{unitPrices:{}};
+      return Object.entries(pricing.unitPrices??{}).map(([unit,price])=>({
+        id:p.id,name:p.name,category:c.name,attributes:p.attributes??{},unit,price,
+        available:gramsStringFromNanograms(available),maxQuantity:Number(available/BigInt(({g:1000000000,eighth:3500000000,quarter:7000000000,half:14000000000,oz:28000000000,qp:112000000000,hp:224000000000,p:448000000000})[unit]??1))
+      }));
+    });
+  }
+  async cart(ownerId, customerId) {
+    const r=await this.pool.query('SELECT product_id,quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 ORDER BY product_id',[String(ownerId),String(customerId)]);
+    return r.rows;
+  }
+  async add(ownerId, customerId, productId, quantity, unit) {
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const state=await this.#lockedState(ownerId,client);
+      const p=[...state.products.values()].find(x=>x.id===productId&&!x.archived);
+      const category=p&&[...state.categories.values()].find(x=>x.id===p.categoryId&&!x.archived);
+      if(!p||!category) throw new BuildaError('That product is no longer available.');
+      const q=quantityInNanograms(String(quantity),unit), ng=BigInt(q);
+      const reserved=await this.#reserved(ownerId,productId,client);
+      if(ng+reserved>BigInt(p.weight)) throw new BuildaError('That quantity is no longer available.');
+      const existing=await client.query('SELECT quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
+      let total=ng;
+      if(existing.rowCount) {
+        if(existing.rows[0].unit!==unit) throw new BuildaError('Remove this item before changing its unit.');
+        total+=quantityInNanograms(existing.rows[0].quantity,unit) ? BigInt(quantityInNanograms(existing.rows[0].quantity,unit)) : 0n;
+      }
+      if(total+reserved>BigInt(p.weight)) throw new BuildaError('Your cart quantity exceeds current availability.');
+      await client.query('INSERT INTO builda_carts(owner_id,customer_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[String(ownerId),String(customerId)]);
+      await client.query(`INSERT INTO builda_cart_lines(owner_id,customer_id,product_id,quantity,unit) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(owner_id,customer_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity,unit=EXCLUDED.unit`,
+        [String(ownerId),String(customerId),productId,existing.rowCount?String(Number(existing.rows[0].quantity)+Number(quantity)):String(quantity),unit]);
+      await client.query('COMMIT');
+      return this.cart(ownerId,customerId);
+    } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
+  }
+  async remove(ownerId,customerId,productId) {
+    await this.pool.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
+    return this.cart(ownerId,customerId);
+  }
+  async submit(ownerId,customerId,customerName,idempotencyKey) {
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const owner=String(ownerId),customer=String(customerId);
+      const state=await this.#lockedState(owner,client);
+      const prior=await client.query('SELECT id,status,total_cents FROM builda_orders WHERE owner_id=$1 AND customer_id=$2 AND idempotency_key=$3',[owner,customer,idempotencyKey]);
+      if(prior.rowCount){await client.query('COMMIT');return {id:prior.rows[0].id,duplicate:true};}
+      const cart=await client.query('SELECT product_id,quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 ORDER BY product_id FOR UPDATE',[owner,customer]);
+      if(!cart.rowCount) throw new BuildaError('Your cart is empty.');
+      const lines=[];let total=0;
+      for(const line of cart.rows){
+        const p=[...state.products.values()].find(x=>x.id===line.product_id&&!x.archived);
+        const c=p&&[...state.categories.values()].find(x=>x.id===p.categoryId&&!x.archived);
+        if(!p||!c) throw new BuildaError('A product in your cart is no longer published.');
+        const ng=BigInt(quantityInNanograms(line.quantity,line.unit));
+        const reserved=await this.#reserved(owner,p.id,client);
+        if(ng+reserved>BigInt(p.weight)) throw new BuildaError('Stock changed. Your cart was not submitted; review availability.');
+        const quote=quotePrice(p.pricing,line.unit,line.quantity);
+        const lineCents=quote.totalCents;
+        total+=lineCents;
+        lines.push({productId:p.id,name:p.name,category:c.name,attributes:p.attributes??{},quantity:line.quantity,unit:line.unit,nanograms:ng.toString(),unitPriceCents:Math.round(Number(quote.unitPrice)*100),lineTotalCents:lineCents,pricing:{...quote,unitPrices:p.pricing.unitPrices,quantityDiscounts:p.pricing.quantityDiscounts}});
+      }
+      const id=randomUUID();
+      await client.query(`INSERT INTO builda_orders(id,owner_id,customer_id,customer_name,status,total_cents,expires_at,idempotency_key)
+        VALUES($1,$2,$3,$4,'pending',$5,NOW()+INTERVAL '30 minutes',$6)`,
+        [id,owner,customer,safe(customerName)||'Telegram customer',total,idempotencyKey]);
+      for(let i=0;i<lines.length;i++){
+        const x=lines[i];
+        await client.query(`INSERT INTO builda_order_lines(order_id,line_no,product_id,product_name,category_name,attributes,quantity,unit,quantity_nanograms,unit_price_cents,line_total_cents,pricing_snapshot)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [id,i+1,x.productId,x.name,x.category,JSON.stringify(x.attributes),x.quantity,x.unit,x.nanograms,x.unitPriceCents,x.lineTotalCents,JSON.stringify(x.pricing)]);
+        await client.query(`INSERT INTO builda_inventory_reservations(owner_id,order_id,product_id,quantity_nanograms,status) VALUES($1,$2,$3,$4,'active')`,
+          [owner,id,x.productId,x.nanograms]);
+      }
+      await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2',[owner,customer]);
+      await client.query('COMMIT');
+      return {id,duplicate:false,totalCents:total};
+    } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
+  }
+  async list(ownerId, customerId=null) {
+    const args=[String(ownerId)];
+    let where='owner_id=$1';
+    if(customerId!==null){args.push(String(customerId));where+=' AND customer_id=$2';}
+    const r=await this.pool.query(`SELECT id,customer_id,customer_name,status,payment_status,total_cents,created_at,expires_at FROM builda_orders WHERE ${where} ORDER BY created_at DESC LIMIT 30`,args);
+    return r.rows;
+  }
+  async detail(ownerId,id) {
+    const o=await this.pool.query('SELECT * FROM builda_orders WHERE owner_id=$1 AND id=$2',[String(ownerId),id]);
+    if(!o.rowCount) throw new BuildaError('Order not found.');
+    const lines=await this.pool.query('SELECT * FROM builda_order_lines WHERE order_id=$1 ORDER BY line_no',[id]);
+    return {order:o.rows[0],lines:lines.rows};
+  }
+  async transition(ownerId,id,next,updateKey) {
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');
+      await this.#lockedState(ownerId,client);
+      const prior=await client.query('SELECT 1 FROM builda_order_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
+      if(prior.rowCount){await client.query('COMMIT');return {duplicate:true};}
+      const r=await client.query('SELECT status FROM builda_orders WHERE owner_id=$1 AND id=$2 FOR UPDATE',[String(ownerId),id]);
+      if(!r.rowCount) throw new BuildaError('Order not found.');
+      const old=r.rows[0].status;
+      if(!TRANSITIONS[old]?.has(next)) throw new BuildaError('That order status transition is not allowed.');
+      if(next==='declined'||next==='cancelled'){
+        await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[id]);
+      }
+      await client.query('UPDATE builda_orders SET status=$3,updated_at=NOW() WHERE owner_id=$1 AND id=$2',[String(ownerId),id,next]);
+      await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),id,next]);
+      await client.query('COMMIT');return {duplicate:false,status:next};
+    }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  }
+  async expire(ownerId) {
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');
+      await this.#lockedState(ownerId,client);
+      const r=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id",[String(ownerId)]);
+      for(const x of r.rows) await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[x.id]);
+      await client.query('COMMIT');return r.rowCount;
+    }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  }
+}
