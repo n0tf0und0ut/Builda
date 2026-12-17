@@ -75,6 +75,12 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       /require a category and immutable product ID/,
     );
     await assert.rejects(
+      store.append(owner, { kind: 'correct', date: '2026-12-16', target: 'product-1',
+        replacement: { kind: 'product', name: 'Correction bypass' }, reason: 'Missing catalog identity' },
+        { requestKey: 'uncategorized-correction-product' }),
+      /require a category and immutable product ID/,
+    );
+    await assert.rejects(
       store.append(owner, { kind: 'categoryCreate', date: '2026-12-16', categoryId: randomUUID(), name: 'Bad|Category', fields: [] }, { requestKey: 'invalid-category-name' }),
       /cannot contain pipes or line breaks/,
     );
