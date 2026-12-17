@@ -13,7 +13,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
   const orders=new OrderService(store);
   const owner='order-test-'+randomUUID();
   const date=dayAt(Date.now());
-  const categoryId=randomUUID(),productId=randomUUID(),product2Id=randomUUID();
+  const categoryId=randomUUID(),productId=randomUUID(),product2Id=randomUUID(),product3Id=randomUUID();
   try {
     await store.migrate();
     await orders.migrate();
@@ -29,6 +29,25 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const product2Snapshot={productId:product2Id,name:'Trim',categoryId,categoryName:'Flower',attributes:{}};
     await store.append(owner,{kind:'openingStock',date,product:'Trim',productId:product2Id,productSnapshot:product2Snapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'50.00'},{requestKey:'stock-2'});
     await store.append(owner,{kind:'productPricing',date,product:'Trim',pricing:{unitPrices:{g:'10.00'},quantityDiscounts:[]}},{requestKey:'pricing-2'});
+    await store.append(owner,{kind:'product',date,productId:product3Id,categoryId,name:'Concurrent Test',attributes:{}},{requestKey:'product-3'});
+    const product3Snapshot={productId:product3Id,name:'Concurrent Test',categoryId,categoryName:'Flower',attributes:{}};
+    await store.append(owner,{kind:'openingStock',date,product:'Concurrent Test',productId:product3Id,productSnapshot:product3Snapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'50.00'},{requestKey:'stock-3'});
+    await store.append(owner,{kind:'productPricing',date,product:'Concurrent Test',pricing:{unitPrices:{eighth:'70.00'},quantityDiscounts:[]}},{requestKey:'pricing-3'});
+    await orders.add(owner,'race-customer-a',product3Id,'2','eighth','race-add-a');
+    await orders.add(owner,'race-customer-b',product3Id,'2','eighth','race-add-b');
+    const race=await Promise.allSettled([
+      orders.submit(owner,'race-customer-a','Race A','race-submit-a'),
+      orders.submit(owner,'race-customer-b','Race B','race-submit-b'),
+    ]);
+    const raceWinners=race.filter(x=>x.status==='fulfilled');
+    const raceLosers=race.filter(x=>x.status==='rejected');
+    assert.equal(raceWinners.length,1);
+    assert.equal(raceLosers.length,1);
+    assert.match(raceLosers[0].reason.message,/Stock changed/);
+    const raceReservation=await pool.query("SELECT SUM(quantity_nanograms)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND product_id=$2 AND status='active'",[owner,product3Id]);
+    assert.equal(raceReservation.rows[0].quantity,'7000000000');
+    const raceWinnerCustomer=race[0].status==='fulfilled'?'race-customer-a':'race-customer-b';
+    await orders.cancelCustomer(owner,raceWinners[0].value.id,raceWinnerCustomer,'race-cancel');
     await orders.add(owner,'cart-quantity-test',product2Id,'1','g','cart-add-1');
     await orders.add(owner,'cart-quantity-test',product2Id,'1','g','cart-add-2');
     assert.equal((await orders.cart(owner,'cart-quantity-test'))[0].quantity,'2');
