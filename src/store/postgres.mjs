@@ -186,7 +186,10 @@ export class PostgresStore {
     const categoryName = String(categoryValue ?? '').normalize('NFKC').trim().replace(/\\s+/g, ' ');
     if (!productName || !categoryName) throw new BuildaError('A product and category are required.');
     const { state } = await this.state(owner);
-    if (!state.products.some((product) => product.name === productName))
+    const canonicalProduct = state.products.find((product) =>
+      product.name.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US') ===
+      productName.toLocaleLowerCase('en-US'));
+    if (!canonicalProduct)
       throw new BuildaError('Create the financial inventory product before adding it to the catalog.');
     const category = await this.pool.query(
       'SELECT id FROM builda_catalog_categories WHERE owner_id=$1 AND normalized_name=$2',
@@ -200,7 +203,7 @@ export class PostgresStore {
        ON CONFLICT(owner_id, product_name) DO UPDATE
          SET category_id=EXCLUDED.category_id, updated_at=NOW()
        RETURNING id, product_name AS name, category_id AS "categoryId"`,
-      [id, owner, productName, category.rows[0].id],
+      [id, owner, canonicalProduct.name, category.rows[0].id],
     );
     return result.rows[0];
   }
@@ -387,6 +390,14 @@ export class PostgresStore {
       }
       await client.query('UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1', [owner, backup.events.length]);
       if (catalogSnapshot) {
+        const existingCatalog = await client.query(
+          `SELECT
+             (SELECT COUNT(*) FROM builda_catalog_categories WHERE owner_id=$1) AS categories,
+             (SELECT COUNT(*) FROM builda_catalog_products WHERE owner_id=$1) AS products`,
+          [owner],
+        );
+        if (Number(existingCatalog.rows[0].categories) || Number(existingCatalog.rows[0].products))
+          throw new Error('Restore requires an empty product catalog.');
         for (const category of catalogSnapshot.categories) {
           await client.query(
             `INSERT INTO builda_catalog_categories(id, owner_id, name, normalized_name)
