@@ -109,8 +109,8 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
     }
     if(data.startsWith('of:')){
-      await api.answerCallback(callback.id,'Fulfillment must be settled through the existing sale workflow.');
-      await api.sendMessage(callback.message.chat.id,'To complete this order, record each line through the existing /sale command with full settlement. This order remains reserved until an atomic fulfillment workflow is installed.');
+      await api.answerCallback(callback.id);
+      await api.sendMessage(callback.message.chat.id,'To post this order as a fully settled sale, send:\n/orderfulfill '+data.slice(3)+' | Business cash account | pickup\nUse delivery instead of pickup when applicable. This posts each line through the existing sale engine in one database transaction.');
       return true;
     }
   }
@@ -119,6 +119,16 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
     if(command==='/orders'){
       await orders.expire(ownerId);
       await showOwnerOrders(api,message.chat.id,orders,ownerId);return true;
+    }
+    if(command==='/orderfulfill'){
+      const args=message.text.trim().slice('/orderfulfill'.length).trim().split('|').map(x=>x.trim());
+      if(args.length!==3||args.some(x=>!x)) throw new BuildaError('Syntax: /orderfulfill Order-ID | business cash account | pickup or delivery');
+      if(!['pickup','delivery'].includes(args[2].toLowerCase())) throw new BuildaError('Choose pickup or delivery.');
+      const result=await orders.fulfill(ownerId,args[0],{account:args[1],method:args[2].toLowerCase(),requestKey:'fulfill:'+args[0]});
+      const detail=await orders.detail(ownerId,args[0]);
+      await api.sendMessage(message.chat.id,result.duplicate?'This order was already fulfilled.':'Order fulfilled. '+result.sales.length+' sale line(s) recorded and fully settled.');
+      await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.');
+      return true;
     }
   }
   return false;
