@@ -4,7 +4,7 @@ import { loadConfig } from '../src/config.mjs';
 import { executeText } from '../src/commands.mjs';
 import { businessRecommendations, replenishmentAssessment } from '../src/recommendations.mjs';
 import { handleUpdate } from '../src/app.mjs';
-import { replay } from '../builda-engine.mjs';
+import { replay, monthSummary } from '../builda-engine.mjs';
 
 test('configuration rejects missing secrets and malformed owner IDs', () => {
   assert.throws(() => loadConfig({}), /BUILDA_OWNER_TELEGRAM_ID/);
@@ -150,6 +150,14 @@ test('owner notification screen exposes permanent failures and safe retry contro
   const result = await executeText('/notificationretry ' + id, ctx);
   assert.match(result.text, /returned to the retry queue/);
   assert.deepEqual(retried, ['42', id]);
+});
+
+test('monthly profit per hour remains unknown when any sale time is unrecorded', () => {
+  const summary=monthSummary({
+    month:'2026-12',revenue:10000,cogs:2000,expenses:500,assetGain:0,
+    minutes:30,unmeasuredTime:1,
+  });
+  assert.equal(summary.profitPerHour,null);
 });
 
 test('financial summary distinguishes recorded operating profit from business cash flow', async () => {
