@@ -808,11 +808,16 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
           return [r.action, ...r.customers.map((c) => `${safe(c.name)} — ${c.sales} sale(s); revenue ${dollars(c.revenueCents)}; COGS ${dollars(c.cogsCents)}; gross profit ${dollars(c.grossProfitCents)}; outstanding ${dollars(c.outstandingCents)}; repeat interval ${c.averageDaysBetweenPurchases === null ? 'not established' : c.averageDaysBetweenPurchases + ' days'}; contribution ${c.contributionStatus}.`), r.rationale].join('\n');
         }
         const measure = r.inventoryUnit ?? 'g';
-        const scenarios = r.priceScenarios?.length ? '\nPrice comparisons: ' + r.priceScenarios.map((p) => `${p.discountPercent}% off — ${dollars(p.pricePerGramCents)}/${measure}; gross margin ${p.grossMargin === null ? 'not established' : (p.grossMargin * 100).toFixed(1) + '%'}; gross contribution on current stock ${dollars(p.grossContributionAtCurrentStockCents)}`).join(' | ') : '';
+        const scenarios = !r.dispositionComparisons?.length && r.priceScenarios?.length ? '\nPrice comparisons: ' + r.priceScenarios.map((p) => `${p.discountPercent}% off — ${dollars(p.pricePerGramCents)}/${measure}; gross margin ${p.grossMargin === null ? 'not established' : (p.grossMargin * 100).toFixed(1) + '%'}; gross contribution on current stock ${dollars(p.grossContributionAtCurrentStockCents)}`).join(' | ') : '';
+        const dispositionPaths = r.dispositionComparisons?.length ? '\nDisposition paths: ' + r.dispositionComparisons.map((d) => {
+          if (d.disposition === 'hold') return `hold — ${d.status}; estimated clearance ${d.estimatedDaysToClear === null ? 'unknown' : d.estimatedDaysToClear + ' days'}; gross contribution ${d.grossContributionAtCurrentStockCents === null ? 'unknown' : dollars(d.grossContributionAtCurrentStockCents)}`;
+          if (d.disposition === 'controlled_markdown') return 'markdown — ' + d.scenarios.map((p) => `${p.discountPercent}% off: ${dollars(p.pricePerGramCents)}/${measure}, contribution ${dollars(p.grossContributionAtCurrentStockCents)}${p.belowWeightedCost ? ' BELOW WEIGHTED COST; estimated loss ' + dollars(p.lossAtCurrentStockCents) : ''}`).join('; ');
+          return `${d.disposition} — ${d.status}: ${d.rationale}`;
+        }).join(' | ') : '';
         const lots = r.batchAging?.length ? '\nRemaining lots (oldest first): ' + r.batchAging.slice(0,5).map(b=>`${b.ageDays} days old — ${b.remainingQuantity} ${measure}; remaining lot cost ${dollars(b.remainingCostCents)}; supplier ${b.supplier ?? 'unknown'}`).join('; ') + (r.batchCount > 5 ? `; +${r.batchCount - 5} more lot(s)` : '') : '';
         const priceDecision = r.priceDecision ? '\nPrice decision: ' + r.priceDecision : '';
         const missing = r.missingInputs?.length ? '\nMissing inputs: ' + r.missingInputs.join(', ') : '';
-        return [r.action, r.product ? safe(r.product) + ': ' : '', r.rationale, r.priceGuidance ?? '', scenarios, lots, priceDecision, missing].filter(Boolean).join('\n');
+        return [r.action, r.product ? safe(r.product) + ': ' : '', r.rationale, r.priceGuidance ?? '', scenarios, dispositionPaths, lots, priceDecision, missing].filter(Boolean).join('\n');
       });
       const loyalty = rewardReview(state, today);
       if (state.rewardValue !== null)
