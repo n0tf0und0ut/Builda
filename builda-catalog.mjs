@@ -22,8 +22,9 @@ const decimal = (value, maxPlaces = 6) => {
   return { numerator: BigInt(whole + fraction), denominator: 10n ** BigInt(fraction.length) };
 };
 export function quantityInGrams(quantity, unit) {
-  const factorNanograms = RETAIL_UNITS[String(unit ?? '').toLowerCase()];
-  if (!factorNanograms) throw new Error('Choose g, eighth, quarter, half, oz, qp, hp or p.');
+  const unitKey = String(unit ?? '').toLowerCase();
+  if (!Object.hasOwn(RETAIL_UNITS, unitKey)) throw new Error('Choose g, eighth, quarter, half, oz, qp, hp or p.');
+  const factorNanograms = RETAIL_UNITS[unitKey];
   const { numerator, denominator } = decimal(quantity);
   const exactNanograms = numerator * BigInt(factorNanograms);
   if (exactNanograms % denominator !== 0n) throw new Error('That quantity cannot be represented exactly in the inventory unit.');
@@ -97,7 +98,7 @@ export function quotePrice(pricing, unit, quantity) {
   const config = validatePricing(pricing);
   if (!Object.hasOwn(RETAIL_UNITS, unit)) throw new Error('Unsupported selling unit.');
   const { numerator, denominator } = decimal(quantity);
-  if (numerator <= 0n || numerator > 10000n * denominator) throw new Error('Enter a valid sale quantity.');
+  if (numerator <= 0n || numerator > 9000000n * denominator) throw new Error('Enter a valid sale quantity.');
   const count = Number(numerator) / Number(denominator);
   const unitPrice = config.unitPrices[unit];
   if (unitPrice == null) throw new Error('No price is configured for ' + unit + '.');
