@@ -62,11 +62,11 @@ Existing purchase and sale events identify products by name. To avoid rewriting 
 
 Products can be reclassified with `/productedit`. Product archive/restore does not delete stock, cost, purchase history, sales or reports. Existing stock can be sold down after archiving; additional stock requires restoring the product and its category.
 
-Legacy products created before categories existed remain visible as **Legacy / uncategorized**. Their ledger events are not rewritten. The owner can classify them explicitly with `/productedit`. New product creation always requires an active category and all configured required fields.
+Legacy products created before categories existed remain visible as **Legacy / uncategorized**. Their ledger events are not rewritten. The owner can classify them explicitly with `/productedit`. New product creation always requires an active category and all configured required fields. The PostgreSQL write boundary independently rejects new product events without a stable product ID and category ID, including product creation attempted through a correction event.
 
 ## 3. Retail inventory units
 
-The existing accounting engine remains authoritative. Physical inventory is stored as integer nanograms and money as integer USD cents. New retail quantities are converted to grams before inventory events enter the engine.
+The existing accounting engine remains authoritative. No new relational product tables or schema migration are required: category, product metadata and price changes are immutable events in the existing encrypted ledger. The generic PostgreSQL append transaction validates and persists them, and replay reconstructs catalog state after restart or restore. Physical inventory is stored as integer nanograms and money as integer USD cents. New retail quantities are converted to grams before inventory events enter the engine.
 
 | Unit | Retail weight |
 |---|---:|
@@ -94,7 +94,7 @@ Supported commands:
 - `/quote Product | quantity | unit` — preview the effective price.
 - `/sale ... | auto | auto ...` — use the configured price and calculate cash received after any customer credit.
 
-A manual sale amount remains supported. Automatic quotes record a pricing snapshot on the sale event, including unit, quantity, unit price and applied discount. A future price change never changes a historical sale.
+A manual sale amount remains supported. Automatic quotes record a pricing snapshot on the sale event, including unit, quantity, unit price and applied discount. A future price change never changes a historical sale. Quotes are bounded by the accounting engine's maximum supported transaction amount so a displayed quote cannot exceed the amount the ledger can record.
 
 ## 5. Quantity discounts
 
@@ -152,7 +152,7 @@ A single blended revenue estimate is not reported without an explicit sales mix.
 /sale Blue Dream | 2 | oz | auto | auto | pickup | Business Cash
 ```
 
-The existing inline-keyboard Telegram interface remains the only user interface. No Mini App, website dashboard, second database or separate inventory service is introduced.
+The existing inline-keyboard Telegram interface remains the only user interface. Category and product lists have next/previous navigation; selecting a category opens its details and products, and selecting a product opens its stock, cost, sales, prices and projected revenue. Pricing and quote screens link back to the selected product. No Mini App, website dashboard, second database or separate inventory service is introduced.
 
 ## 8. Accounting and replay invariants
 
