@@ -17,7 +17,11 @@ export class OrderService {
   constructor(store,{expiryMinutes=30}={}) { this.store = store; this.pool = store.pool; this.secret = store.secret; if(!Number.isInteger(expiryMinutes)||expiryMinutes<5||expiryMinutes>1440) throw new TypeError('Order expiry must be 5–1440 minutes.'); this.expiryMinutes=expiryMinutes; }
 
   async migrate() {
-    await this.pool.query(`
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(746271, 1)');
+      await client.query(`
       CREATE TABLE IF NOT EXISTS builda_carts (
         owner_id TEXT NOT NULL, customer_id TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY(owner_id,customer_id)
@@ -69,7 +73,14 @@ export class OrderService {
         action TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY(owner_id,update_key)
       );
-    `);
+      `);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async #lockedState(ownerId, client) {
