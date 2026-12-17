@@ -118,7 +118,7 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     const bytes=await readFile(backupPath);
     await writeFile(truncated,bytes.subarray(0,Math.max(1,bytes.length-8)));
     await assert.rejects(
-      restoreDatabaseBackup({databaseUrl:databaseUrl('builda_backup_other_'+suffix),backupPath:truncated,backupKey,ledgerKey}),
+      restoreDatabaseBackup({databaseUrl:databaseUrl('builda_backup_other_'+suffix),backupPath:truncated,manifestPath,backupKey,ledgerKey}),
       /checksum mismatch/,
     );
   } finally {
