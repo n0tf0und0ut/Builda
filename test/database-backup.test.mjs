@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
@@ -89,6 +89,16 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
       restoreDatabaseBackup({databaseUrl:targetUrl,backupPath,manifestPath:incompatiblePath,backupKey,ledgerKey}),
       /schema migration versions are unsupported/,
     );
+    const interruptedPath=path.join(directory,'interrupted.dump.enc');
+    const unavailableUrl=new URL(sourceUrl);
+    unavailableUrl.pathname='/missing_builda_database_'+suffix;
+    await assert.rejects(createDatabaseBackup({
+      databaseUrl:unavailableUrl.toString(),outputPath:interruptedPath,backupKey,ledgerKey
+    }));
+    await assert.rejects(access(interruptedPath));
+    assert.equal((await readdir(directory)).some(name=>name.startsWith('.builda-backup-')),false,
+      'failed backup setup must clean its temporary workspace');
+
     await sourcePool.end();
     sourcePool=null;
 
