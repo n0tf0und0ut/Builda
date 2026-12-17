@@ -50,14 +50,19 @@ export class TelegramApi {
     if (!response.ok) throw new Error('Unable to download backup file.');
     return response.text();
   }
-  setCommands() {
-    return this.call('setMyCommands', { commands: [
-      { command: 'menu', description: 'Open Builda menu' },
-      { command: 'shop', description: 'Browse available products' },
+  async setCommands(ownerId) {
+    const customerCommands = [
+      { command: 'start', description: 'Open the customer menu' },
+      { command: 'shop', description: 'Browse product categories' },
       { command: 'cart', description: 'Review your cart' },
       { command: 'myorders', description: 'Check your orders' },
       { command: 'cancelorder', description: 'Cancel an active order' },
-      { command: 'orders', description: 'Owner order inbox' },
+      { command: 'help', description: 'Ordering help' },
+    ];
+    const ownerCommands = [
+      ...customerCommands,
+      { command: 'menu', description: 'Open Builda owner menu' },
+      { command: 'orders', description: 'Customer order inbox' },
       { command: 'orderfulfill', description: 'Record settled order fulfillment' },
       { command: 'report', description: 'Financial summary' },
       { command: 'stock', description: 'Inventory on hand' },
@@ -85,7 +90,9 @@ export class TelegramApi {
       { command: 'orderclose', description: 'Close a multi-line order' },
       { command: 'history', description: 'Recent ledger entries' },
       { command: 'backup', description: 'Encrypted ledger backup' },
-      { command: 'help', description: 'Command reference' },
-    ] });
+      { command: 'restore', description: 'Restore encrypted ledger backup' },
+    ];
+    await this.call('setMyCommands', { commands: customerCommands, scope: { type: 'default' } });
+    await this.call('setMyCommands', { commands: ownerCommands, scope: { type: 'chat', chat_id: ownerId } });
   }
 }
