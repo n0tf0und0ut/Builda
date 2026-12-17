@@ -1,6 +1,6 @@
 # Business Quality Assessment
 
-## Purpose
+## Implementation status\n\nThis document defines requirements, not proof of implementation. Compare the current code against [Business Quality Implementation Status](BUSINESS-QUALITY-IMPLEMENTATION-STATUS.md) before claiming any capability is complete.\n\n## Purpose
 
 Builda evaluates the quality and durability of the business that produces its financial results. It is not merely a bookkeeping, inventory, or reporting tool.
 
