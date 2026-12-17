@@ -111,7 +111,7 @@ export function quotePrice(pricing, unit, quantity) {
   const config = validatePricing(pricing);
   if (!Object.hasOwn(RETAIL_UNITS, unit)) throw new Error('Unsupported selling unit.');
   const { numerator, denominator } = decimal(quantity);
-  if (numerator <= 0n || numerator > 9000000n * denominator) throw new Error('Enter a valid sale quantity.');
+  if (numerator <= 0n || numerator > 9007199n * denominator) throw new Error('Enter a valid sale quantity.');
   const count = Number(numerator) / Number(denominator);
   const unitPrice = config.unitPrices[unit];
   if (unitPrice == null) throw new Error('No price is configured for ' + unit + '.');
