@@ -197,3 +197,15 @@ test('generated commands preserve punctuation in actual catalog names', async ()
   const fields = await executeCallback('categoryfieldshelp ' + namedCategory.id, ctx);
   assert.match(fields.text, /\/categoryfields Flower & Botanicals \| Field 1/);
 });
+
+test('catalog display preserves punctuation while neutralizing control characters', async () => {
+  const namedCategory = { ...category, name: 'Flower & Botanicals' };
+  const namedProduct = { ...product, name: 'R&D Blue Dream', categoryId: namedCategory.id,
+    attributes: { Brand: 'Brand A', Strain: 'Blue Dream <Mint>' } };
+  const ctx = context({ categories: [namedCategory], products: [namedProduct] });
+  const categoryScreen = await executeCallback('categoryview ' + namedCategory.id, ctx);
+  assert.match(categoryScreen.text, /CATEGORY: Flower & Botanicals/);
+  const productScreen = await executeCallback('productview ' + namedProduct.id, ctx);
+  assert.match(productScreen.text, /PRODUCT: R&D Blue Dream/);
+  assert.match(productScreen.text, /Strain: Blue Dream <Mint>/);
+});
