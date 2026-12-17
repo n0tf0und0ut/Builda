@@ -22,14 +22,15 @@ Do not point Cloudflare at the production database until a staging deployment an
 ## Configure Cloudflare
 
 1. In Neon, create a dedicated database role for Hyperdrive. In Connection Details, select the intended branch/database/role, choose the psql connection string, and turn connection pooling off. Create a Hyperdrive configuration in Cloudflare using that direct Neon connection string. Copy its Hyperdrive ID.
-2. Replace `REPLACE_WITH_HYPERDRIVE_ID` in `wrangler.toml` with that ID.
-3. Connect this repository to Cloudflare Workers Builds, or deploy with Wrangler from a local checkout.
-4. Set the Worker secrets:
+2. Before deploying the Worker, open the Neon SQL Editor for the staging database and run the complete contents of `migrations/001_initial.sql` once. This is a one-time schema setup; do not run migrations from webhook requests.
+3. Replace `REPLACE_WITH_HYPERDRIVE_ID` in `wrangler.toml` with that ID.
+4. Connect this repository to Cloudflare Workers Builds, or deploy with Wrangler from a local checkout.
+5. Set the Worker secrets:
    - `TELEGRAM_BOT_TOKEN`
    - `BUILDA_OWNER_TELEGRAM_ID`
    - `BUILDA_LEDGER_KEY` (64 hexadecimal characters; preserve the existing key if migrating an existing ledger)
    - `TELEGRAM_WEBHOOK_SECRET` (1–256 characters using letters, digits, underscore or hyphen)
-5. Deploy the Worker. Each authenticated webhook request applies the idempotent PostgreSQL schema migration before processing the update. Hyperdrive manages the underlying connection pool; the Worker opens and closes one short-lived driver pool per invocation.
+6. Deploy the Worker. The webhook handler does not execute schema migrations. Hyperdrive manages the underlying connection pool; the Worker opens and closes one short-lived driver pool per invocation.
 
 Never commit secrets or paste them into GitHub issues, pull requests, or chat. Keep `BUILDA_LEDGER_KEY` backed up separately: losing it makes encrypted ledger events unreadable.
 

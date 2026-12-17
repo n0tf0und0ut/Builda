@@ -47,6 +47,11 @@ test('Worker rejects unconfigured webhook and malformed updates', async () => {
   assert.equal(invalid.status, 400);
 });
 
+test('Worker does not run schema migrations on webhook requests', async () => {
+  const source = await readFile(new URL('../src/worker.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /store\\.migrate\\(/);
+});
+
 test('Worker PostgreSQL migration matches the canonical production migration', async () => {
   let executed;
   const pool = { connect: async () => ({}), query: async (sql) => { executed = sql; return { rows: [] }; } };
