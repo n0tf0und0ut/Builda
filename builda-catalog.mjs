@@ -56,9 +56,13 @@ export function validateProductAttributes(fields, attributes = {}) {
   if (!attributes || typeof attributes !== 'object' || Array.isArray(attributes)) throw new Error('Product attributes must be an object.');
   const allowed = new Map((fields ?? []).map((field) => [normalized(field.name), field]));
   const result = {};
+  const seen = new Set();
   for (const [key, value] of Object.entries(attributes)) {
-    const field = allowed.get(normalized(key));
+    const normalizedKey = normalized(key);
+    const field = allowed.get(normalizedKey);
     if (!field) throw new Error('Unknown product field: ' + key + '. Configure it on the category first.');
+    if (seen.has(normalizedKey)) throw new Error('Product field was supplied more than once: ' + field.name + '.');
+    seen.add(normalizedKey);
     const text = String(value ?? '').trim();
     if (text.length > 120) throw new Error('Product field values must be 120 characters or fewer.');
     if (text) result[field.name] = text;
