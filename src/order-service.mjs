@@ -202,6 +202,7 @@ export class OrderService {
       await client.query('COMMIT');return {duplicate:false,status:next};
     }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
   }
+  async fulfill(ownerId,orderId,details) { return this.store.fulfillOrder(ownerId,orderId,details); }
   async expire(ownerId) {
     const client=await this.pool.connect();
     try{
