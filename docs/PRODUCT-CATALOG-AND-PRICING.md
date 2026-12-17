@@ -40,11 +40,11 @@ This preserves the approved flat-category decision while allowing category-speci
 Rules:
 - Every newly created product must belong to exactly one active category.
 - A category can define up to 12 unique fields.
-- Fields are required by default. Add a trailing `?` to make a field optional (for example `Brand, Strain, Flavor?`).
+- Fields are required by default. Add a trailing `?` to make a field optional (for example `Brand, Strain, Flavor?`). Field names cannot contain the command separators `|`, `,` or `=`.
 - Category names are unique after Unicode, case and whitespace normalization.
 - Category IDs are stable; renaming does not detach products.
 - Categories can be renamed, have their fields changed, archived and restored.
-- Archiving a category preserves its products and product classifications. Archived categories cannot receive new products until restored.
+- Archiving a category preserves its products and product classifications. Archived categories cannot receive new product assignments until restored. Existing active products retain their category and remain available for normal inventory and sales operations.
 - Categories are archived, not destructively deleted.
 
 ## 2. Products and legacy compatibility
@@ -60,13 +60,13 @@ A product has:
 
 Existing purchase and sale events identify products by name. To avoid rewriting history or changing the accounting engine's interpretation, product names remain immutable in this release. Product edits change classification and attributes, not the historical identity used by transactions.
 
-Products can be reclassified with `/productedit`. Product archive/restore does not delete stock, cost, purchase history, sales or reports. Existing stock can be sold down after archiving; additional stock requires restoring the product and its category.
+Products can be reclassified with `/productedit`. Product archive/restore does not delete stock, cost, purchase history, sales or reports. Existing stock can be sold down after product archiving; additional stock requires restoring the product. Archiving a category alone does not freeze existing active products.
 
 Legacy products created before categories existed remain visible as **Legacy / uncategorized**. Their ledger events are not rewritten. The owner can classify them explicitly with `/productedit`. New product creation always requires an active category and all configured required fields. The PostgreSQL write boundary independently rejects new product events without a stable product ID and category ID, including product creation attempted through a correction event.
 
 ## 3. Retail inventory units
 
-The existing accounting engine remains authoritative. No new relational product tables or schema migration are required: category, product metadata and price changes are immutable events in the existing encrypted ledger. The generic PostgreSQL append transaction validates and persists them, and replay reconstructs catalog state after restart or restore. Physical inventory is stored as integer nanograms and money as integer USD cents. New retail quantities are converted to grams before inventory events enter the engine.
+The existing accounting engine remains authoritative. No new relational product tables or schema migration are required: category, product metadata and price changes are immutable events in the existing encrypted ledger. The generic PostgreSQL append transaction validates and persists them, and replay reconstructs catalog state after restart or restore. Physical inventory is stored as integer nanograms and money as integer USD cents. New retail quantities are converted to grams before inventory events enter the engine. Quantities retain up to nanogram precision where the selected unit can be represented exactly; unrepresentable fractional nanograms are rejected rather than rounded.
 
 | Unit | Retail weight |
 |---|---:|
@@ -122,7 +122,7 @@ Inventory views show:
 
 Projected revenue is displayed as separate package-size scenarios. For example, the same 112g stock might be sold as 112 grams, 32 eighths, four retail ounces or one QP. These are alternatives and must never be added together.
 
-A single blended revenue estimate is not reported without an explicit sales mix. Replenishment recommendations exclude archived products and products assigned to archived categories, but include previously sold active products at zero stock so a stockout does not disappear from the replenishment view. Projected revenue is gross sales potential, not profit, cash received or recorded revenue. Unsold residual stock and costs are not silently converted into revenue.
+A single blended revenue estimate is not reported without an explicit sales mix. Replenishment recommendations exclude archived products and products assigned to archived categories, but include previously sold active products at zero stock so a stockout does not disappear from the replenishment view. Projected revenue is gross sales potential, not profit, cash received or recorded revenue. Projection totals are calculated as aggregate sell-through scenarios and are not restricted by the maximum size of a single sale; each individual quote remains subject to the ledger transaction ceiling. Unsold residual stock and costs are not silently converted into revenue.
 
 ## 7. Telegram commands
 
@@ -177,7 +177,7 @@ The existing inline-keyboard Telegram interface remains the only user interface.
 - Quote calculation and automatic sale price snapshots.
 - Projected revenue alternatives do not double-count stock.
 - Category/product metadata changes do not alter accounting totals.
-- Archived product/category stock-add restrictions and sale-down behavior.
+- Archived product stock-add restrictions, category archive behavior and sale-down behavior.
 - Telegram owner-only runtime behavior, idempotency and existing regression suite.
 - PostgreSQL integration and encrypted backup/restore.
 
