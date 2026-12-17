@@ -18,6 +18,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await store.migrate();
     await orders.migrate();
     await store.append(owner,{kind:'account',date,name:'Business Cash',domain:'business',amount:'1000.00'},{requestKey:'account'});
+    await store.append(owner,{kind:'customer',date,customerId:'telegram:customer-101',name:'Customer One',contact:'',note:''},{requestKey:'customer-one'});
+    const customerCredit=await store.append(owner,{kind:'creditIssue',date,customer:'Customer One',customerId:'telegram:customer-101',creditType:'goodwill',amount:'20.00',reason:'integration test'},{requestKey:'credit-one'});
     await store.append(owner,{kind:'categoryCreate',date,categoryId,name:'Flower',fields:[]},{requestKey:'category'});
     await store.append(owner,{kind:'product',date,productId,categoryId,name:'Flower',attributes:{}},{requestKey:'product'});
     const productSnapshot={productId,name:'Flower',categoryId,categoryName:'Flower',attributes:{}};
@@ -63,7 +65,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await orders.transition(owner,submitted.id,'accepted','accept-101');
     await orders.transition(owner,submitted.id,'processing','processing-101');
     await orders.transition(owner,submitted.id,'ready','ready-101');
-    const fulfilled=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',cashReceived:'60.00',requestKey:'fulfill-101'});
+    const fulfilled=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',cashReceived:'40.00',creditId:customerCredit.id,creditApplied:'20.00',requestKey:'fulfill-101'});
     assert.equal(fulfilled.duplicate,false);
     assert.equal(fulfilled.sales.length,1);
     const duplicateFulfillment=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
