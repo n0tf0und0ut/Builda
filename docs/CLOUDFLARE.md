@@ -55,6 +55,7 @@ Also call `setMyCommands` with the command list in `src/telegram.mjs`. The Worke
 - Requests to `/telegram` without the correct Telegram secret header receive HTTP 401.
 - Invalid JSON/update IDs are rejected.
 - A valid owner update is processed; non-owner and non-private chats remain rejected by the shared handler.
+- Customer catalog, cart, checkout reservations, customer-scoped order history, cancellation confirmation, owner order transitions, expiry release, and settled fulfillment work through the same `OrderService` as the polling runtime.
 - Duplicate Telegram updates do not create duplicate ledger events.
 - Credit issuance, adjustments, mixed cash/credit settlement, order stamps, reward review/approval/redemption and correction exceptions behave identically to the polling deployment.
 - A full PostgreSQL backup is restored into a separate staging database and checked for ledger, cart, order, reservation and idempotency-table integrity. Separately, the encrypted `/backup` + `/restore` ledger-only path is tested against an empty ledger; it does not restore operational order tables. Compare ledger revision, stock, active reservations, order states and financial report totals.
