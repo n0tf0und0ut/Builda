@@ -113,7 +113,6 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     },{requestKey:'backup-sale-'+index});
     await store.append(owner,{kind:'creditIssue',date,customer:'Backup Customer',customerId:'telegram:900001',
       creditType:'goodwill',amount:'20.00',reason:'Backup recovery fixture'},{requestKey:'backup-credit'});
-    await store.append(owner,{kind:'rewardValueApproved',date,amount:'5.00',note:'Backup recovery fixture'},{requestKey:'backup-reward-value'});
     await sourcePool.query(`INSERT INTO builda_notification_outbox
       (id,owner_id,notification_key,order_id,recipient_id,recipient_role,kind,payload,status)
       VALUES($1,$2,$3,$4,'900001','customer','test',$5::jsonb,'pending')`,
@@ -125,7 +124,7 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     assert.equal(backup.owners,1);
     assert.ok(backup.tableCounts.builda_orders>=1);
     assert.equal(before.state.summary.customerCreditLiability,2000);
-    assert.equal(before.state.summary.loyaltyRewardPayable,500);
+    assert.equal(before.state.summary.loyaltyRewardPayable,null,'unapproved reward value remains unknown');
     assert.equal(before.state.customers[0].creditBalance,2000);
     assert.equal(before.state.customers[0].rewardsEarned,1);
     const manifestPath=backupPath+'.manifest.json';
@@ -163,7 +162,7 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     assert.equal(after.state.products[0].weight,before.state.products[0].weight);
     assert.equal(after.state.summary.businessCash,before.state.summary.businessCash);
     assert.equal(after.state.summary.customerCreditLiability,2000);
-    assert.equal(after.state.summary.loyaltyRewardPayable,500);
+    assert.equal(after.state.summary.loyaltyRewardPayable,null,'unapproved reward value remains unknown after restore');
     assert.equal(after.state.customers[0].creditBalance,2000);
     assert.equal(after.state.customers[0].rewardsEarned,1);
     const orderRows=await targetPool.query('SELECT status FROM builda_orders WHERE owner_id=$1',[owner]);
