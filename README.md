@@ -40,6 +40,10 @@ Key decisions:
 - The fixed reward amount must be approved before activation using observed business economics, expenses, debt, reserves, existing liabilities, and impact on the $2,400 / $3,000 / $3,500 financial milestones.
 - Profitability may determine the program-wide reward amount before launch, never an individual customer's entitlement.
 
+## Product catalog
+
+The approved product catalog, customizable category hierarchy, weight-based inventory units, configurable pricing, quantity discounts and projected-revenue requirements are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). This is a target specification; do not interpret it as a claim that those capabilities are already implemented.
+
 ## Product boundaries
 
 - Telegram private chat is the only user interface.
