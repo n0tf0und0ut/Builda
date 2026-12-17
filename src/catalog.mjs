@@ -126,7 +126,7 @@ export function uncategorizedScreen(products) {
   const keyboard = [];
   for (let i = 0; i < products.length; i += 2) {
     keyboard.push(products.slice(i, i + 2).map((product) => ({
-      text: product.name,
+      text: safe(product.name).slice(0, 64),
       callback_data: 'catalog:legacy:' + i,
     })));
   }
