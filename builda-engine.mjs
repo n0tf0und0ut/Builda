@@ -41,15 +41,15 @@ const hourly = (profit, minutes) =>
     : null;
 export function weight(value, unit) {
   check(
-    typeof value === 'string' && /^\d{1,6}(\.\d{1,6})?$/.test(value),
-    'Enter weight with up to six decimal places.',
+    typeof value === 'string' && /^\d{1,6}(\.\d{1,9})?$/.test(value),
+    'Enter weight with up to nine decimal places.',
   );
   check(unit === 'g' || unit === 'oz', 'Choose grams or ounces.');
   const [a, b = ''] = value.split('.');
-  const millionths = BigInt(a) * 1000000n + BigInt(b.padEnd(6, '0'));
-  const n = rounded(millionths * (unit === 'g' ? 1000000000n : 28349523125n), 1000000n);
+  const nanograms = BigInt(a) * 1000000000n + BigInt(b.padEnd(9, '0'));
+  const n = unit === 'g' ? nanograms : rounded(nanograms * 28349523125n, 1000000000n);
   check(n > 0 && Number.isSafeInteger(n), 'Weight outside supported range.');
-  return n;
+  return Number(n);
 }
 export const validDate = (x) =>
   typeof x === 'string' &&
