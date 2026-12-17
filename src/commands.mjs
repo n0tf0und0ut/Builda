@@ -63,7 +63,7 @@ export const mainMenu = { inline_keyboard: menu };
 export const commandHelp = `BUILDA — PRIVATE OWNER MENU
 
 Quick views
-/orders — customer order inbox and fulfillment\n/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | optional credit ID | optional credit applied — record fully settled fulfillment\n/report — cash, inventory, debt, receivables, payables and equity
+/orders — customer order inbox and fulfillment\n/orderhistory — review prior customer orders\n/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | optional credit ID | optional credit applied — record fully settled fulfillment\n/report — cash, inventory, debt, receivables, payables and equity
 /stock — inventory and current carrying cost
 /recommend — business-owner recommendations
 /replenish — replenishment assessment and missing inputs
