@@ -1,20 +1,22 @@
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
 import { dayAt } from '../builda-engine.mjs';
+import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from './order-telegram.mjs';
 
 const ownerMessage = 'This bot is private and restricted to its configured owner.';
 const helpError = 'That action could not be verified. Check /history before retrying a financial entry.';
 
-export async function handleUpdate(update, { api, store, ownerId }) {
+export async function handleUpdate(update, { api, store, orders, ownerId }) {
   const message = update.message;
   const callback = update.callback_query;
   const actor = message?.from ?? callback?.from;
   const chat = message?.chat ?? callback?.message?.chat;
   if (!actor || !chat) return;
-  if (chat.type !== 'private' || String(actor.id) !== String(ownerId) || String(chat.id) !== String(ownerId)) {
-    if (callback) await api.answerCallback(callback.id, 'Private owner access only.').catch(() => {});
-    else if (chat.type === 'private') await api.sendMessage(chat.id, ownerMessage).catch(() => {});
+  if (chat.type !== 'private' || String(chat.id) !== String(actor.id)) return;
+  if (String(actor.id) !== String(ownerId)) {
+    await handleCustomerOrderUpdate(update, { api, orders, ownerId });
     return;
   }
+  if (await handleOwnerOrderUpdate(update, { api, orders, ownerId })) return;
 
   if (callback) {
     try {
@@ -84,7 +86,7 @@ function waitForRetry(ms, signal) {
   });
 }
 
-export async function runBot({ api, store, ownerId, signal }) {
+export async function runBot({ api, store, orders, ownerId, signal }) {
   await api.call('deleteWebhook', { drop_pending_updates: false });
   await api.setCommands();
   let offset = 0;
@@ -100,7 +102,7 @@ export async function runBot({ api, store, ownerId, signal }) {
       if (signal?.aborted) break;
       offset = Math.max(offset, update.update_id + 1);
       try {
-        await handleUpdate(update, { api, store, ownerId });
+        await handleUpdate(update, { api, store, orders, ownerId });
       } catch {
         // Never log message bodies, ledger data, tokens, or owner identifiers.
       }
