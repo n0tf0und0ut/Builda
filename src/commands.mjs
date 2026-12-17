@@ -362,8 +362,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!product) throw new BuildaError('Product not found.');
       const isPrice = command === 'pricehelp';
       return { text: (isPrice ? 'SET A UNIT PRICE\n' : 'SET A QUANTITY DISCOUNT\n') +
-        (isPrice ? '/price ' + safe(product.name) + ' | unit | amount\nUnits: g, eighth, quarter, half, oz, qp, hp, p. Use off to disable a unit.' :
-          '/discount ' + safe(product.name) + ' | package unit | minimum quantity | percent\nDiscounts apply to one package unit and do not stack.'),
+        (isPrice ? '/price ' + product.name + ' | unit | amount\nUnits: g, eighth, quarter, half, oz, qp, hp, p. Use off to disable a unit.' :
+          '/discount ' + product.name + ' | package unit | minimum quantity | percent\nDiscounts apply to one package unit and do not stack.'),
         keyboard: { inline_keyboard: [[{ text: 'Back to pricing', callback_data: 'productpricing ' + product.id }]] } };
     }
     case 'price': {
