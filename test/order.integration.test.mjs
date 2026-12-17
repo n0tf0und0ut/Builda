@@ -5,7 +5,7 @@ import { createPool, PostgresStore } from '../src/store/postgres.mjs';
 import { OrderService } from '../src/order-service.mjs';
 import { dayAt } from '../builda-engine.mjs';
 
-const enabled=Boolean(process.env.TEST_DATABASE_URL);\nconst finalSalePricingSnapshot=(detail,productId)=>detail.lines.find(x=>x.product_id===productId)?.pricing_snapshot??null;
+const enabled=Boolean(process.env.TEST_DATABASE_URL);
 
 test('customer orders reserve stock atomically and fulfill through the existing sale ledger', {skip:!enabled}, async()=>{
   const pool=await createPool(process.env.TEST_DATABASE_URL);
@@ -81,8 +81,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(detail.order.payment_status,'paid');
     assert.equal(detail.lines[0].pricing_snapshot.unitPrice,'10.00');
     assert.equal(detail.lines[0].pricing_snapshot.totalCents,6000);
-    assert.equal(finalSalePricingSnapshot(detail,productId),null);
     const final=await store.state(owner,date);
+    assert.equal(final.state.sales.find(s=>s.productId===productId).pricingSnapshot,null);
     assert.equal(final.state.products.find(p=>p.id===productId).weight,4_000_000_000);
     assert.equal(final.state.products.find(p=>p.id===product2Id).weight,4_000_000_000);
     assert.equal(final.state.sales.length,2);
