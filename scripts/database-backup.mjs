@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { access, link, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
@@ -67,6 +67,46 @@ async function run(program,args,env) {
       .replace(/(password\s*[=:]\s*)[^\s]+/gi,'$1[redacted]').slice(0,500);
     throw new Error(program+' failed (exit '+code+'). '+(safeDetail||'Check PostgreSQL client compatibility and database connectivity.'));
   }
+}
+async function runStreamingProcess(program,args,env,{input,output,key,iv,authTag}={}) {
+  const child=spawn(program,args,{env,stdio:[input?'pipe':'ignore',output?'pipe':'ignore','pipe']});
+  let stderr='';
+  child.stderr.on('data',chunk=>{if(stderr.length<2048) stderr+=chunk.toString();});
+  const exited=new Promise((resolve,reject)=>{
+    child.once('error',reject);
+    child.once('close',code=>resolve(code));
+  });
+  try {
+    if(output) {
+      const nonce=randomBytes(12);
+      const cipher=createCipheriv('aes-256-gcm',key,nonce);
+      cipher.setAAD(AAD);
+      await pipeline(child.stdout,cipher,createWriteStream(output,{flags:'wx',mode:0o600}));
+      const code=await exited;
+      if(code!==0) throw new Error(program+' failed (exit '+code+'). '+safeProcessError(stderr));
+      return {iv:nonce.toString('hex'),authTag:cipher.getAuthTag().toString('hex')};
+    }
+    if(!/^[a-f0-9]{24}$/i.test(iv??'')||!/^[a-f0-9]{32}$/i.test(authTag??''))
+      throw new Error('Backup encryption metadata is invalid.');
+    const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(iv,'hex'));
+    decipher.setAAD(AAD);
+    decipher.setAuthTag(Buffer.from(authTag,'hex'));
+    await pipeline(createReadStream(input),decipher,child.stdin);
+    const code=await exited;
+    if(code!==0) throw new Error(program+' failed (exit '+code+'). '+safeProcessError(stderr));
+    return true;
+  } catch(error) {
+    child.kill('SIGTERM');
+    await exited.catch(()=>{});
+    if(output) await unlink(output).catch(()=>{});
+    throw error;
+  }
+}
+function safeProcessError(stderr) {
+  const firstError=String(stderr??'').split('\n').find(line=>/error:|fatal:/i.test(line))??'';
+  const safeDetail=firstError.replace(/postgres(?:ql)?:\/\/[^\s]+/gi,'[redacted connection]')
+    .replace(/(password\s*[=:]\s*)[^\s]+/gi,'$1[redacted]').slice(0,500);
+  return safeDetail||'Check PostgreSQL client compatibility and database connectivity.';
 }
 async function hashFile(file) {
   const hash=createHash('sha256');
@@ -232,7 +272,6 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
   const manifestPath=absolute+'.manifest.json';
   try { await access(manifestPath); throw new Error('Backup manifest already exists; refusing to overwrite it.'); } catch(error) { if(error.code!=='ENOENT') throw error; }
   const temporary=await mkdtemp(path.join(directory,'.builda-backup-'));
-  const dumpPath=path.join(temporary,'database.dump');
   const encryptedPath=path.join(temporary,'database.dump.enc');
   const pool=await createPool(databaseUrl);
   let client;
@@ -247,19 +286,18 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const snapshot=(await client.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
     const {args,env}=connectionArgs(databaseUrl);
-    await run(pgDump,[...args,'--format=custom','--no-owner','--no-acl','--lock-wait-timeout=30s','--snapshot='+snapshot,'--file='+dumpPath],env);
+    const encryption=await runStreamingProcess(pgDump,[...args,'--format=custom','--no-owner','--no-acl','--lock-wait-timeout=30s','--snapshot='+snapshot],env,{output:encryptedPath,key:backupKey});
     const asOfDate=dayAt(Date.now());
     const store=new PostgresStore(pool,ledgerKey);
     const snapshotData=await captureSnapshot(client,store,asOfDate);
     await client.query('COMMIT');
-    const dumpStat=await stat(dumpPath);
-    if(dumpStat.size===0) throw new Error('PostgreSQL produced an empty backup archive.');
-    const encryption=await encryptFile(dumpPath,encryptedPath,backupKey);
+    const encryptedStat=await stat(encryptedPath);
+    if(encryptedStat.size===0) throw new Error('PostgreSQL produced an empty backup archive.');
     const manifest={
       format:FORMAT,formatVersion:FORMAT_VERSION,createdAt:new Date().toISOString(),
       asOfDate,sourceDatabaseFingerprint:databaseFingerprint(databaseUrl),
       postgresMajor:major,pgDumpVersion,
-      encryptedFile:path.basename(absolute),encryptedBytes:(await stat(encryptedPath)).size,
+      encryptedFile:path.basename(absolute),encryptedBytes:encryptedStat.size,
       ciphertextSha256:await hashFile(encryptedPath),encryption,
       ...snapshotData,
     };
@@ -298,8 +336,6 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
   if(await hashFile(backupPath)!==manifest.ciphertextSha256)
     throw new Error('Backup integrity check failed: encrypted archive checksum mismatch.');
   const pool=await createPool(databaseUrl);
-  const temporary=await mkdtemp(path.join(tmpdir(),'builda-restore-'));
-  const dumpPath=path.join(temporary,'database.dump');
   try {
     await ensureEmptyDatabase(pool);
     const major=await serverMajor(pool);
@@ -309,10 +345,13 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     const pgRestoreVersion=(await run(pgRestore,['--version'],process.env)).stdout.trim();
     if(clientMajor(pgRestoreVersion)!==major)
       throw new Error('pg_restore major version must match PostgreSQL '+major+'. Install the matching PostgreSQL client package.');
-    await decryptFile(backupPath,dumpPath,backupKey,manifest.encryption?.iv,manifest.encryption?.authTag);
     const {args,env}=connectionArgs(databaseUrl);
-    await run(pgRestore,['--list',dumpPath],env);
-    await run(pgRestore,[...args,'--exit-on-error','--single-transaction','--no-owner','--no-acl',dumpPath],env);
+    await runStreamingProcess(pgRestore,['--list','-'],env,{
+      input:backupPath,key:backupKey,iv:manifest.encryption?.iv,authTag:manifest.encryption?.authTag
+    });
+    await runStreamingProcess(pgRestore,[...args,'--exit-on-error','--single-transaction','--no-owner','--no-acl','-'],env,{
+      input:backupPath,key:backupKey,iv:manifest.encryption?.iv,authTag:manifest.encryption?.authTag
+    });
     const store=new PostgresStore(pool,ledgerKey);
     const client=await pool.connect();
     try {
@@ -331,7 +370,6 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     throw error;
   } finally {
     await pool.end();
-    await rm(temporary,{recursive:true,force:true});
   }
 }
 export { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, databaseFingerprint, captureSnapshot, manifestMac };
