@@ -61,7 +61,12 @@ Quick views
 Record activity (use | between fields)
 /account Name | business or personal | opening balance
 /categoryadd Category name | Field 1, Field 2 (optional)
+/catalog — Products & categories menu
 /categories — manage flat, customizable product categories
+/categoryrename Existing category | New name
+/categoryfields Category | Field 1, Field 2 (use ? for optional fields)
+/categoryarchive Category
+/categoryrestore Category
 /product Product name | Category name | Field=Value | Field=Value
 /products — active and archived products
 /productedit Product name | Category name | Field=Value | Field=Value
@@ -74,7 +79,7 @@ Record activity (use | between fields)
 /newcustomer Name | contact (optional) | note (optional)
 /opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost
 /purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier
-/sale Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
+/sale Product | quantity | unit | amount or auto | cash received or auto | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
 /orderclose Order-ID — close a multi-line order and award its stamp
 /creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
 /creditadjust Credit-ID | amount | reason — cancel unused customer credit with an audit record
