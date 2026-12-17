@@ -408,4 +408,12 @@ export class OrderService {
     return result.rows;
   }
 
+  async retryFailedNotification(ownerId,id) {
+    const result=await this.pool.query(`UPDATE builda_notification_outbox
+      SET status='pending',attempts=0,max_attempts=8,next_attempt_at=NOW(),
+          lease_until=NULL,failure_code=NULL,updated_at=NOW()
+      WHERE owner_id=$1 AND id=$2 AND status='failed' RETURNING id`,[String(ownerId),id]);
+    return result.rowCount===1;
+  }
+
 }
