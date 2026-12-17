@@ -200,3 +200,24 @@ test('package projections remain valid at the accounting engine safe-integer inv
   });
   assert.equal(rows[0].capacity, 9_007_199);
 });
+
+test('aggregate revenue projections are not constrained by a single-sale ceiling', () => {
+  const projection = projectedRevenueByUnit({
+    weight: 999_999_000_000_000,
+    pricing: { unitPrices: { g: '9999999.99' }, quantityDiscounts: [] },
+  });
+  assert.equal(projection[0].capacity, 999999);
+  assert.ok(projection[0].revenueCents > 99_999_999_999);
+  assert.equal(projection[0].revenue, '9999989990000.01');
+});
+
+test('legacy product classification cannot create a normalized duplicate identity', () => {
+  const rows = [
+    row('product', { name: 'Blue Dream' }, 1),
+    row('product', { name: 'blue dream' }, 2),
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: [] }, 3),
+  ];
+  assert.throws(() => replay([...rows, row('productUpdate', {
+    product: 'blue dream', categoryId: 'flower', attributes: {},
+  }, 4)], date), /normalized name already exists/);
+});
