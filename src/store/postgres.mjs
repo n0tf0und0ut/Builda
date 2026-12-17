@@ -211,7 +211,7 @@ export class PostgresStore {
     }
   }
 
-  async fulfillOrder(ownerId, orderId, { account, method, creditId = '', creditApplied = '0', requestKey = 'fulfill:' + orderId } = {}) {
+  async fulfillOrder(ownerId, orderId, { account, method, cashReceived, creditId = '', creditApplied = '0', requestKey = 'fulfill:' + orderId } = {}) {
     if (!account || !['pickup','delivery'].includes(method)) throw new BuildaError('Choose a business cash account and pickup or delivery.');
     const owner=String(ownerId), client=await this.pool.connect();
     try {
@@ -231,8 +231,9 @@ export class PostgresStore {
       if(reservationMap.size!==lines.rowCount || lines.rows.some(line=>reservationMap.get(line.product_id)!==BigInt(line.quantity_nanograms)))
         throw new BuildaError('The order reservation does not match its immutable line quantities. Fulfillment was stopped.');
       const creditCents=cents(String(creditApplied));
+      const cashCents=cents(String(cashReceived));
       const totalCents=Number(order.total_cents);
-      if(!Number.isSafeInteger(totalCents)||creditCents>totalCents) throw new BuildaError('Credit applied exceeds the order total.');
+      if(!Number.isSafeInteger(totalCents)||creditCents>totalCents||cashCents+creditCents!==totalCents) throw new BuildaError('Cash received plus customer credit must equal the full order total.');
       if(creditCents>0&&!creditId) throw new BuildaError('A customer credit ID is required when applying credit.');
       if(creditId&&creditCents<=0) throw new BuildaError('Enter a positive credit amount when supplying a credit ID.');
       let creditRemaining=creditCents;
