@@ -1,6 +1,6 @@
 import { quantityInNanograms, inventoryUnitsAvailable, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
 import { randomUUID } from 'node:crypto';
-import { dayAt, BuildaError } from '../builda-engine.mjs';
+import { dayAt, BuildaError, simulate } from '../builda-engine.mjs';
 import { businessRecommendations, replenishmentAssessment } from './recommendations.mjs';
 import { rewardReview } from '../builda-loyalty.mjs';
 
@@ -102,6 +102,7 @@ Review business performance, customer credit, and loyalty activity. Choose an ac
       [{ text: 'Financial summary', callback_data: 'report' }],
       [{ text: 'Customer credits', callback_data: 'creditbalance' }, { text: 'Loyalty', callback_data: 'loyalty' }],
       [{ text: 'Reward review', callback_data: 'rewardreview' }],
+      [{ text: 'Cash scenarios', callback_data: 'simulate' }],
     ],
   },
   helpsystem: {
@@ -792,6 +793,42 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
         pending.length ? 'Pending entitlement IDs: ' + pending.slice(0, 15).map((e) => e.id).join(', ') : 'No pending reward entitlements.',
         unacknowledged.length ? 'Correction exceptions requiring owner review: ' + unacknowledged.slice(0, 15).map((e) => e.entitlementId).join(', ') : 'No correction-related loyalty exceptions.',
       ].join('\n'), keyboard: mainMenu };
+    }
+    case 'simulate': {
+      if (!raw.trim()) return {
+        text: 'CASH SCENARIO INPUT\\nUse: /simulate months | monthly surplus | debt repayment | reinvestment | reserve allocation | personal draw | monthly cash shock | one-time cash shock\\nAll money values are USD. The scenario is read-only and does not post transactions.',
+        keyboard: mainMenu,
+      };
+      const values = parse(raw);
+      if (values.length !== 8 || !/^\\d+$/.test(values[0]))
+        throw new BuildaError('Syntax: /simulate months | monthly surplus | repayment | reinvestment | reserves | personal income | monthly shock | one-time shock');
+      const { state } = await stateResult();
+      const result = simulate(state, {
+        months: Number(values[0]), monthlySurplus: values[1], repayment: values[2],
+        reinvestment: values[3], reserves: values[4], personalIncome: values[5],
+        monthlyShock: values[6], oneTimeShock: values[7],
+      });
+      return { text: [
+        'CASH RESILIENCE SCENARIOS',
+        'Assumptions are owner-supplied; this is not a forecast.',
+        'Horizon: ' + result.assumptions.months + ' months',
+        'Monthly surplus: ' + dollars(result.assumptions.monthlySurplus),
+        'Debt repayment: ' + dollars(result.assumptions.repayment),
+        'Reinvestment: ' + dollars(result.assumptions.reinvestment),
+        'Reserve allocation: ' + dollars(result.assumptions.reserves),
+        'Personal draw: ' + dollars(result.assumptions.personalIncome),
+        'Monthly cash shock: ' + dollars(result.assumptions.monthlyShock),
+        'One-time cash shock: ' + dollars(result.assumptions.oneTimeShock),
+        ...result.scenarios.map((scenario) => scenario.name + ' ending unallocated cash: ' + dollars(scenario.endingUnallocatedCash)),
+        'Stress ending unallocated cash: ' + dollars(result.stress.endingUnallocatedCash),
+        'First shortfall month: ' + (result.stress.firstShortfallMonth === null ? 'None within the selected horizon' : result.stress.firstShortfallMonth),
+        'Business reserve floor breached: ' + (result.stress.reserveFloorBreached ? 'Yes' : 'No'),
+        'Retain all ending cash: ' + dollars(result.alternatives.retainAllEndingCash),
+        'Selected allocation ending cash: ' + dollars(result.alternatives.selectedEndingCash),
+        'Cash committed: ' + dollars(result.alternatives.cashCommitted),
+        'Personal cash after draw: ' + dollars(result.alternatives.personalCashAfterDraw),
+        result.note,
+      ].join('\\n'), keyboard: mainMenu };
     }
     case 'rewardreview': {
       const { state } = await stateResult();
