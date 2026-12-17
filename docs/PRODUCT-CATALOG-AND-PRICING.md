@@ -122,7 +122,7 @@ Inventory views show:
 
 Projected revenue is displayed as separate package-size scenarios. For example, the same 112g stock might be sold as 112 grams, 32 eighths, four retail ounces or one QP. These are alternatives and must never be added together.
 
-A single blended revenue estimate is not reported without an explicit sales mix. Projected revenue is gross sales potential, not profit, cash received or recorded revenue. Unsold residual stock and costs are not silently converted into revenue.
+A single blended revenue estimate is not reported without an explicit sales mix. Replenishment recommendations exclude archived products and products assigned to archived categories, but include previously sold active products at zero stock so a stockout does not disappear from the replenishment view. Projected revenue is gross sales potential, not profit, cash received or recorded revenue. Unsold residual stock and costs are not silently converted into revenue.
 
 ## 7. Telegram commands
 
