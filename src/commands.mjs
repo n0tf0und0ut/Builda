@@ -278,7 +278,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit, cost and paid amount.');
       return append({ kind: 'purchase', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
     case 'sale': {
-      requireFields(7, '/sale Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
+      requireFields(7, '/sale Product | quantity | unit | amount or auto | cash received or auto | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
       if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !(values[3].toLowerCase() === 'auto' || amount(values[3])) ||
           !(values[4].toLowerCase() === 'auto' || amount(values[4])) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
       let saleAmount = values[3];
