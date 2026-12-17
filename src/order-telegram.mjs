@@ -140,6 +140,11 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
   }
   return false;
 }
+async function showOwnerHistory(api,chatId,orders,ownerId){
+  const rows=await orders.list(ownerId);
+  const buttons=rows.map(x=>[{text:clean(x.customer_name)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
+  await api.sendMessage(chatId,rows.length?'ORDER HISTORY\nSelect an order to inspect its saved lines and payment status.':'No orders have been recorded.',kb([...buttons,[{text:'Back to inbox',callback_data:'orders'}]]));
+}
 async function showOwnerOrders(api,chatId,orders,ownerId){
   await orders.expire(ownerId);
   const rows=await orders.list(ownerId);
