@@ -157,5 +157,5 @@ async function showOwnerOrders(api,chatId,orders,ownerId){
   const rows=await orders.list(ownerId);
   const active=rows.filter(x=>['pending','accepted','processing','ready'].includes(x.status));
   const buttons=active.slice(0,30).map(x=>[{text:x.customer_name+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
-  await api.sendMessage(chatId,active.length?'ORDER INBOX\n'+active.length+' active order(s). Select one to review.':'No active orders.',kb([...buttons,[{text:'Refresh',callback_data:'orders'}]]));
+  await api.sendMessage(chatId,active.length?'ORDER INBOX\n'+active.length+' active order(s). Select one to review.':'No active orders.',kb([...buttons,[{text:'Refresh',callback_data:'orders'},{text:'Order history',callback_data:'orderhistory'}]]));
 }
