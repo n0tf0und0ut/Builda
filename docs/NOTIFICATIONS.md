@@ -8,7 +8,8 @@ The outbox is shared by the Node.js polling runtime and the Cloudflare webhook r
 
 ## States and retries
 
-- `pending`: eligible when `next_attempt_at` is due.
+- `pending`: newly enqueued or manually requeued; eligible when `next_attempt_at` is due.
+- `retryable`: a transient delivery failure is waiting for its bounded backoff to elapse.
 - `sending`: claimed by one worker with a time-limited lease.
 - `delivered`: Telegram accepted the send request and the outbox acknowledgement was stored.
 - `failed`: retry limit reached or Telegram returned a permanent client error.
