@@ -95,6 +95,10 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       await api.answerCallback(callback.id);
       await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
     }
+    if(data==='orderhistory'){
+      await api.answerCallback(callback.id);
+      await showOwnerHistory(api,callback.message.chat.id,orders,ownerId);return true;
+    }
     if(data.startsWith('o:')){
       const id=data.slice(2),detail=await orders.detail(ownerId,id),o=detail.order;
       const text='ORDER '+o.id+'\nCustomer: '+clean(o.customer_name)+'\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n'+detail.lines.map(x=>x.product_name+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
@@ -126,6 +130,9 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
     if(command==='/orders'){
       await orders.expire(ownerId);
       await showOwnerOrders(api,message.chat.id,orders,ownerId);return true;
+    }
+    if(command==='/orderhistory'){
+      await showOwnerHistory(api,message.chat.id,orders,ownerId);return true;
     }
     if(command==='/orderfulfill'){
       const args=message.text.trim().slice('/orderfulfill'.length).trim().split('|').map(x=>x.trim());
