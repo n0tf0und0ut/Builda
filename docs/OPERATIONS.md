@@ -24,11 +24,11 @@ npm test
 npm start
 ```
 
-Set `PGSSLMODE=disable` only for a trusted private PostgreSQL connection that does not use TLS. Leave it unset for TLS-verified connections. EthioDeploy's managed PostgreSQL is private-network accessible; follow [the EthioDeploy deployment guide](ETHIODEPLOY.md) and only disable TLS when using its internal connection string.
+For local development and the legacy polling worker, `DATABASE_URL` is a PostgreSQL connection string. For the Cloudflare runtime, the Worker connects through the `HYPERDRIVE` binding configured in `wrangler.toml`; do not also set a second direct database URL in Worker variables. Leave PostgreSQL TLS verification enabled unless a trusted private host explicitly requires otherwise. The current preferred deployment is [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md); [EthioDeploy](ETHIODEPLOY.md) documents the legacy polling path.
 
 ## Telegram behavior
 
-The application uses long polling and removes any configured webhook on startup. Do not run a second bot process. A PostgreSQL advisory lock prevents two Builda workers from polling simultaneously. The process handles SIGINT/SIGTERM and releases the lock on shutdown.
+The legacy polling runtime uses long polling and removes any configured webhook on startup. The Cloudflare runtime uses Telegram webhooks. These transports are mutually exclusive for a bot token: never run polling while the webhook is configured. A PostgreSQL advisory lock prevents two polling workers from running simultaneously; the Cloudflare webhook handler uses request idempotency and PostgreSQL transaction locks.
 
 Only a private chat whose sender and chat ID both match `BUILDA_OWNER_TELEGRAM_ID` is accepted. Do not add group support.
 
@@ -51,6 +51,17 @@ Do not deploy until:
 
 A green unit test suite is not a substitute for staging acceptance.
 
-## EthioDeploy
+## Preferred production runtime
 
-Builda is a Telegram long-polling process and must run as a Background Worker, not an HTTP Web Service. The repository start command is `npm start`; the worker runs the idempotent PostgreSQL migration before acquiring its single-poller advisory lock. Follow [EthioDeploy production deployment](ETHIODEPLOY.md) for project setup, environment variables, isolated staging, backup/restore and acceptance tests. Production deployment is not complete until the owner has created the project, entered secrets and passed the live acceptance sequence.
+Use [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md) for the webhook deployment. The Cloudflare runtime uses the existing PostgreSQL event ledger through Hyperdrive and does not use D1. Configure the `HYPERDRIVE` binding and Worker secrets in Cloudflare; the repository cannot provision accounts or enter secrets. The [EthioDeploy Background Worker](ETHIODEPLOY.md) remains a legacy polling option and must not run concurrently with the webhook runtime.
+
+## Recovery procedure
+
+1. Export the encrypted application ledger with `/backup` and store the resulting JSON outside the production database. Keep the matching `BUILDA_LEDGER_KEY` in a separate encrypted recovery escrow. The export is not recoverable without that exact key.
+2. Use the database provider's PostgreSQL backup or point-in-time recovery for infrastructure recovery. For a logical copy, use `pg_dump` against the Neon direct connection string and restore with `pg_restore` into a new, empty staging database; do not overwrite the production ledger.
+3. Deploy the same application revision and the exact existing ledger key against the empty staging database. Use `/restore` to import the encrypted ledger export. The restore validates owner binding, authenticated event bodies, contiguous sequence and full ledger replay before committing.
+4. Compare ledger revision, stock quantities, cash, receivables, inventory cost and key financial report totals against the source. Exercise a new append and a `/backup` export in staging.
+5. Record the backup timestamp, source database branch, application commit, ledger revision and key-escrow location in the recovery record. Do not put the key itself in that record.
+6. Only after staging recovery passes should an operator point the runtime at the recovered database. Confirm the webhook/polling transport, single-runtime rule and owner identity before accepting updates.
+
+Provider backup retention and point-in-time recovery availability depend on the selected Neon plan and configuration; verify those settings in the Neon console. A provider snapshot does not replace the encrypted application export, and the encrypted export does not replace database-level recovery.
