@@ -105,7 +105,7 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       const result=await orders.transition(ownerId,id,next,String(update.update_id));
       await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+next);
       const detail=await orders.detail(ownerId,id);
-      await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.'+(['declined','cancelled'].includes(next)?' The inventory reservation has been released.':''));
+      await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.'+(['declined','cancelled'].includes(next)?' The inventory reservation has been released.':'')).catch(()=>{});
       await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
     }
     if(data.startsWith('of:')){
@@ -127,7 +127,7 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       const result=await orders.fulfill(ownerId,args[0],{account:args[1],method:args[2].toLowerCase(),requestKey:'fulfill:'+args[0]});
       const detail=await orders.detail(ownerId,args[0]);
       await api.sendMessage(message.chat.id,result.duplicate?'This order was already fulfilled.':'Order fulfilled. '+result.sales.length+' sale line(s) recorded and fully settled.');
-      await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.');
+      await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.').catch(()=>{});
       return true;
     }
   }
