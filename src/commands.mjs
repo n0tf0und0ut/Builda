@@ -99,8 +99,8 @@ Record activity (use | between fields)
 /pricing Product — prices and revenue capacity by selling unit
 /quote Product | quantity | unit — calculate the configured price
 /newcustomer Name | contact (optional) | note (optional)
-/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost
-/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier
+/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp, p or unit | total cost
+/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp, p or unit | total cost | amount paid | business account | supplier
 /sale Product | quantity | unit | amount or auto | cash received or auto | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
 /orderclose Order-ID — close a multi-line order and award its stamp
 /creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
@@ -370,7 +370,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const projections = projectedRevenueByUnit(product).map((row) => row.capacity + ' × ' + unitLabel(row.unit) + ': $' + row.revenue).join('\n');
       const fields = Object.entries(product.attributes ?? {}).map(([key, value]) => key + ': ' + safe(value)).join('\n') || 'None';
       const prices = Object.entries(product.pricing?.unitPrices ?? {}).map(([unit, price]) => unit + ': $' + price).join(' · ') || 'Not configured';
-      const equivalents = inventoryUnitsAvailable(product.weight).map((row) => row.quantity + ' ' + unitLabel(row.unit)).join(', ') || 'None';
+      const equivalents = inventoryUnitsAvailable(product.weight, product.inventoryUnit ?? 'g').map((row) => row.quantity + ' ' + unitLabel(row.unit)).join(', ') || 'None';
       return { text: 'PRODUCT: ' + safe(product.name) + '\nStatus: ' + (product.active === false ? 'Archived' : 'Active') +
         '\nCategory: ' + safe(category?.name ?? 'Legacy / uncategorized') + '\nAttributes:\n' + fields +
         '\nOn hand: ' + grams(product.weight) + '\nPackage equivalents (alternatives): ' + equivalents + '\nInventory cost: ' + dollars(product.cost) +
@@ -541,7 +541,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       requireFields(1, '/newcustomer Name | contact (optional) | note (optional)');
       return append({ kind: 'customer', date: today, customerId: randomUUID(), name: values[0], contact: values[1] ?? '', note: values[2] ?? '' });
     case 'opening':
-      requireFields(4, '/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost');
+      requireFields(4, '/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp, p or unit | total cost');
       if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit or unit count, and USD cost.');
       {
         const { state } = await stateResult();
@@ -552,7 +552,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
           unit: ledgerUnit(values[2].toLowerCase()), enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
       }
     case 'purchase':
-      requireFields(7, '/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp or p | total cost | amount paid | business account | supplier');
+      requireFields(7, '/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp, p or unit | total cost | amount paid | business account | supplier');
       if (!qty(values[1]) || !Object.hasOwn(RETAIL_UNITS, values[2].toLowerCase()) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit or unit count, cost and paid amount.');
       {
         const { state } = await stateResult();
@@ -807,9 +807,12 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         if (r.type === 'customer_economics') {
           return [r.action, ...r.customers.map((c) => `${safe(c.name)} — ${c.sales} sale(s); revenue ${dollars(c.revenueCents)}; COGS ${dollars(c.cogsCents)}; gross profit ${dollars(c.grossProfitCents)}; outstanding ${dollars(c.outstandingCents)}; repeat interval ${c.averageDaysBetweenPurchases === null ? 'not established' : c.averageDaysBetweenPurchases + ' days'}; contribution ${c.contributionStatus}.`), r.rationale].join('\n');
         }
-        const scenarios = r.priceScenarios?.length ? '\nPrice comparisons: ' + r.priceScenarios.map((p) => `${p.discountPercent}% off — ${dollars(p.pricePerGramCents)}/g; gross margin ${p.grossMargin === null ? 'not established' : (p.grossMargin * 100).toFixed(1) + '%'}; gross contribution on current stock ${dollars(p.grossContributionAtCurrentStockCents)}`).join(' | ') : '';
+        const measure = r.inventoryUnit ?? 'g';
+        const scenarios = r.priceScenarios?.length ? '\nPrice comparisons: ' + r.priceScenarios.map((p) => `${p.discountPercent}% off — ${dollars(p.pricePerGramCents)}/${measure}; gross margin ${p.grossMargin === null ? 'not established' : (p.grossMargin * 100).toFixed(1) + '%'}; gross contribution on current stock ${dollars(p.grossContributionAtCurrentStockCents)}`).join(' | ') : '';
+        const lots = r.batchAging?.length ? '\nRemaining lots (oldest first): ' + r.batchAging.slice(0,5).map(b=>`${b.ageDays} days old — ${b.remainingQuantity} ${measure}; supplier ${b.supplier ?? 'unknown'}`).join('; ') : '';
+        const priceDecision = r.priceDecision ? '\nPrice decision: ' + r.priceDecision : '';
         const missing = r.missingInputs?.length ? '\nMissing inputs: ' + r.missingInputs.join(', ') : '';
-        return [r.action, r.product ? safe(r.product) + ': ' : '', r.rationale, r.priceGuidance ?? '', scenarios, missing].filter(Boolean).join('\n');
+        return [r.action, r.product ? safe(r.product) + ': ' : '', r.rationale, r.priceGuidance ?? '', scenarios, lots, priceDecision, missing].filter(Boolean).join('\n');
       });
       const loyalty = rewardReview(state, today);
       if (state.rewardValue !== null)
@@ -821,7 +824,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'replenish': {
       const { state } = await stateResult();
       const rows = replenishmentAssessment(state, today);
-      return { text: rows.length ? 'REPLENISHMENT ASSESSMENT\n' + rows.map((r) => `${safe(r.product)} — ${r.currentStockGrams} g on hand\n60-day sales: ${r.recentSoldGrams} g total; ${r.recentDailySalesGrams === null ? 'daily pace not established' : r.recentDailySalesGrams + ' g/day'}\nEstimated stock coverage: ${r.estimatedDaysOfStock === null ? 'not established' : r.estimatedDaysOfStock + ' days'}\n${r.recommendation}\nWhy: ${r.reason}\nMissing: ${r.missingInputs.join(', ')}.`).join('\n\n') : 'No inventory records to assess.', keyboard: mainMenu };
+      return { text: rows.length ? 'REPLENISHMENT ASSESSMENT\n' + rows.map((r) => `${safe(r.product)} — ${r.currentStock} ${r.unit} on hand\n60-day sales: ${r.recentSold} ${r.unit} total; ${r.recentDailySales === null ? 'daily pace not established' : r.recentDailySales + ' ' + r.unit + '/day'}\nEstimated stock coverage: ${r.estimatedDaysOfStock === null ? 'not established' : r.estimatedDaysOfStock + ' days'}\nSupplier: ${r.supplier ?? 'not established'}; lead time: ${r.leadTimeDays === null ? 'unknown' : r.leadTimeDays + ' days'}; MOQ: ${r.minimumOrder ?? 'unknown'}\n${r.recommendation}\nWhy: ${r.reason}\nMissing: ${r.missingInputs.join(', ')}.`).join('\n\n') : 'No inventory records to assess.', keyboard: mainMenu };
     }
     case 'history': {
       const { rows } = await stateResult();
