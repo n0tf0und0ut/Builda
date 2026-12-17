@@ -267,7 +267,7 @@ export class PostgresStore {
         const event=validateNewEvent({
           kind:'sale',date:today,product:currentProduct.name,productId:line.product_id,productSnapshot,
           quantity:grams,unit:'g',enteredQuantity:String(line.quantity),enteredUnit:line.unit,
-          amount,received,pricingSnapshot:line.pricing_snapshot,settled:true,method,account,
+          amount,received,settled:true,method,account,
           customer:order.customer_name,customerId,creditId:lineCredit>0?creditId:'',creditApplied:(lineCredit/100).toFixed(2),orderId:String(order.id),closeOrder:i===lines.rows.length-1,
         },id);
         const row={seq:++seq,id,created,event};
