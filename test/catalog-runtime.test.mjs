@@ -19,7 +19,7 @@ const product = { id: 'product-1', name: 'Blue Dream', categoryId: category.id,
   attributes: { Brand: 'Brand A', Strain: 'Blue Dream' }, active: true,
   pricing: { unitPrices: { g: '10.00', eighth: '30.00', oz: '180.00' },
     quantityDiscounts: [{ unit: 'oz', minQuantity: 2, percent: 10 }] },
-  weight: 112_000_000_000, cost: 10000 };
+  weight: 112_000_000_000, cost: 10000, sold: 0, revenue: 0, cogs: 0, bought: 112_000_000_000, lastSale: null };
 
 test('category creation writes a stable, customizable flat category event', async () => {
   const calls = [];
