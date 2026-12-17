@@ -4,7 +4,7 @@
 
 - Node.js 22+ long-polling Telegram bot.
 - PostgreSQL is the sole durable production ledger.
-- Telegram private chat is the only user interface. There is no website, dashboard, webhook, or Mini App.
+- Telegram private chat is the only user interface. The runtime may use a Telegram webhook on Cloudflare Workers or the legacy long-polling worker; there is no website, dashboard, or Mini App.
 - One active polling process is enforced with a PostgreSQL advisory lock.
 - The bot accepts only the configured Telegram user ID in a private chat.
 
@@ -62,7 +62,7 @@ The fixed reward value is a one-time owner-approved configuration. Both the Tele
 
 ## Known boundaries
 
-- No bank feeds, payment processing, automatic purchasing, settlement, checkout, or customer-facing product recommendations.
+- No bank feeds, external payment processing, automatic supplier purchasing, or customer-facing product recommendations. Customer checkout, order reservations, and owner-controlled fulfillment are recorded through the existing ledger; the owner must record full settlement before fulfillment.
 - No external supplier lead-time or minimum-order feed. Replenishment quantities remain unavailable until those constraints are explicitly recorded.
 - A 30-day stock age triggers a private disposition evaluation, not an alert or automatic markdown.
 - A markdown price is never fabricated. The engine reports historic realized price and weighted cost per gram and calculates a break-even floor when the data supports it.
