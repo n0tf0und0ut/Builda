@@ -352,7 +352,7 @@ export class OrderService {
       const claimed=await client.query(`WITH due AS (
           SELECT id FROM builda_notification_outbox
           WHERE owner_id=$1 AND status='pending' AND next_attempt_at<=NOW()
-          ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT $2
+          ORDER BY created_at,id LIMIT $2 FOR UPDATE SKIP LOCKED
         )
         UPDATE builda_notification_outbox AS n
         SET status='sending',attempts=n.attempts+1,
