@@ -33,7 +33,7 @@ function cents(value) {
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
 function validateCatalogLabel(value, kind) {
-  if (typeof value !== 'string' || !value.trim() || value.length > 100 || /[|\\u0000-\\u001F\\u007F]/.test(value))
+  if (typeof value !== 'string' || !value.trim() || value.length > 100 || /[|\u0000-\u001F\u007F]/.test(value))
     throw new BuildaError(kind + ' must be 1–100 characters and cannot contain pipes or line breaks.');
 }
 function validateNewEvent(input, eventId) {
