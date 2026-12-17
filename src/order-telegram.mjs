@@ -101,9 +101,10 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
     } else if(command==='/cancelorder'){
       const id=text.slice(command.length).trim();
       if(!id) throw new BuildaError('Syntax: /cancelorder Order-ID');
-      await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
-      await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
-      await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\n'+id).catch(()=>{});
+      await api.sendMessage(chat.id,'Confirm cancellation of order '+id+'? This will release its reserved inventory.',kb([
+        [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
+        [{text:'Keep order',callback_data:'corder:'+id}],
+      ]));
     } else if(command==='/help'){
       await api.sendMessage(chat.id,'/shop — browse products\n/cart — review your cart\n/myorders — check order status\n/cancelorder Order-ID — cancel an active order');
     }else {
