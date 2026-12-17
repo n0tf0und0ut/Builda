@@ -1,6 +1,5 @@
 import { handleUpdate } from './app.mjs';
-import { createPool } from './store/postgres.mjs';
-import { WorkerPostgresStore } from './store/worker-postgres.mjs';
+import { createWorkerPool, WorkerPostgresStore } from './store/worker-postgres.mjs';
 import { TelegramApi } from './telegram.mjs';
 
 let runtimePromise;
@@ -22,10 +21,7 @@ async function runtime(env) {
       if (!/^\\d{1,20}$/.test(ownerId)) throw new Error('Invalid BUILDA_OWNER_TELEGRAM_ID.');
       if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error('Invalid BUILDA_LEDGER_KEY.');
       if (!/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) throw new Error('Invalid TELEGRAM_WEBHOOK_SECRET.');
-      const pool = await createPool(env.HYPERDRIVE.connectionString);
-      const store = new WorkerPostgresStore(pool, key);
-      await store.migrate();
-      return { api: new TelegramApi(token), store, ownerId, webhookSecret };
+      return { api: new TelegramApi(token), ownerId, key, webhookSecret };
     })().catch((error) => {
       runtimePromise = undefined;
       throw error;
@@ -58,7 +54,14 @@ export default {
     if (!update || !Number.isSafeInteger(update.update_id)) return new Response('Invalid update', { status: 400 });
     try {
       const configured = await runtime(env);
-      await handleUpdate(update, configured);
+      const pool = await createWorkerPool(env.HYPERDRIVE?.connectionString);
+      try {
+        const store = new WorkerPostgresStore(pool, configured.key);
+        await store.migrate();
+        await handleUpdate(update, { api: configured.api, store, ownerId: configured.ownerId });
+      } finally {
+        await pool.end();
+      }
       return new Response('ok');
     } catch {
       // Return a failure so Telegram retries; never expose secrets or ledger details.
