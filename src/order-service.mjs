@@ -84,14 +84,17 @@ export class OrderService {
   }
   async catalog(ownerId) {
     const {state}=await this.store.state(ownerId);
-    return state.products.filter(p=>!p.archived).flatMap(p=>{
-      const c=state.categories.find(x=>x.id===p.categoryId);
-      if(!c||c.archived) return [];
-      const available=BigInt(p.weight??0);
+    const reserved=await this.pool.query("SELECT product_id,COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active' GROUP BY product_id",[String(ownerId)]);
+    const held=new Map(reserved.rows.map(x=>[x.product_id,BigInt(x.quantity)]));
+    const factors={g:1000000000n,eighth:3500000000n,quarter:7000000000n,half:14000000000n,oz:28000000000n,qp:112000000000n,hp:224000000000n,p:448000000000n};
+    return state.products.filter(p=>p.active!==false).flatMap(p=>{
+      const category=state.categories.find(x=>x.id===p.categoryId);
+      if(!category||category.archived) return [];
+      const available=BigInt(p.weight??0)-(held.get(p.id)??0n);
+      if(available<=0n) return [];
       const pricing=p.pricing??{unitPrices:{}};
-      return Object.entries(pricing.unitPrices??{}).map(([unit,price])=>({
-        id:p.id,name:p.name,category:c.name,attributes:p.attributes??{},unit,price,
-        available:gramsStringFromNanograms(available),maxQuantity:Number(available/BigInt(({g:1000000000,eighth:3500000000,quarter:7000000000,half:14000000000,oz:28000000000,qp:112000000000,hp:224000000000,p:448000000000})[unit]??1))
+      return Object.entries(pricing.unitPrices??{}).filter(([unit])=>factors[unit]&&available>=factors[unit]).map(([unit,price])=>({
+        id:p.id,name:p.name,category:category.name,attributes:p.attributes??{},unit,price,
       }));
     });
   }
@@ -104,7 +107,7 @@ export class OrderService {
     try {
       await client.query('BEGIN');
       const state=await this.#lockedState(ownerId,client);
-      const p=state.products.find(x=>x.id===productId&&!x.archived);
+      const p=state.products.find(x=>x.id===productId&&x.active!==false);
       const category=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
       if(!p||!category) throw new BuildaError('That product is no longer available.');
       const q=quantityInNanograms(String(quantity),unit), ng=BigInt(q);
@@ -141,7 +144,7 @@ export class OrderService {
       if(!cart.rowCount) throw new BuildaError('Your cart is empty.');
       const lines=[];let total=0;
       for(const line of cart.rows){
-        const p=state.products.find(x=>x.id===line.product_id&&!x.archived);
+        const p=state.products.find(x=>x.id===line.product_id&&x.active!==false);
         const c=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
         if(!p||!c) throw new BuildaError('A product in your cart is no longer published.');
         const ng=BigInt(quantityInNanograms(line.quantity,line.unit));
