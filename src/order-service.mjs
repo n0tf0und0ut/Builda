@@ -11,7 +11,10 @@ const TRANSITIONS = {
 };
 const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0,120);
 const displayQuantity = (value) => { const [whole,fraction='']=String(value).split('.'); const trimmed=fraction.replace(/0+$/,''); return trimmed ? whole+'.'+trimmed : whole; };
-const addDecimal = (a,b) => { const scale=1000000000n; const units=(v)=>{const [w,f='']=String(v).split('.');return BigInt(w)*scale+BigInt(f.padEnd(9,'0'));}; const n=units(a)+units(b), whole=(n/scale).toString(), fraction=(n%scale).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
+const decimalUnits = value => { const [whole,fraction='']=String(value).split('.'); if(!/^\\d+$/.test(whole)||!/^\\d{0,9}$/.test(fraction)) throw new BuildaError('Invalid cart quantity precision.'); return BigInt(whole)*1000000000n+BigInt(fraction.padEnd(9,'0')); };
+const decimalString = value => { const whole=(value/1000000000n).toString(),fraction=(value%1000000000n).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
+const addDecimal = (a,b) => decimalString(decimalUnits(a)+decimalUnits(b));
+const subtractDecimal = (a,b) => { const result=decimalUnits(a)-decimalUnits(b); return result>0n?decimalString(result):'0'; };
 
 
 async function enqueueExpiryNotifications(client,ownerId,orderId,customerId) {
@@ -214,13 +217,9 @@ export class OrderService {
       if(prior.rowCount){await client.query('COMMIT');return this.cart(ownerId,customerId);}
       const line=await client.query('SELECT quantity::text FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3 FOR UPDATE',[String(ownerId),String(customerId),productId]);
       if(line.rowCount) {
-        if(BigInt(line.rows[0].quantity.split('.')[0])<=1n && !line.rows[0].quantity.includes('.')) {
-          await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
-        } else {
-          const next=(Number(line.rows[0].quantity)-1);
-          if(next<=0) await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
-          else await client.query('UPDATE builda_cart_lines SET quantity=$4 WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId,String(next)]);
-        }
+        const next=subtractDecimal(line.rows[0].quantity,'1');
+        if(next==='0') await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
+        else await client.query('UPDATE builda_cart_lines SET quantity=$4 WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId,next]);
       }
       await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'decrease']);
       await client.query('COMMIT');
