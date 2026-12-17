@@ -53,6 +53,12 @@ export class TelegramApi {
   setCommands() {
     return this.call('setMyCommands', { commands: [
       { command: 'menu', description: 'Open Builda menu' },
+      { command: 'shop', description: 'Browse available products' },
+      { command: 'cart', description: 'Review your cart' },
+      { command: 'myorders', description: 'Check your orders' },
+      { command: 'cancelorder', description: 'Cancel an active order' },
+      { command: 'orders', description: 'Owner order inbox' },
+      { command: 'orderfulfill', description: 'Record settled order fulfillment' },
       { command: 'report', description: 'Financial summary' },
       { command: 'stock', description: 'Inventory on hand' },
       { command: 'catalog', description: 'Products and categories' },
