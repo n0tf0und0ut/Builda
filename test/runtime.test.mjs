@@ -23,7 +23,7 @@ test('record commands map to validated, idempotent ledger events', async () => {
   const calls = [];
   const store = {
     append: async (owner, event, options) => { calls.push({ owner, event, options }); return { duplicate: false, seq: calls.length, id: 'ledger-' + calls.length }; },
-    state: async () => ({ state: { customers: [{ id: 'customer-jane', name: 'Jane Doe' }], products: [{ id: 'product-flower', name: 'Flower', categoryId: null, attributes: {}, active: true, pricing: { unitPrices: {}, quantityDiscounts: [] }, weight: 100_000_000_000, cost: 10000, bought: 100_000_000_000, sold: 0, revenue: 0, cogs: 0, lastSale: null }] } }),
+    state: async () => ({ state: { categories: [], customers: [{ id: 'customer-jane', name: 'Jane Doe' }], products: [{ id: 'product-flower', name: 'Flower', categoryId: null, attributes: {}, active: true, pricing: { unitPrices: {}, quantityDiscounts: [] }, weight: 100_000_000_000, cost: 10000, bought: 100_000_000_000, sold: 0, revenue: 0, cogs: 0, lastSale: null }] } }),
   };
   const ctx = { store, ownerId: '42', updateId: 987, today: '2026-12-16' };
   await executeText('/newcustomer Jane Doe | 202-555-0100 | wholesale account', ctx);
@@ -85,7 +85,7 @@ test('30-day age is evaluated privately and is not emitted as a legacy stock ale
 
 test('new sale commands reject partial customer payments before ledger append', async () => {
   const calls = [];
-  const store = { state: async () => ({ state: { products: [{ id: 'product-flower', name: 'Flower', categoryId: null, attributes: {}, active: true, pricing: { unitPrices: {}, quantityDiscounts: [] }, weight: 100_000_000_000, cost: 10000, bought: 100_000_000_000, sold: 0, revenue: 0, cogs: 0, lastSale: null }], customers: [] } }), append: async (...args) => { calls.push(args); return { duplicate: false, seq: 1 }; } };
+  const store = { state: async () => ({ state: { categories: [], products: [{ id: 'product-flower', name: 'Flower', categoryId: null, attributes: {}, active: true, pricing: { unitPrices: {}, quantityDiscounts: [] }, weight: 100_000_000_000, cost: 10000, bought: 100_000_000_000, sold: 0, revenue: 0, cogs: 0, lastSale: null }], customers: [] } }), append: async (...args) => { calls.push(args); return { duplicate: false, seq: 1 }; } };
   const ctx = { store, ownerId: '42', updateId: 123, today: '2026-12-16' };
   await assert.rejects(executeText('/sale Flower | 3.5 | g | 100.00 | 99.99 | pickup | Cash | Jane', ctx), /paid in full|Partial payments are not accepted/);
   assert.equal(calls.length, 0);
