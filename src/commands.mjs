@@ -62,107 +62,55 @@ const menu = [
 ];
 
 export const mainMenu = { inline_keyboard: menu };
-export const commandHelp = `BUILDA HELP
+export const commandHelp = `BUILDA
 
-Choose a section below. Each section contains the commands and the exact format to use.
-
-QUICK VIEWS
-/report  Financial summary
-/stock  Inventory and carrying cost
-/recommend  Owner recommendations
-/replenish  Replenishment assessment
-/customers  Customer activity
-/orders  Order inbox
-/history  Recent ledger entries
-
-For a command's format, open its section below. Use | between fields.`;
-
+Choose a section below. Use the buttons to open each part of Builda.`;
+ 
 const helpSections = {
   helpcatalog: {
     text: `CATALOG & PRICING
 
-/catalog  Open the catalog menu
-/categories  List and manage categories
-/categoryadd Name | Field 1, Field 2
-/categoryrename Old name | New name
-/categoryfields Category | Field 1, Field 2
-/categoryarchive Category
-/categoryrestore Category
-
-/product Name | Category | Field=Value
-/products  List active and archived products
-/productedit Name | Category | Field=Value
-/productarchive Product
-/productrestore Product
-/productunit Product | g or unit
-
-/price Product | unit | price
-/discount Product | unit | minimum quantity | percent
-/pricing Product  Show configured prices
-/quote Product | quantity | unit
-
-Add ? after a category field to make it optional. Use none to clear all category fields.`,
+Manage product categories, products, and their configured prices. Choose an action below.`,
+    buttons: [
+      [{ text: 'Catalog', callback_data: 'catalog' }],
+      [{ text: 'Categories', callback_data: 'categories' }, { text: 'Products', callback_data: 'products' }],
+    ],
   },
   helpinventory: {
     text: `INVENTORY & PURCHASING
 
-/opening Product | quantity | unit | total cost
-/purchase Product | quantity | unit | total cost | amount paid | business account | supplier
-/supplierterms Supplier | lead days | MOQ quantity | MOQ unit
-
-Weight units: g, eighth, quarter, half, oz, qp, hp, p.
-Retail oz is 28 g. Count products use whole-number unit quantities only.
-
-Set a product's inventory unit before recording stock. Quantity supports up to six decimal places. Leave unknown supplier terms blank; do not enter zero to mean unknown.`,
+Review stock, carrying cost, replenishment needs, and supplier planning. Choose an action below.`,
+    buttons: [
+      [{ text: 'Current inventory', callback_data: 'stock' }],
+      [{ text: 'Replenishment', callback_data: 'replenish' }],
+    ],
   },
   helporders: {
     text: `CUSTOMERS & ORDERS
 
-/newcustomer Name | contact (optional) | note (optional)
-/customer Name  View one customer
-/customers  Customer purchase history
-/orders  Order inbox and fulfillment
-/orderhistory  Prior customer orders
-
-/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | credit ID (optional) | credit applied (optional)
-/orderclose Order-ID  Close a multi-line order and award its stamp
-
-/sale Product | quantity | unit | merchandise subtotal or auto | cash received or auto | pickup or delivery | business account | customer | credit ID (optional) | credit applied (optional) | order ID (optional) | close order yes/no
-
-Checkout does not record revenue. Fulfillment must be fully settled and is posted through the existing sale ledger. Customer payments are not processed by Builda.`,
+Review customer activity and manage incoming customer orders. Choose an action below.`,
+    buttons: [
+      [{ text: 'Customers', callback_data: 'customers' }, { text: 'Orders', callback_data: 'orders' }],
+    ],
   },
   helpfinance: {
     text: `FINANCE, CREDIT & LOYALTY
 
-/account Name | business or personal | opening balance
-/expense Account | category | amount
-/inflow Account | amount
-/settings Business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
-/void Event-ID | reason
-
-/creditbalance [customer]  Credit balances and IDs
-/creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
-/creditadjust Credit-ID | amount | reason
-
-/loyalty  Stamps, rewards and credit balances
-/rewardreview  Review reward ceiling and missing evidence
-/rewardvalue amount | reason  Approve fixed reward value
-/rewardissue Entitlement-ID  Issue earned reward credit
-/loyaltyadjust Entitlement-ID | reason  Record a correction exception
-
-Reward value approval is permanent. Run /rewardreview before approving it.`,
+Review business performance, customer credit, and loyalty activity. Choose an action below.`,
+    buttons: [
+      [{ text: 'Financial summary', callback_data: 'report' }],
+      [{ text: 'Customer credits', callback_data: 'creditbalance' }, { text: 'Loyalty', callback_data: 'loyalty' }],
+      [{ text: 'Reward review', callback_data: 'rewardreview' }],
+    ],
   },
   helpsystem: {
     text: `SYSTEM & RECORDS
 
-/backup  Send an encrypted ledger backup
-/restore  Then upload a Builda JSON backup
-/history  View recent ledger entries
-/help  Show this help menu
-
-All money is USD. Records are immutable. Corrections append a void record and preserve the original.
-
-Important: /backup exports the encrypted ledger only. It does not include carts, orders, reservations or operational database tables. Use a full PostgreSQL backup for complete recovery.`,
+Review the ledger or access backup and recovery actions. The encrypted ledger backup does not include operational order and reservation tables; complete recovery requires a full PostgreSQL backup.`,
+    buttons: [
+      [{ text: 'Ledger history', callback_data: 'history' }],
+      [{ text: 'Create ledger backup', callback_data: 'backup' }, { text: 'Restore ledger', callback_data: 'restore' }],
+    ],
   },
 };
 
@@ -173,6 +121,7 @@ const helpHomeKeyboard = { inline_keyboard: [
   [{ text: 'Main menu', callback_data: 'menu' }],
 ] };
 const helpSectionKeyboard = (section) => ({ inline_keyboard: [
+  ...helpSections[section].buttons,
   [{ text: 'Help home', callback_data: 'help' }, { text: 'Main menu', callback_data: 'menu' }],
   ...Object.keys(helpSections).filter((key) => key !== section).reduce((rows, key, index, keys) => {
     if (index % 2 === 0) rows.push(keys.slice(index, index + 2).map((item) => ({
@@ -190,7 +139,7 @@ function parseCommand(text) {
 
 export async function executeText(text, { store, ownerId, updateId, today = dayAt(Date.now()) }) {
   const parsed = parseCommand(text);
-  if (!parsed) return { text: 'Use /menu to see the available commands.', keyboard: mainMenu };
+  if (!parsed) return { text: 'Select a button below to continue.', keyboard: mainMenu };
   const { command, raw } = parsed;
   const stateResult = () => store.state(ownerId, today);
   const append = async (event) => {
@@ -207,7 +156,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
   switch (command) {
     case 'start':
     case 'menu':
-      return { text: 'Builda is ready. Select a view or send a command.', keyboard: mainMenu };
+      return { text: 'Builda is ready. Select an option below.', keyboard: mainMenu };
     case 'help':
       return { text: commandHelp, keyboard: helpHomeKeyboard };
     case 'helpcatalog':
