@@ -23,7 +23,7 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 - Permanent ten-stamp loyalty entitlements, multi-line order aggregation, separate pending reward payables and issued credit liabilities, owner-approved reward-value activation, correction exceptions and evidence-based reward economics review.
 - Thirty-day stock disposition evaluation compares holding, controlled markdown, bundling, liquidation and reassessment; includes 0%, 10% and 20% price sensitivity against current weighted cost. No stock alerts or automatic markdowns; no demand lift or markdown optimum is invented.
 - Customer economics shows customer-level revenue, attributable product cost, gross profit, repeat interval and outstanding balances. Contribution remains explicitly unknown until customer-specific servicing costs can be attributed.
-- Replenishment reports 60-day sales pace and estimated stock coverage. Supplier minimum order is a universal one unit, so no MOQ field is required. Unknown delivery time reduces timing confidence but does not block a recommendation; incoming stock and owner-approved cash allocation remain relevant before committing to a purchase.
+- Replenishment reports 60-day sales pace and estimated stock coverage. Supplier-specific lead time and MOQ are recorded when known; missing terms are explicitly surfaced. Incoming stock and owner-approved cash allocation remain relevant before committing to a purchase.
 - Business recommendations surface stated-reserve shortfalls, open payables and business debt alongside inventory and customer evidence.
 - CI runs domain tests and PostgreSQL integration tests on Node 22 with PostgreSQL 16.
 
@@ -50,7 +50,7 @@ The category-first catalog, configurable product fields, retail inventory units,
 
 - Telegram private chat is the only user interface.
 - One configured owner; no group access.
-- No bank connections, payment execution, checkout, settlement, automated purchasing or fulfillment.
+- No bank connections, payment execution, external payment processing, automated purchasing or automated supplier ordering. Customer checkout and owner-controlled fulfillment are recorded through the existing sale ledger; settlement must be fully recorded before fulfillment.
 - No customer-facing product recommendations.
 - Recommendations are advisory and never execute actions.
 - Unknown values remain unknown; they are not treated as zero.
@@ -101,7 +101,7 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 
 <badge>Staging acceptance required</badge>
 
-The customer-credit and loyalty runtime is merged to main. GitHub Actions passed all 48 tests on both the feature branch and the merged main commit. Do not treat green CI as proof of live Telegram or EthioDeploy acceptance. Production still requires the owner to connect EthioDeploy, configure its Background Worker and secrets, and complete isolated staging acceptance. See [release gates](docs/OPERATIONS.md#release-gates) and [EthioDeploy deployment](docs/ETHIODEPLOY.md).
+The customer-credit and loyalty runtime is merged to main. GitHub Actions passed all 48 tests on both the feature branch and the merged main commit. Do not treat green CI as proof of live Telegram or EthioDeploy acceptance. Production requires the owner to provision the selected runtime, configure secrets, and complete isolated staging acceptance. The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md); [EthioDeploy](docs/ETHIODEPLOY.md) is the legacy polling path.
 
 ## Deployment options
 
