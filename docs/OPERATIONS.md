@@ -6,6 +6,7 @@
 - `BUILDA_OWNER_TELEGRAM_ID`: numeric Telegram user ID authorized to use the bot.
 - `BUILDA_LEDGER_KEY`: 32 random bytes encoded as 64 hex characters.
 - `DATABASE_URL`: managed PostgreSQL connection string from the host.
+- `BUILDA_BACKUP_KEY`: separate 32-byte/64-hex key required only for complete encrypted PostgreSQL backups and restores. Keep it separate from the ledger key.
 
 Generate an encryption key with:
 
@@ -34,9 +35,13 @@ Only a private chat whose sender and chat ID both match `BUILDA_OWNER_TELEGRAM_I
 
 ## Backup and restore
 
-Use `/backup` to receive an encrypted JSON **ledger-only** export. It contains encrypted event bodies and cannot be decrypted without the ledger key. It does not include PostgreSQL operational tables for carts, orders, order lines, reservations, or callback-idempotency records. It is therefore not a complete application backup.
+The Telegram `/backup` and `/restore` commands remain **ledger-only**. They preserve encrypted ledger events and sequence but do not preserve carts, orders, order-line snapshots, reservations, callback idempotency, or notification state. They are not a complete application backup.
 
-For a complete application recovery, use a PostgreSQL provider snapshot/point-in-time recovery or a full `pg_dump`/`pg_restore` of the database, which includes both ledger and order tables. `/restore` is a separate ledger-only recovery path: start with an empty Builda ledger, send `/restore`, then upload the encrypted ledger JSON. It verifies owner binding, authentication tags, contiguous sequence and full ledger replay, and refuses to overwrite a non-empty ledger. Do not run `/restore` after restoring a full database dump because that dump already contains the ledger.
+For complete recovery, use the encrypted PostgreSQL-native backup utility in [Backup and Restore](BACKUP-AND-RESTORE.md). It takes a consistent `pg_dump` snapshot, encrypts the full custom-format archive with AES-256-GCM, authenticates a manifest, and verifies schema versions, table counts, ledger revision, inventory, lots, reservations, orders, customer balances, credit/loyalty liabilities, idempotency state, notification state, and financial summary after restoring into a separate empty database. It refuses to overwrite existing backup artifacts or a non-empty restore target.
+
+Required full-backup secrets: the exact existing `BUILDA_LEDGER_KEY` and a separate `BUILDA_BACKUP_KEY`. Escrow both independently; never store them in the repository or manifest. Install `pg_dump` and `pg_restore` compatible with the source PostgreSQL major version.
+
+Do not run Telegram `/restore` after a full database restore; the full database archive already contains the ledger and operational tables.
 
 ## Release gates
 
