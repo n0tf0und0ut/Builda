@@ -93,8 +93,18 @@ async function decryptFile(source,destination,key,ivHex,tagHex) {
   decipher.setAuthTag(Buffer.from(tagHex,'hex'));
   await pipeline(createReadStream(source),decipher,createWriteStream(destination,{flags:'wx',mode:0o600}));
 }
+function jsonSafe(value) {
+  if(typeof value==='bigint') return value.toString();
+  if(value===undefined) return null;
+  if(typeof value==='number'&&!Number.isFinite(value)) return null;
+  if(Array.isArray(value)) return value.map(jsonSafe);
+  if(value&&typeof value==='object') {
+    return Object.fromEntries(Object.keys(value).sort().map(key=>[key,jsonSafe(value[key])]));
+  }
+  return value;
+}
 function stableHash(value) {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  return createHash('sha256').update(JSON.stringify(jsonSafe(value))).digest('hex');
 }
 async function databaseSchema(client) {
   const tables=await client.query(`SELECT c.relname FROM pg_class c
