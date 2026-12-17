@@ -94,3 +94,8 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 <badge>Staging acceptance required</badge>
 
 The customer-credit and loyalty runtime is merged to main. GitHub Actions passed all 48 tests on both the feature branch and the merged main commit. Do not treat green CI as proof of live Telegram or EthioDeploy acceptance. Production still requires the owner to connect EthioDeploy, configure its Background Worker and secrets, and complete isolated staging acceptance. See [release gates](docs/OPERATIONS.md#release-gates) and [EthioDeploy deployment](docs/ETHIODEPLOY.md).
+
+## Deployment options
+
+- [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md) — webhook runtime using Hyperdrive while preserving the PostgreSQL ledger.
+- [EthioDeploy Background Worker](docs/ETHIODEPLOY.md) — existing long-polling runtime.

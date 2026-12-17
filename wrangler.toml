@@ -1,0 +1,11 @@
+name = "builda"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-16"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# Create a Hyperdrive configuration for your Neon PostgreSQL database, then
+# replace this placeholder with its ID before deploying.
+[[hyperdrive]]
+binding = "HYPERDRIVE"
+id = "REPLACE_WITH_HYPERDRIVE_ID"

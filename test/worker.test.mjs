@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import worker from '../src/worker.mjs';
+import { WorkerPostgresStore } from '../src/store/worker-postgres.mjs';
+
+test('Worker exposes a non-sensitive health endpoint', async () => {
+  const response = await worker.fetch(new Request('https://builda.example/'), {});
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { service: 'Builda', status: 'ok' });
+});
+
+test('Worker rejects unknown paths and methods', async () => {
+  const response = await worker.fetch(new Request('https://builda.example/nope'), {});
+  assert.equal(response.status, 404);
+  const method = await worker.fetch(new Request('https://builda.example/telegram'), {});
+  assert.equal(method.status, 404);
+});
+
+test('Worker authenticates webhook before touching the database', async () => {
+  const response = await worker.fetch(new Request('https://builda.example/telegram', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ update_id: 1 }),
+  }), { TELEGRAM_WEBHOOK_SECRET: 'expected-secret' });
+  assert.equal(response.status, 401);
+});
+
+test('Worker rejects unconfigured webhook and malformed updates', async () => {
+  const unconfigured = await worker.fetch(new Request('https://builda.example/telegram', {
+    method: 'POST', body: '{}',
+  }), {});
+  assert.equal(unconfigured.status, 503);
+
+  const malformed = await worker.fetch(new Request('https://builda.example/telegram', {
+    method: 'POST',
+    headers: { 'X-Telegram-Bot-Api-Secret-Token': 'expected-secret' },
+    body: '{',
+  }), { TELEGRAM_WEBHOOK_SECRET: 'expected-secret' });
+  assert.equal(malformed.status, 400);
+
+  const invalid = await worker.fetch(new Request('https://builda.example/telegram', {
+    method: 'POST',
+    headers: { 'X-Telegram-Bot-Api-Secret-Token': 'expected-secret' },
+    body: JSON.stringify({ update_id: 'not-an-integer' }),
+  }), { TELEGRAM_WEBHOOK_SECRET: 'expected-secret' });
+  assert.equal(invalid.status, 400);
+});
+
+test('Worker PostgreSQL migration matches the canonical production migration', async () => {
+  let executed;
+  const pool = { connect: async () => ({}), query: async (sql) => { executed = sql; return { rows: [] }; } };
+  const store = new WorkerPostgresStore(pool, '0'.repeat(64));
+  await store.migrate();
+  const canonical = await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8');
+  const normalize = (sql) => sql.replace(/\s+/g, ' ').trim();
+  assert.equal(normalize(executed), normalize(canonical));
+});
