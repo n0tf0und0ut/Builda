@@ -10,7 +10,7 @@ export function catalogHome(catalog, inventory) {
   const categories = catalog.categories.map((category) => {
     const count = catalog.products.filter((product) =>
       product.categoryId === category.id && !product.archived).length;
-    return { text: category.name + ' (' + count + ')', callback_data: 'catalog:category:' + category.id };
+    return { text: safe(category.name).slice(0, 54) + ' (' + count + ')', callback_data: 'catalog:category:' + category.id };
   });
   const registered = new Set(catalog.products.map((product) => product.name));
   const unassigned = inventory.filter((product) => !registered.has(product.name));
@@ -36,7 +36,7 @@ export function categoryScreen(category, catalog, inventory) {
   const keyboard = [];
   for (let i = 0; i < products.length; i += 2) {
     keyboard.push(products.slice(i, i + 2).map((product) => ({
-      text: product.name,
+      text: safe(product.name).slice(0, 64),
       callback_data: 'catalog:product:' + product.id,
     })));
   }
@@ -109,7 +109,7 @@ export function archivedScreen(catalog) {
   const keyboard = [];
   for (let i = 0; i < products.length; i += 2) {
     keyboard.push(products.slice(i, i + 2).map((product) => ({
-      text: product.name,
+      text: safe(product.name).slice(0, 64),
       callback_data: 'catalog:product:' + product.id,
     })));
   }
