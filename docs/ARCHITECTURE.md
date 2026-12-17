@@ -28,7 +28,7 @@ Category creation, rename, field changes, archive and restore; product classific
 
 The accounting engine continues to store weight as integer nanograms and money as integer USD cents. Retail units (g, eighth, quarter, half, retail oz=28g, qp, hp and p) are converted to grams before new inventory events enter the engine. This is a retail package convention. Historical events with `unit: "oz"` keep their original conversion and are not migrated.
 
-Pricing is product-specific and supports configured unit prices, quantity thresholds and percentage discounts. The strongest single applicable discount is used; discounts do not stack. Automatic sale quotes store a pricing snapshot and the actual sale amount. Later price changes affect future sales only. Projected revenue is shown separately for each possible package size; those scenarios are alternatives, not additive, because the same stock cannot be sold in multiple package sizes simultaneously.
+Pricing is product-specific and supports configured unit prices, quantity thresholds and percentage discounts. The strongest single applicable discount is used; discounts do not stack. Automatic sale quotes store a pricing snapshot and the actual sale amount. During every replay, the engine verifies that the snapshot quantity, unit price, discount and total match the product pricing in effect at that ledger position. Later price changes affect future sales only. Projected revenue is shown separately for each possible package size; those scenarios are alternatives, not additive, because the same stock cannot be sold in multiple package sizes simultaneously.
 
 ## Encryption
 
