@@ -209,3 +209,13 @@ test('catalog display preserves punctuation while neutralizing control character
   assert.match(productScreen.text, /PRODUCT: R&D Blue Dream/);
   assert.match(productScreen.text, /Strain: Blue Dream <Mint>/);
 });
+
+test('inventory pagination reports the current page and retains next navigation', async () => {
+  const products = Array.from({ length: 21 }, (_, i) => ({
+    ...product, id: 'stock-' + i, name: 'Stock ' + String(i).padStart(2, '0'),
+  }));
+  const ctx = context({ categories: [category], products });
+  const page = await executeText('/stock 2', ctx);
+  assert.match(page.text, /Page 2 of 2/);
+  assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview stock-20'));
+});
