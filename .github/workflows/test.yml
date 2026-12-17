@@ -1,7 +1,7 @@
 name: Builda tests
 on:
   push:
-    branches: [main, feat/product-categories]
+    branches: [main, feat/product-categories, feat/customer-order-inventory-reservations]
   pull_request:
   workflow_dispatch:
 permissions:
