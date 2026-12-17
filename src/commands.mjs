@@ -58,6 +58,7 @@ const menu = [
   [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Customers', callback_data: 'customers' }],
   [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
   [{ text: 'Orders', callback_data: 'orders' }, { text: 'Loyalty', callback_data: 'loyalty' }],
+  [{ text: 'Notifications', callback_data: 'notifications' }],
   [{ text: 'Help', callback_data: 'help' }],
 ];
 
@@ -108,7 +109,7 @@ Review business performance, customer credit, and loyalty activity. Choose an ac
 
 Review the ledger or access backup and recovery actions. The encrypted ledger backup does not include operational order and reservation tables; complete recovery requires a full PostgreSQL backup.`,
     buttons: [
-      [{ text: 'Ledger history', callback_data: 'history' }],
+      [{ text: 'Ledger history', callback_data: 'history' }, { text: 'Notifications', callback_data: 'notifications' }],
       [{ text: 'Create ledger backup', callback_data: 'backup' }, { text: 'Restore ledger', callback_data: 'restore' }],
     ],
   },
@@ -141,7 +142,7 @@ function parseCommand(text) {
   return match ? { command: match[1].toLowerCase(), raw: match[2] ?? '' } : null;
 }
 
-export async function executeText(text, { store, ownerId, updateId, today = dayAt(Date.now()) }) {
+export async function executeText(text, { store, ownerId, updateId, orders, today = dayAt(Date.now()) }) {
   const parsed = parseCommand(text);
   if (!parsed) return { text: 'Select a button below to continue.', keyboard: mainMenu };
   const { command, raw } = parsed;
@@ -859,6 +860,24 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'history': {
       const { rows } = await stateResult();
       return { text: rows.length ? 'RECENT LEDGER ACTIVITY\n' + rows.slice(-15).reverse().map((r) => `#${r.seq} ${r.id} — ${r.event.date} — ${r.event.kind}`).join('\n') : 'The ledger is empty.', keyboard: mainMenu };
+    }
+    case 'notifications': {
+      if (!orders) return { text: 'Notification delivery status is unavailable in this runtime.', keyboard: mainMenu };
+      const failed = await orders.failedNotifications(ownerId);
+      return {
+        text: failed.length ? 'FAILED NOTIFICATIONS\n' + failed.map((item) =>
+          `Order ${item.order_id ?? 'unknown'} — ${item.recipient_role}; attempts ${item.attempts}/${item.max_attempts}; ${item.failure_code ?? 'unknown failure'}`
+        ).join('\n') : 'No permanently failed notifications.',
+        keyboard: { inline_keyboard: [
+          ...failed.map((item) => [{ text: 'Retry ' + String(item.order_id ?? item.id).slice(0, 8), callback_data: 'notificationretry ' + item.id }]),
+          [{ text: 'Main menu', callback_data: 'menu' }],
+        ] },
+      };
+    }
+    case 'notificationretry': {
+      if (!orders || !raw.trim()) throw new BuildaError('Notification retry is unavailable.');
+      const retried = await orders.retryFailedNotification(ownerId, raw.trim());
+      return { text: retried ? 'Notification returned to the retry queue.' : 'Failed notification not found; it may already have been retried.', keyboard: mainMenu };
     }
     case 'backup':
       return { action: 'backup', keyboard: mainMenu };
