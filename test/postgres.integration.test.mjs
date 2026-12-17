@@ -20,10 +20,16 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     await store.append(owner, { kind: 'product', date: '2026-12-16', name: 'Flower' }, { requestKey: 'product-1' });
     await store.createCatalogCategory(owner, 'Flower');
     await store.registerCatalogProduct(owner, 'Flower', 'Flower');
-    await store.setCatalogPrice(owner, 'Flower', 'eighth', '25.00');
+    const unitPrices = [
+      ['g', '10.00'], ['eighth', '25.00'], ['quarter', '45.00'], ['half', '80.00'],
+      ['oz', '140.00'], ['qp', '400.00'], ['hp', '700.00'], ['p', '1200.00'],
+    ];
+    for (const [unit, price] of unitPrices) await store.setCatalogPrice(owner, 'Flower', unit, price);
+    await assert.rejects(store.setCatalogPrice(owner, 'Flower', 'invalid', '1.00'), /Choose g/);
     const catalogBefore = await store.getCatalog(owner);
     assert.equal(catalogBefore.categories.length, 1);
-    assert.equal(catalogBefore.products[0].prices[0].priceCents, 2500);
+    assert.equal(catalogBefore.products[0].prices.length, 8);
+    assert.equal(catalogBefore.products[0].prices.find((tier) => tier.unit === 'eighth').priceCents, 2500);
     await store.setCatalogArchived(owner, catalogBefore.products[0].id, true);
     await store.append(owner, { kind: 'customer', date: '2026-12-16', customerId: 'customer-jordan', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
     await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', quantity: '10', unit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
