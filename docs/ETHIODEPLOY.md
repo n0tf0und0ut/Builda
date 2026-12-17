@@ -50,12 +50,15 @@ Never run a preview worker against the production database or production bot tok
 Acceptance sequence:
 1. Deploy staging and confirm the schema migration succeeds.
 2. Test owner-only/private-chat enforcement.
-3. Test customer creation, fully cash-settled sales, credit issuance, mixed cash/credit sales, over-application rejection and credit adjustments.
-4. Test $99.99/$100.00/$100.01 thresholds, multi-line orders, 10/11/20 stamps, reward approval, issuance, redemption and correction exceptions.
-5. Run `/backup`; restore the backup into a separate empty staging database using the staging key; compare ledger revision and report totals.
-6. Restart the worker and confirm the advisory lock is released/reacquired cleanly.
-7. Verify the owner can read the report, customer profile, credit ledger, loyalty ledger and reward review.
-8. Only then connect the production bot token and production database.
+3. Create a category with custom fields; add a product and confirm required/optional field validation.
+4. Record opening stock and purchases in g, eighth, quarter, half, retail oz, qp, hp and p; verify exact gram balances and package equivalents.
+5. Configure unit prices and quantity discounts; quote and record an automatic sale. Change the price afterward and confirm the historical sale snapshot remains unchanged.
+6. Archive and restore products and categories; confirm stock, history and reports remain intact and archived items are excluded from replenishment recommendations.
+7. Test customer creation, fully cash-settled sales, credit issuance, mixed cash/credit sales, over-application rejection and credit adjustments.
+8. Test $99.99/$100.00/$100.01 thresholds, multi-line orders, 10/11/20 stamps, reward approval, issuance, redemption and correction exceptions.
+9. Run `/backup`; restore the backup into a separate empty staging database using the staging key; compare ledger revision and report totals.
+10. Restart the worker and confirm the advisory lock is released/reacquired cleanly. Verify reports, customer profiles, credits, loyalty and reward review.
+11. Only then connect the production bot token and production database.
 
 ## Hosting constraints
 
