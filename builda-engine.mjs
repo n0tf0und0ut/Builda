@@ -393,8 +393,8 @@ export function applyRow(books, { event: e, id }, today) {
       break;
     }
     case 'categoryCreate': {
-      const n = name(e.name), key = n.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US');
-      check(![...books.categories.values()].some((category) => category.name.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US') === key),
+      const n = name(e.name), key = n.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
+      check(![...books.categories.values()].some((category) => category.name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US') === key),
         'A category with this name already exists.');
       const categoryId = e.categoryId || id;
       check(!books.categories.has(categoryId), 'Category ID is already assigned.');
@@ -403,9 +403,9 @@ export function applyRow(books, { event: e, id }, today) {
     }
     case 'categoryRename': {
       const category = entity(books.categories, e.categoryId, 'Category');
-      const n = name(e.name), key = n.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US');
+      const n = name(e.name), key = n.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
       check(![...books.categories.values()].some((item) => item.id !== category.id &&
-        item.name.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US') === key),
+        item.name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US') === key),
         'A category with this name already exists.');
       category.name = n;
       break;
