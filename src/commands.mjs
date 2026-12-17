@@ -25,7 +25,10 @@ const parseAttributes = (items) => {
   for (const item of items) {
     const split = item.indexOf('=');
     if (split < 1) throw new BuildaError('Product attributes use Field=Value, for example Brand=Example.');
-    attributes[item.slice(0, split).trim()] = item.slice(split + 1).trim();
+    const key = item.slice(0, split).trim();
+    if (Object.keys(attributes).some((existing) => catalogKey(existing) === catalogKey(key)))
+      throw new BuildaError('A product field was entered more than once: ' + key + '.');
+    attributes[key] = item.slice(split + 1).trim();
   }
   return attributes;
 };
