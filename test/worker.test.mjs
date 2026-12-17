@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import worker, { createWorkerServices, orderExpiryMinutes } from '../src/worker.mjs';
+import worker, { createWorkerServices, orderExpiryMinutes, notifyExpiredOrders } from '../src/worker.mjs';
 import { WorkerPostgresStore } from '../src/store/worker-postgres.mjs';
 
 test('Worker exposes a non-sensitive health endpoint', async () => {
@@ -89,4 +89,28 @@ test('Worker order expiry accepts default and valid values, rejects malformed va
     if (value === '') continue;
     assert.throws(() => orderExpiryMinutes({ BUILDA_ORDER_EXPIRY_MINUTES: value }), /BUILDA_ORDER_EXPIRY_MINUTES/);
   }
+});
+
+test('scheduled Worker expiry notifies each customer and the owner', async () => {
+  const sent = [];
+  const orders = { expire: async ownerId => {
+    assert.equal(ownerId, '1001');
+    return [{ id: 'order-1', customer_id: '2001' }, { id: 'order-2', customer_id: '2002' }];
+  } };
+  const api = { sendMessage: async (chatId, message) => sent.push([chatId, message]) };
+  assert.equal(await notifyExpiredOrders(orders, api, '1001'), 2);
+  assert.equal(sent.length, 3);
+  assert.equal(sent[0][0], '2001');
+  assert.match(sent[0][1], /order-1 expired/);
+  assert.equal(sent[1][0], '2002');
+  assert.equal(sent[2][0], '1001');
+  assert.match(sent[2][1], /order-1/);
+  assert.match(sent[2][1], /order-2/);
+});
+
+test('scheduled Worker expiry does not notify when no orders expire', async () => {
+  const sent = [];
+  const count = await notifyExpiredOrders({ expire: async () => [] }, { sendMessage: async (...args) => sent.push(args) }, '1001');
+  assert.equal(count, 0);
+  assert.equal(sent.length, 0);
 });
