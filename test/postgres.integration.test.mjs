@@ -23,11 +23,14 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     await store.append(owner, { kind: 'categoryCreate', date: '2026-12-16', categoryId, name: 'Flower', fields: [] }, { requestKey: 'category-1' });
     await store.append(owner, { kind: 'product', date: '2026-12-16', productId, categoryId, name: 'Flower', attributes: {} }, { requestKey: 'product-1' });
     await store.append(owner, { kind: 'customer', date: '2026-12-16', customerId: 'customer-jordan', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
-    await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', quantity: '10', unit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
+    const productSnapshot = { productId, name: 'Flower', categoryId, categoryName: 'Flower', attributes: {} };
+    await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', productId, productSnapshot,
+      quantity: '10', unit: 'g', enteredQuantity: '10', enteredUnit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
     const pricing = { unitPrices: { g: '20.00' }, quantityDiscounts: [] };
     await store.append(owner, { kind: 'productPricing', date: '2026-12-16', product: 'Flower', pricing }, { requestKey: 'pricing-1' });
     const quote = quotePrice(pricing, 'g', 2);
-    await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '2', unit: 'g',
+    await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', productId, productSnapshot,
+      quantity: '2', unit: 'g', enteredQuantity: '2', enteredUnit: 'g',
       amount: quote.total, received: quote.total, pricingSnapshot: {
         unit: quote.unit, quantity: quote.quantity, unitPrice: quote.unitPrice,
         discountCents: quote.discountCents, discountPercent: quote.discountPercent, totalCents: quote.totalCents,
@@ -37,6 +40,8 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     assert.equal(before.version, 7);
     assert.equal(before.state.products[0].weight, 8_000_000_000);
     assert.equal(before.state.products[0].cost, 8_000);
+    assert.equal(before.state.batches[0].productSnapshot.categoryName, 'Flower');
+    assert.equal(before.state.sales[0].productSnapshot.productId, productId);
     assert.equal(before.state.customers[0].sales, 1);
     assert.equal(before.state.customers[0].revenue, 4_000);
 
@@ -91,6 +96,8 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     assert.equal(afterRestore.state.summary.businessCash, 104300);
     assert.equal(afterRestore.state.products[0].weight, 8_000_000_000);
     assert.equal(afterRestore.state.products[0].pricing.unitPrices.g, '20.00');
+    assert.equal(afterRestore.state.batches[0].productSnapshot.categoryId, categoryId);
+    assert.equal(afterRestore.state.sales[0].productSnapshot.categoryName, 'Flower');
   } finally {
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1', [owner]).catch(() => {});
     await pool.end();
