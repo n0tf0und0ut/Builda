@@ -10,7 +10,12 @@ export class TelegramApi {
       body: JSON.stringify(body),
     });
     const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(`Telegram API error: ${method}`);
+    if (!response.ok || !data.ok) {
+      const error = new Error(`Telegram API error: ${method}`);
+      error.status = Number(data.error_code ?? response.status);
+      error.code = 'TELEGRAM_API_ERROR';
+      throw error;
+    }
     return data.result;
   }
   getUpdates(offset, timeout = 25) {
