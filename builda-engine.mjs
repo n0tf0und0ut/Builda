@@ -505,12 +505,16 @@ export function applyRow(books, { event: e, id, seq }, today) {
     }
     case 'productPricing': {
       const p = entity(products, e.product, 'Product');
-      p.pricing = validatePricing(e.pricing);
+      const pricing = validatePricing(e.pricing);
+      for (const unit of Object.keys(pricing.unitPrices)) check((unit === 'unit') === ((p.inventoryUnit ?? 'g') === 'unit'), 'Selling price unit must match the product inventory dimension.');
+      p.pricing = pricing;
       break;
     }
     case 'productUnit': {
       const p=entity(products,e.product,'Product');check(['g','unit'].includes(e.inventoryUnit),'Choose g or unit.');
-      check(p.weight===0&&p.cost===0&&p.bought===0&&p.sold===0,'Inventory measure cannot change after stock or sales have been recorded.');p.inventoryUnit=e.inventoryUnit;break;
+      check(p.weight===0&&p.cost===0&&p.bought===0&&p.sold===0,'Inventory measure cannot change after stock or sales have been recorded.');
+      check(Object.keys(p.pricing?.unitPrices??{}).every(unit=>(unit==='unit')===(e.inventoryUnit==='unit')),'Remove incompatible selling prices before changing inventory measure.');
+      p.inventoryUnit=e.inventoryUnit;break;
     }
     case 'supplierTerms': {
       const supplierName=name(e.name),lead=e.leadTimeDays===''||e.leadTimeDays==null?null:Number(e.leadTimeDays);
