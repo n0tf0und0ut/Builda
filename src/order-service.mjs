@@ -93,7 +93,7 @@ export class OrderService {
         order_id UUID, recipient_id TEXT NOT NULL,
         recipient_role TEXT NOT NULL CHECK(recipient_role IN ('customer','owner')),
         kind TEXT NOT NULL, payload JSONB NOT NULL,
-        status TEXT NOT NULL CHECK(status IN ('pending','sending','delivered','failed')),
+        status TEXT NOT NULL CHECK(status IN ('pending','sending','delivered','failed','retryable')),
         attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
         max_attempts INTEGER NOT NULL DEFAULT 8 CHECK(max_attempts > 0),
         next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), lease_until TIMESTAMPTZ,
@@ -103,7 +103,7 @@ export class OrderService {
       );
       CREATE INDEX IF NOT EXISTS builda_notification_due
         ON builda_notification_outbox(owner_id,next_attempt_at,created_at)
-        WHERE status='pending';
+        WHERE status IN ('pending','retryable');
       CREATE INDEX IF NOT EXISTS builda_notification_failed
         ON builda_notification_outbox(owner_id,created_at DESC)
         WHERE status='failed';
@@ -349,13 +349,13 @@ export class OrderService {
       await client.query('BEGIN');
       const owner=String(ownerId);
       await client.query(`UPDATE builda_notification_outbox
-        SET status=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'pending' END,
+        SET status=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'retryable' END,
             lease_until=NULL,next_attempt_at=NOW(),updated_at=NOW(),
             failure_code=CASE WHEN attempts>=max_attempts THEN COALESCE(failure_code,'DELIVERY_LEASE_EXPIRED') ELSE failure_code END
         WHERE owner_id=$1 AND status='sending' AND lease_until<=NOW()`,[owner]);
       const claimed=await client.query(`WITH due AS (
           SELECT id FROM builda_notification_outbox
-          WHERE owner_id=$1 AND status='pending' AND next_attempt_at<=NOW()
+          WHERE owner_id=$1 AND status IN ('pending','retryable') AND next_attempt_at<=NOW()
           ORDER BY created_at,id LIMIT $2 FOR UPDATE SKIP LOCKED
         )
         UPDATE builda_notification_outbox AS n
@@ -382,7 +382,7 @@ export class OrderService {
       (typeof error?.code==='string'&&/^[A-Z0-9_]{1,48}$/.test(error.code)?error.code:'TELEGRAM_DELIVERY_FAILED');
     const permanent=Number.isInteger(status)&&status>=400&&status<500&&status!==429;
     const result=await this.pool.query(`UPDATE builda_notification_outbox
-      SET status=CASE WHEN attempts>=max_attempts OR $3::boolean THEN 'failed' ELSE 'pending' END,
+      SET status=CASE WHEN attempts>=max_attempts OR $3::boolean THEN 'failed' ELSE 'retryable' END,
           next_attempt_at=NOW()+make_interval(secs=>LEAST(3600,30*power(2,GREATEST(attempts-1,0))::integer)),
           lease_until=NULL,failure_code=$2,updated_at=NOW()
       WHERE id=$1 AND status='sending'
