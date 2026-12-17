@@ -22,7 +22,7 @@ test('retail selling units convert exactly to the gram-based inventory ledger', 
   assert.throws(() => quantityInNanograms('0.000000001', 'eighth'), /represented exactly/);
   assert.equal(weight('0.0000035', 'g'), 3500);
   assert.equal(weight('1', 'oz'), 28_349_523_125, 'historical physical-ounce conversion must remain unchanged');
-  assert.equal(quantityInNanograms('1', 'oz'), 28_000_000_000, 'new retail ounce remains exactly 28g');
+  assert.equal(quantityInNanograms('1', 'oz'), '28000000000', 'new retail ounce remains exactly 28g');
   assert.deepEqual(Object.keys(RETAIL_UNITS), Object.keys(expected));
   assert.deepEqual(inventoryUnitsAvailable(112_000_000_000), [
     { unit: 'g', quantity: 112 }, { unit: 'eighth', quantity: 32 },
