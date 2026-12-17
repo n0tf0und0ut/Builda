@@ -110,3 +110,23 @@ test('supplier-specific lead time and MOQ flow into replenishment assessment',()
  const state=replay([row('account',{name:'Cash',domain:'business',amount:'1000'},1,'2026-10-01'),row('product',{name:'Termed'},2,'2026-10-01'),row('purchase',{product:'Termed',quantity:'100',unit:'g',amount:'100',account:'Cash',supplier:'Supplier A'},3,'2026-11-01'),row('supplierTerms',{name:'Supplier A',leadTimeDays:'14',minimumOrderQuantity:'2',minimumOrderUnit:'unit'},4,'2026-11-02')],'2026-12-01');
  const item=replenishmentAssessment(state,'2026-12-01')[0];assert.equal(item.supplier,'Supplier A');assert.equal(item.leadTimeDays,14);assert.equal(item.minimumOrder,'2 unit');
 });
+
+test('remaining lot age and acquisition cost remain visible after a recent sale resets product inactivity', () => {
+  const state = replay([
+    row('account', { name: 'Cash', domain: 'business', amount: '1000' }, 1, '2026-10-01'),
+    row('product', { name: 'Recently Sold Product' }, 2, '2026-10-01'),
+    row('openingStock', { product: 'Recently Sold Product', quantity: '10', unit: 'g', amount: '10' }, 3, '2026-10-01'),
+    row('sale', { product: 'Recently Sold Product', quantity: '1', unit: 'g', amount: '5', received: '5',
+      method: 'pickup', account: 'Cash' }, 4, '2026-12-10'),
+  ], '2026-12-17');
+  const rows = businessRecommendations(state, '2026-12-17');
+  assert.equal(rows.some((item) => item.type === 'stock_disposition'), false);
+  const lots = rows.find((item) => item.type === 'inventory_lot_aging');
+  assert.ok(lots);
+  assert.equal(lots.oldestLotAgeDays, 77);
+  assert.equal(lots.batchCount, 1);
+  assert.equal(lots.batchAging[0].remainingQuantity, 9);
+  assert.equal(lots.batchAging[0].remainingCostCents, 900);
+  assert.equal(lots.remainingCostCents, 900);
+  assert.match(lots.rationale, /weighted-average/);
+});
