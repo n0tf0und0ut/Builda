@@ -46,6 +46,8 @@ export function parseCategoryFields(input) {
     const field = typeof value === 'string' ? { name: optionalField ? rawName.slice(0, -1) : rawName, required: !optionalField } : value;
     const name = String(field?.name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     if (!name || name.length > 40) throw new Error('Category fields must have names between 1 and 40 characters.');
+    if (['__proto__', 'prototype', 'constructor'].includes(normalized(name)))
+      throw new Error('That field name is reserved and cannot be used.');
     return { name, required: field.required !== false };
   });
   const keys = fields.map((field) => normalized(field.name));
