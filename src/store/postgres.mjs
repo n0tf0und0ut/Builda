@@ -211,6 +211,64 @@ export class PostgresStore {
     }
   }
 
+  async fulfillOrder(ownerId, orderId, { account, method, requestKey = 'fulfill:' + orderId } = {}) {
+    if (!account || !['pickup','delivery'].includes(method)) throw new BuildaError('Choose a business cash account and pickup or delivery.');
+    const owner=String(ownerId), client=await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
+      const head=await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
+      const orderResult=await client.query('SELECT * FROM builda_orders WHERE owner_id=$1 AND id=$2 FOR UPDATE',[owner,orderId]);
+      if(!orderResult.rowCount) throw new BuildaError('Order not found.');
+      const order=orderResult.rows[0];
+      if(order.status==='completed') { await client.query('COMMIT'); return {duplicate:true,sales:order.sale_event_ids??[]}; }
+      if(order.status!=='ready') throw new BuildaError('Only ready orders can be fulfilled.');
+      if(order.payment_status==='paid') throw new BuildaError('This order is already paid.');
+      const lines=await client.query('SELECT * FROM builda_order_lines WHERE order_id=$1 ORDER BY line_no',[orderId]);
+      if(!lines.rowCount) throw new BuildaError('Order has no line items.');
+      const reservations=await client.query("SELECT product_id,quantity_nanograms::text FROM builda_inventory_reservations WHERE order_id=$1 AND status='active' FOR UPDATE",[orderId]);
+      if(reservations.rowCount!==lines.rowCount) throw new BuildaError('The order reservation is incomplete. Fulfillment was stopped.');
+      const current=await this.events(owner,client);
+      if(current.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
+      const today=dayAt(Date.now());
+      const state=replay(current,today);
+      const customer=state.customers.find(x=>x.name.normalize('NFKC').trim().toLocaleLowerCase('en-US')===String(order.customer_name).normalize('NFKC').trim().toLocaleLowerCase('en-US'));
+      const customerId=customer?.id??('telegram:'+order.customer_id);
+      if(customer&&customer.id!==customerId) throw new BuildaError('Customer identity could not be reconciled.');
+      const ids=[];
+      let candidateRows=current.slice(), seq=Number(head.rows[0].revision);
+      for(let i=0;i<lines.rows.length;i++) {
+        const line=lines.rows[i], id=crypto.randomUUID(), created=Date.now();
+        const amount=(Number(line.line_total_cents)/100).toFixed(2);
+        const grams=(BigInt(line.quantity_nanograms)/1000000000n).toString()+((BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/)?'.'+(BigInt(line.quantity_nanograms)%1000000000n).toString().padStart(9,'0').replace(/0+$/):'');
+        const productSnapshot={productId:line.product_id,name:line.product_name,categoryId:line.category_id,categoryName:line.category_name,attributes:line.attributes??{}};
+        const event=validateNewEvent({
+          kind:'sale',date:today,product:line.product_name,productId:line.product_id,productSnapshot,
+          quantity:grams,unit:'g',enteredQuantity:String(line.quantity),enteredUnit:line.unit,
+          amount,received:amount,pricingSnapshot:line.pricing_snapshot,settled:true,method,account,
+          customer:order.customer_name,customerId,creditId:'',creditApplied:'0',orderId:String(order.id),closeOrder:i===lines.rows.length-1,
+        },id);
+        const row={seq:++seq,id,created,event};
+        candidateRows.push(row);
+        const nextState=replay(candidateRows,today);
+        const other=await client.query("SELECT COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND product_id=$2 AND status='active' AND order_id<>$3",[owner,line.product_id,orderId]);
+        const product=nextState.products.find(x=>x.id===line.product_id);
+        if(BigInt(product?.weight??0)<BigInt(other.rows[0].quantity)) throw new BuildaError('Other customer reservations would be affected. Fulfillment was stopped.');
+        const key=await ledgerKey(this.secret);
+        const encrypted=await seal(key,{admin:owner,id,created},event);
+        await client.query('INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',[owner,seq,id,created,requestKey+':'+line.line_no,encrypted]);
+        ids.push(id);
+      }
+      await client.query('UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1',[owner,seq]);
+      await client.query("UPDATE builda_inventory_reservations SET status='consumed',updated_at=NOW() WHERE order_id=$1 AND status='active'",[orderId]);
+      await client.query("UPDATE builda_orders SET status='completed',payment_status='paid',sale_event_ids=$3,updated_at=NOW() WHERE owner_id=$1 AND id=$2",[owner,orderId,ids]);
+      await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[owner,requestKey,orderId,'completed']);
+      await client.query('COMMIT');
+      return {duplicate:false,sales:ids};
+    } catch(error) { await client.query('ROLLBACK').catch(()=>{}); throw error; }
+    finally { client.release(); }
+  }
+
   async backup(ownerId) {
     const owner = String(ownerId);
     const { rows } = await this.pool.query(
