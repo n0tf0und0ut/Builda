@@ -130,10 +130,10 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!['business', 'personal'].includes(values[1]) || !amount(values[2])) throw new BuildaError('Enter a valid account domain and USD amount.');
       return append({ kind: 'account', date: today, name: values[0], domain: values[1], amount: values[2] });
     case 'categoryaddhelp':
-      return { text: 'ADD A CATEGORY\\nSend: /categoryadd Category name | Field 1, Field 2\\nExample: /categoryadd Flower | Brand, Strain\\nAdd ? after a field name to make it optional.',
+      return { text: 'ADD A CATEGORY\nSend: /categoryadd Category name | Field 1, Field 2\nExample: /categoryadd Flower | Brand, Strain\nAdd ? after a field name to make it optional.',
         keyboard: { inline_keyboard: [[{ text: 'Back to catalog', callback_data: 'catalog' }]] } };
     case 'productaddhelp':
-      return { text: 'ADD A PRODUCT\\nSend: /product Product name | Category | Field=Value | Field=Value\\nExample: /product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream\\nEvery new product needs one active category and all required category fields.',
+      return { text: 'ADD A PRODUCT\nSend: /product Product name | Category | Field=Value | Field=Value\nExample: /product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream\nEvery new product needs one active category and all required category fields.',
         keyboard: { inline_keyboard: [[{ text: 'Back to catalog', callback_data: 'catalog' }]] } };
     case 'categoryadd': {
       requireFields(1, '/categoryadd Category name | Field 1, Field 2 (optional)');
@@ -144,11 +144,48 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     }
     case 'categories': {
       const { state } = await stateResult();
-      return { text: state.categories.length ? 'PRODUCT CATEGORIES\n' + state.categories.map((c) => {
+      const rows = state.categories.slice().sort((a, b) => a.name.localeCompare(b.name));
+      const shown = rows.slice(0, 20);
+      const keyboard = [
+        ...shown.map((category) => [{ text: (category.archived ? 'Archived · ' : '') + category.name.slice(0, 45),
+          callback_data: 'categoryview ' + category.id }]),
+        [{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }],
+      ];
+      return { text: rows.length ? 'PRODUCT CATEGORIES\n' + shown.map((c) => {
         const count = state.products.filter((p) => p.categoryId === c.id).length;
         return (c.archived ? 'ARCHIVED · ' : '') + safe(c.name) + ' — ' + count + ' product(s)\nFields: ' +
           (c.fields.length ? c.fields.map((field) => field.name + (field.required ? ' *' : '')).join(', ') : 'None');
-      }).join('\n') : 'No product categories yet. Create one with /categoryadd Category | Brand, Strain.', keyboard: { inline_keyboard: [[{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
+      }).join('\n') + (rows.length > shown.length ? '\nShowing 20 of ' + rows.length + ' categories.' : '') :
+        'No product categories yet. Create one with /categoryadd Category | Brand, Strain.',
+        keyboard: { inline_keyboard: keyboard } };
+    }
+    case 'categoryview': {
+      requireFields(1, '/categoryview Category-ID');
+      const { state } = await stateResult();
+      const category = state.categories.find((item) => item.id === values[0]);
+      if (!category) throw new BuildaError('Category not found.');
+      const products = state.products.filter((p) => p.categoryId === category.id);
+      const fieldText = category.fields.map((field) => field.name + (field.required ? ' (required)' : ' (optional)')).join(', ') || 'None';
+      return { text: 'CATEGORY: ' + safe(category.name) + '\nStatus: ' + (category.archived ? 'Archived' : 'Active') +
+        '\nFields: ' + fieldText + '\nProducts: ' + products.length +
+        (products.length ? '\n' + products.slice(0, 20).map((p) => safe(p.name) + (p.active === false ? ' (archived)' : '')).join('\n') : ''),
+        keyboard: { inline_keyboard: [
+          [{ text: 'Edit fields', callback_data: 'categoryfieldshelp ' + category.id }],
+          [{ text: category.archived ? 'Restore category' : 'Archive category',
+            callback_data: (category.archived ? 'categoryrestoreid ' : 'categoryarchiveid ') + category.id }],
+          [{ text: 'All categories', callback_data: 'categories' }, { text: 'Products', callback_data: 'products' }],
+        ] } };
+    }
+    case 'categoryfieldshelp': {
+      requireFields(1, '/categoryfieldshelp Category-ID');
+      const { state } = await stateResult();
+      const category = state.categories.find((item) => item.id === values[0]);
+      if (!category) throw new BuildaError('Category not found.');
+      const fields = category.fields.map((field) => field.name + (field.required ? '' : '?')).join(', ');
+      return { text: 'EDIT CATEGORY FIELDS\nSend: /categoryfields ' + safe(category.name) +
+        ' | Field 1, Field 2\nCurrent fields: ' + (fields || 'None') +
+        '\nAdd ? to make a field optional. Existing products must satisfy the new field definition before it can be saved.',
+        keyboard: { inline_keyboard: [[{ text: 'Back to category', callback_data: 'categoryview ' + category.id }]] } };
     }
     case 'categoryrename': {
       requireFields(2, '/categoryrename Existing category | New name');
@@ -166,14 +203,18 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       return append({ kind: 'categoryFields', date: today, categoryId: category.id, fields: parseCategoryFields(values[1].split(',')) });
     }
     case 'categoryarchive':
-    case 'categoryrestore': {
-      requireFields(1, '/' + command + ' Category name');
+    case 'categoryrestore':
+    case 'categoryarchiveid':
+    case 'categoryrestoreid': {
+      requireFields(1, '/' + command + ' Category name or ID');
       const { state } = await stateResult();
-      const category = findCategory(state, values[0]);
+      const byId = command.endsWith('id');
+      const category = byId ? state.categories.find((item) => item.id === values[0]) : findCategory(state, values[0]);
       if (!category) throw new BuildaError('Category not found.');
-      if (command === 'categoryarchive' && category.archived) throw new BuildaError('Category is already archived.');
-      if (command === 'categoryrestore' && !category.archived) throw new BuildaError('Category is already active.');
-      return append({ kind: command === 'categoryarchive' ? 'categoryArchive' : 'categoryRestore', date: today, categoryId: category.id });
+      const archive = command.startsWith('categoryarchive');
+      if (archive && category.archived) throw new BuildaError('Category is already archived.');
+      if (!archive && !category.archived) throw new BuildaError('Category is already active.');
+      return append({ kind: archive ? 'categoryArchive' : 'categoryRestore', date: today, categoryId: category.id });
     }
     case 'catalog': {
       const { state } = await stateResult();
@@ -204,22 +245,70 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'products': {
       const { state } = await stateResult();
       const rows = state.products.slice().sort((a, b) => a.name.localeCompare(b.name));
-      return { text: rows.length ? 'PRODUCTS\n' + rows.map((p) => {
+      const shown = rows.slice(0, 20);
+      const keyboard = [
+        ...shown.map((product) => [{ text: (product.active === false ? 'Archived · ' : '') + product.name.slice(0, 45),
+          callback_data: 'productview ' + product.id }]),
+        [{ text: 'Add product', callback_data: 'productaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }],
+      ];
+      return { text: rows.length ? 'PRODUCTS\n' + shown.map((p) => {
         const category = state.categories.find((c) => c.id === p.categoryId);
         const fields = Object.entries(p.attributes ?? {}).map(([k, v]) => k + ': ' + safe(v)).join(' · ');
         return (p.active === false ? 'ARCHIVED · ' : '') + safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') +
           (fields ? ' — ' + fields : '') + ' — ' + grams(p.weight);
-      }).join('\n') : 'No products yet. Use /product Name | Category | Field=Value.', keyboard: { inline_keyboard: [[{ text: 'Add product', callback_data: 'productaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
+      }).join('\n') + (rows.length > shown.length ? '\nShowing 20 of ' + rows.length + ' products.' : '') :
+        'No products yet. Use /product Name | Category | Field=Value.',
+        keyboard: { inline_keyboard: keyboard } };
+    }
+    case 'productview': {
+      requireFields(1, '/productview Product-ID');
+      const { state } = await stateResult();
+      const product = state.products.find((item) => item.id === values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      const category = state.categories.find((item) => item.id === product.categoryId);
+      const projections = projectedRevenueByUnit(product).map((row) => row.capacity + ' × ' + unitLabel(row.unit) + ': $' + row.revenue).join('\n');
+      const fields = Object.entries(product.attributes ?? {}).map(([key, value]) => key + ': ' + safe(value)).join('\n') || 'None';
+      const prices = Object.entries(product.pricing?.unitPrices ?? {}).map(([unit, price]) => unit + ': $' + price).join(' · ') || 'Not configured';
+      return { text: 'PRODUCT: ' + safe(product.name) + '\nStatus: ' + (product.active === false ? 'Archived' : 'Active') +
+        '\nCategory: ' + safe(category?.name ?? 'Legacy / uncategorized') + '\nAttributes:\n' + fields +
+        '\nOn hand: ' + grams(product.weight) + '\nInventory cost: ' + dollars(product.cost) +
+        '\nWeighted cost per gram: ' + (product.weight ? dollars(Math.round(product.cost * 1e9 / product.weight)) : 'Not established') +
+        '\nSold: ' + grams(product.sold) + '\nSales revenue: ' + dollars(product.revenue) +
+        '\nCOGS: ' + dollars(product.cogs) + '\nPrices: ' + prices +
+        '\nProjected sell-through (alternatives):\n' + (projections || 'Not established'),
+        keyboard: { inline_keyboard: [
+          [{ text: 'Pricing', callback_data: 'productpricing ' + product.id },
+            ...(category ? [{ text: 'Category', callback_data: 'categoryview ' + category.id }] : [])],
+          [{ text: 'Edit classification', callback_data: 'productedithelp ' + product.id }],
+          [{ text: product.active === false ? 'Restore product' : 'Archive product',
+            callback_data: (product.active === false ? 'productrestoreid ' : 'productarchiveid ') + product.id }],
+          [{ text: 'All products', callback_data: 'products' }, { text: 'Inventory', callback_data: 'stock' }],
+        ] } };
+    }
+    case 'productedithelp': {
+      requireFields(1, '/productedithelp Product-ID');
+      const { state } = await stateResult();
+      const product = state.products.find((item) => item.id === values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      const category = state.categories.find((item) => item.id === product.categoryId);
+      return { text: 'EDIT PRODUCT CLASSIFICATION\nSend: /productedit ' + safe(product.name) +
+        ' | Category name | Field=Value\nCurrent category: ' + safe(category?.name ?? 'Legacy / uncategorized') +
+        '\nConfigured fields: ' + (category?.fields.map((field) => field.name).join(', ') || 'Choose an active category first.'),
+        keyboard: { inline_keyboard: [[{ text: 'Back to product', callback_data: 'productview ' + product.id }]] } };
     }
     case 'productarchive':
-    case 'productrestore': {
-      requireFields(1, '/' + command + ' Product name');
+    case 'productrestore':
+    case 'productarchiveid':
+    case 'productrestoreid': {
+      requireFields(1, '/' + command + ' Product name or ID');
       const { state } = await stateResult();
-      const product = findProduct(state, values[0]);
+      const byId = command.endsWith('id');
+      const product = byId ? state.products.find((item) => item.id === values[0]) : findProduct(state, values[0]);
       if (!product) throw new BuildaError('Product not found.');
-      if (command === 'productarchive' && product.active === false) throw new BuildaError('Product is already archived.');
-      if (command === 'productrestore' && product.active !== false) throw new BuildaError('Product is already active.');
-      return append({ kind: command === 'productarchive' ? 'productArchive' : 'productRestore', date: today, product: product.name });
+      const archive = command.startsWith('productarchive');
+      if (archive && product.active === false) throw new BuildaError('Product is already archived.');
+      if (!archive && product.active !== false) throw new BuildaError('Product is already active.');
+      return append({ kind: archive ? 'productArchive' : 'productRestore', date: today, product: product.name });
     }
     case 'price': {
       requireFields(3, '/price Product | unit | price (or off)');
@@ -251,9 +340,9 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     }
     case 'pricing':
     case 'quote': {
-      requireFields(command === 'pricing' ? 1 : 3, command === 'pricing' ? '/pricing Product' : '/quote Product | quantity | unit');
+      requireFields(['pricing', 'productpricing'].includes(command) ? 1 : 3, command === 'quote' ? '/quote Product | quantity | unit' : '/pricing Product');
       const { state } = await stateResult();
-      const product = findProduct(state, values[0]);
+      const product = command === 'productpricing' ? state.products.find((item) => item.id === values[0]) : findProduct(state, values[0]);
       if (!product) throw new BuildaError('Product not found.');
       if (command === 'quote') {
         const quote = quotePrice(product.pricing ?? {}, values[2].toLowerCase(), values[1]);
