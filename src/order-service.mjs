@@ -12,6 +12,7 @@ const TRANSITIONS = {
 };
 const money = (cents) => '$' + (cents / 100).toFixed(2);
 const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0,120);
+const addDecimal = (a,b) => { const scale=1000000000n; const units=(v)=>{const [w,f='']=String(v).split('.');return BigInt(w)*scale+BigInt(f.padEnd(9,'0'));}; const n=units(a)+units(b), whole=(n/scale).toString(), fraction=(n%scale).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
 
 export class OrderService {
   constructor(store) { this.store = store; this.pool = store.pool; this.secret = store.secret; }
@@ -70,6 +71,8 @@ export class OrderService {
     const owner=String(ownerId);
     await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
     const head=await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
+    const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id",[owner]);
+    for(const item of expired.rows) await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
     const rows=await this.store.events(owner,client);
     if(rows.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
     return replay(rows,dayAt(Date.now()));
@@ -116,7 +119,7 @@ export class OrderService {
       await client.query('INSERT INTO builda_carts(owner_id,customer_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[String(ownerId),String(customerId)]);
       await client.query(`INSERT INTO builda_cart_lines(owner_id,customer_id,product_id,quantity,unit) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(owner_id,customer_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity,unit=EXCLUDED.unit`,
-        [String(ownerId),String(customerId),productId,existing.rowCount?String(Number(existing.rows[0].quantity)+Number(quantity)):String(quantity),unit]);
+        [String(ownerId),String(customerId),productId,existing.rowCount?addDecimal(existing.rows[0].quantity,quantity):String(quantity),unit]);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
