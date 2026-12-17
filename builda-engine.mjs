@@ -412,7 +412,12 @@ export function applyRow(books, { event: e, id }, today) {
     }
     case 'categoryFields': {
       const category = entity(books.categories, e.categoryId, 'Category');
-      category.fields = parseCategoryFields(e.fields ?? []);
+      const fields = parseCategoryFields(e.fields ?? []);
+      // A schema change must never strand existing products with invalid attributes.
+      for (const product of products.values()) {
+        if (product.categoryId === category.id) validateProductAttributes(fields, product.attributes ?? {});
+      }
+      category.fields = fields;
       break;
     }
     case 'categoryArchive':
@@ -426,6 +431,10 @@ export function applyRow(books, { event: e, id }, today) {
       const category = e.categoryId ? entity(books.categories, e.categoryId, 'Category') : null;
       const productId = e.productId || id;
       check(![...products.values()].some((product) => product.id === productId), 'Product ID is already assigned.');
+      if (category) {
+        check(![...products.keys()].some((existing) => customerKey(existing) === customerKey(n)),
+          'A product with this normalized name already exists.');
+      }
       if (category) {
         check(!category.archived, 'Restore this category before assigning new products to it.');
         check(e.attributes && typeof e.attributes === 'object', 'Product attributes are required.');
