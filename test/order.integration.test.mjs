@@ -45,7 +45,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await orders.transition(owner,submitted.id,'accepted','accept-101');
     await orders.transition(owner,submitted.id,'processing','processing-101');
     await orders.transition(owner,submitted.id,'ready','ready-101');
-    const fulfilled=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
+    const fulfilled=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',cashReceived:'60.00',requestKey:'fulfill-101'});
     assert.equal(fulfilled.duplicate,false);
     assert.equal(fulfilled.sales.length,1);
     const duplicateFulfillment=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
