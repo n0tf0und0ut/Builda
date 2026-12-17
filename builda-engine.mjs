@@ -1,4 +1,4 @@
-import { parseCategoryFields, validateProductAttributes, validatePricing, quantityInGrams, quotePrice } from './builda-catalog.mjs';
+import { parseCategoryFields, validateProductAttributes, validatePricing, quantityInNanograms, quotePrice } from './builda-catalog.mjs';
 import { progressHistory, forecast } from './builda-progression.mjs';
 import { beginEntry } from './builda-journal.mjs';
 import { strategyState, capitalPlan } from './builda-strategy.mjs';
@@ -531,7 +531,7 @@ export function applyRow(books, { event: e, id }, today) {
         const snapshot = e.pricingSnapshot;
         check(snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot),
           'Invalid automatic pricing snapshot.');
-        const packageWeight = quantityInGrams(String(snapshot.quantity), snapshot.unit);
+        const packageWeight = quantityInNanograms(String(snapshot.quantity), snapshot.unit);
         check(BigInt(packageWeight) === BigInt(q),
           'Automatic pricing snapshot quantity does not match the recorded inventory quantity.');
         const quote = quotePrice(p.pricing ?? {}, snapshot.unit, String(snapshot.quantity));
