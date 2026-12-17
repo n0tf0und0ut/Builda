@@ -36,6 +36,8 @@ function stockDisposition(product, sales, today, batches = []) {
         contributionPerGramCents: round(contributionPerGramCents),
         grossMargin: pricePerGramCents > 0 ? round(contributionPerGramCents / pricePerGramCents, 4) : null,
         grossContributionAtCurrentStockCents: Math.round(contributionPerGramCents * stockGrams),
+        belowWeightedCost: contributionPerGramCents < 0,
+        lossAtCurrentStockCents: Math.max(0, Math.round(-contributionPerGramCents * stockGrams)),
       };
     });
   let action, rationale;
@@ -61,6 +63,41 @@ function stockDisposition(product, sales, today, batches = []) {
     recentDailySales: dailyVelocity > 0 ? round(dailyVelocity, 3) : null,
     estimatedDaysToClear: daysToClear === null ? null : Math.ceil(daysToClear),
     action, rationale, priceGuidance, priceScenarios,
+    dispositionComparisons: [
+      {
+        disposition: 'hold',
+        status: priceScenarios.length ? 'quantified' : 'insufficient_data',
+        estimatedDaysToClear: daysToClear === null ? null : Math.ceil(daysToClear),
+        grossContributionAtCurrentStockCents: priceScenarios[0]?.grossContributionAtCurrentStockCents ?? null,
+        rationale: 'Retains the current realized price. Clearance timing is a straight-line calculation from recorded 60-day sales, not a forecast.',
+      },
+      {
+        disposition: 'controlled_markdown',
+        status: priceScenarios.length ? 'sensitivity_only' : 'insufficient_data',
+        scenarios: priceScenarios.filter((scenario) => scenario.discountPercent > 0),
+        rationale: '10% and 20% are price sensitivities only. No demand response is assumed. Any scenario below weighted cost exposes the estimated loss explicitly and requires owner approval.',
+      },
+      {
+        disposition: 'bundle',
+        status: 'requires_owner_inputs',
+        rationale: 'Not quantified: Builda has no configured bundle composition, companion-product allocation or bundle selling price for this stock.',
+        missingInputs: ['bundle contents', 'bundle selling price', 'companion-product cost allocation'],
+      },
+      {
+        disposition: 'liquidate',
+        status: 'requires_owner_inputs',
+        rationale: 'Not quantified: no liquidation offer, clearance price or disposal recovery value is recorded.',
+        missingInputs: ['liquidation or clearance price', 'any disposal/recovery cost'],
+      },
+      {
+        disposition: 'discontinue',
+        status: dailyVelocity <= 0 ? 'review_recommended' : 'owner_review',
+        remainingStockCostCents: product.cost,
+        rationale: dailyVelocity <= 0
+          ? 'No sale is recorded in the last 60 days. Pause reordering and review whether to sell down or retire the product.'
+          : 'Review whether the product still belongs in the catalog; remaining stock and its carrying cost stay visible until disposition is recorded.',
+      },
+    ],
     alternatives: ['Continue at current price', 'Controlled markdown', 'Bundle with another product', 'Liquidate', 'Discontinue', 'Hold and reassess'],
     breakEvenFloorPriceCents: costPerGramCents === null ? null : Math.ceil(costPerGramCents), priceUnit,
     priceDecision: historicPricePerGramCents === null || costPerGramCents === null
