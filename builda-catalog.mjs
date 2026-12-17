@@ -11,7 +11,7 @@ export const RETAIL_UNITS = Object.freeze({
   p: 448_000_000_000,
 });
 export const RETAIL_UNIT_LABELS = Object.freeze({
-  g: 'gram', eighth: 'eighth', quarter: 'quarter', half: 'half',
+  g: 'gram', eighth: 'eighth-ounce', quarter: 'quarter-ounce', half: 'half-ounce',
   oz: 'ounce', qp: 'quarter pound', hp: 'half pound', p: 'pound',
 });
 const normalized = (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
