@@ -107,8 +107,9 @@ async function databaseSchema(client) {
     ledger:ledger.rows.map(row=>Number(row.version)),
     application:app.rows.map(row=>Number(row.version)),
   };
-  if(!schemaVersions.ledger.includes(1)||!schemaVersions.application.includes(1))
-    throw new Error('Database schema migration markers are missing or incomplete.');
+  if(JSON.stringify(schemaVersions.ledger)!==JSON.stringify([1])||
+      JSON.stringify(schemaVersions.application)!==JSON.stringify([1]))
+    throw new Error('Database schema migration versions are incomplete or unsupported by this application revision.');
   return {names,schemaVersions};
 }
 async function captureSnapshot(client,store,asOfDate) {
