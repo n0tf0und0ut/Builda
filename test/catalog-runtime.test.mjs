@@ -103,7 +103,8 @@ test('catalog navigation exposes category and product creation actions without a
   const categoryPrompt = await executeText('/categoryaddhelp', ctx);
   assert.match(categoryPrompt.text, /categoryadd Flower/);
   const productPrompt = await executeText('/productaddhelp', ctx);
-  assert.match(productPrompt.text, /product Blue Dream/);
+  assert.match(productPrompt.text, /CREATE A CATEGORY FIRST/);
+  assert.ok(productPrompt.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'categoryaddhelp'));
 });
 
 test('category and product browse screens are linked by stable IDs', async () => {
