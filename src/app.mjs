@@ -98,7 +98,7 @@ export async function runBot({ api, store, orders, ownerId, signal }) {
       await waitForRetry(3000, signal);
       continue;
     }
-    for (const update of updates) {
+    await orders.expire(ownerId).catch(() => {});\n    for (const update of updates) {
       if (signal?.aborted) break;
       offset = Math.max(offset, update.update_id + 1);
       try {
