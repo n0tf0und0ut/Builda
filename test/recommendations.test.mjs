@@ -66,6 +66,19 @@ test('financial resilience exposes receivables and customer-credit and loyalty l
   assert.match(rows.find(item => item.type === 'receivables_review').missingInputs.join(' '), /aging/);
 });
 
+test('unpriced loyalty entitlements remain an explicitly unknown financial exposure', () => {
+  const state = sampleState();
+  state.rewardValue = null;
+  state.loyaltyEntitlements = [{ id: 'entitlement-1', customerId: 'customer-1' }];
+  state.summary.loyaltyRewardPayable = 0;
+  const recommendation = businessRecommendations(state, '2026-12-01')
+    .find(item => item.type === 'unpriced_loyalty_entitlement');
+  assert.ok(recommendation);
+  assert.equal(recommendation.amountCents, null);
+  assert.match(recommendation.rationale, /must remain unknown/);
+  assert.deepEqual(recommendation.missingInputs, ['owner-approved fixed reward value']);
+});
+
 test('replenishment reports stock coverage and withholds quantity until constraints are known', () => {
   const row = replenishmentAssessment(sampleState(), '2026-12-01')[0];
   assert.equal(row.currentStockGrams, 850);
