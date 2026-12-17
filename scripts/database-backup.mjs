@@ -213,7 +213,7 @@ async function postgresTool(name,major) {
   return name;
 }
 function clientMajor(version) {
-  const match=String(version).match(/\\(PostgreSQL\\)\\s+(\\d+)/i);
+  const match=String(version).match(/\(PostgreSQL\)\s+(\d+)/i);
   return match?Number(match[1]):null;
 }
 async function ensureEmptyDatabase(pool) {
