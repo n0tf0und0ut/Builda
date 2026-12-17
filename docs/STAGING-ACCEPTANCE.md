@@ -29,6 +29,20 @@ This is a test procedure, not a claim that staging or production has been accept
 - Confirm a customer can see only their own catalog, cart, and orders.
 - Confirm two Telegram users with identical display names retain separate immutable identities and credit balances.
 
+## Telegram navigation and task timing
+
+- Verify the owner main menu and Help menu use inline buttons rather than command-reference dumps.
+- Test Back and Cancel from every multi-step workflow, including product/category editing, customer credit, order review, and recommendation detail.
+- Test pagination at the first, middle, and last page; return from a product detail screen and confirm the previous list position is preserved.
+- Test confirmation prompts for irreversible or financially consequential actions. Declining a confirmation must leave records unchanged.
+- Test empty catalog, empty inventory, no customers, empty cart, no orders, no history, and no failed notifications.
+- Replay identical callback IDs and Telegram update IDs. Confirm the action is idempotent and the user receives a clear duplicate/already-processed response.
+- Interrupt a multi-step interaction, restart the process, and verify the user can return to the main menu without a stuck conversation.
+- Verify owner and customer keyboards expose only their permitted actions and that customer order history and credit remain isolated.
+- Verify navigation after editing a product returns to the correct product/category context and that archived products cannot be ordered.
+
+Measure five routine tasks with a screen recording and stopwatch: open inventory and find a product; view a product's price; record a stock adjustment; find a customer balance; and review/accept a valid customer order. Run each task three times from the main menu. Record all elapsed times, including Telegram response time, and report median and maximum. A routine task should have a median under 15 seconds without sacrificing confirmation or validation. Record any task that misses the target as a UX acceptance defect; do not hide it by excluding taps or network delays.
+
 ## Catalog, inventory, and pricing
 
 - Create and archive categories; confirm historical product classifications remain intact.
