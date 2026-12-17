@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfig } from '../src/config.mjs';
-import { executeText } from '../src/commands.mjs';
+import { executeText, executeCallback } from '../src/commands.mjs';
 import { businessRecommendations, replenishmentAssessment } from '../src/recommendations.mjs';
 import { handleUpdate } from '../src/app.mjs';
 import { replay } from '../builda-engine.mjs';
@@ -45,6 +45,50 @@ test('command validation refuses malformed money and missing fields', async () =
   const ctx = { store, ownerId: '42', updateId: 1, today: '2026-12-16' };
   await assert.rejects(executeText('/expense Cash | fuel | -5', ctx), /valid USD amount/);
   await assert.rejects(executeText('/purchase Flower | 1 | g | 10.00', ctx), /Syntax:/);
+});
+
+test('catalog requires categories, configures exact-cent measurement prices and navigates inline', async () => {
+  const products = [];
+  const catalog = {
+    categories: [{ id: 'category-1', name: 'Flower' }],
+    products: [],
+  };
+  const store = {
+    append: async (_owner, event) => {
+      if (event.kind === 'product') products.push({ name: event.name, weight: 0, cost: 0 });
+      return { duplicate: false, seq: products.length, id: 'ledger-' + products.length };
+    },
+    state: async () => ({ state: { products, customers: [] } }),
+    getCatalog: async () => catalog,
+    registerCatalogProduct: async (_owner, name, categoryName) => {
+      const product = { id: 'catalog-1', name, categoryId: 'category-1', categoryName, archived: false, prices: [] };
+      catalog.products = [product];
+      return product;
+    },
+    setCatalogPrice: async (_owner, name, unit, amount) => {
+      const priceCents = Math.round(Number(amount) * 100);
+      catalog.products[0].prices = [{ unit, priceCents }];
+      return { unit, priceCents };
+    },
+    setCatalogArchived: async (_owner, id, archived) => {
+      catalog.products[0].archived = archived;
+      return { id, archived };
+    },
+  };
+  const ctx = { store, ownerId: '42', updateId: 400, today: '2026-12-16' };
+  await assert.rejects(executeText('/product Flower', ctx), /Product name \\| Category name/);
+  assert.equal(products.length, 0);
+  await executeText('/product Flower | Flower', ctx);
+  assert.equal(products.length, 1);
+  await executeText('/price Flower | eighth | 25.00', ctx);
+  assert.equal(catalog.products[0].prices[0].priceCents, 2500);
+  const home = await executeText('/catalog', ctx);
+  assert.equal(home.keyboard.inline_keyboard[0][0].callback_data, 'catalog:category:category-1');
+  const detail = await executeCallback('catalog:product:catalog-1', ctx);
+  assert.match(detail.text, /⅛ oz — \\$25.00/);
+  const archived = await executeCallback('catalog:archive:catalog-1', ctx);
+  assert.equal(catalog.products[0].archived, true);
+  assert.match(archived.text, /Status: Archived/);
 });
 
 test('30-day stock review does not create arbitrary markdown prices or buy quantities', () => {
