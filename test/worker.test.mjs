@@ -49,7 +49,7 @@ test('Worker rejects unconfigured webhook and malformed updates', async () => {
 
 test('Worker PostgreSQL migration matches the canonical production migration', async () => {
   let executed;
-  const pool = { query: async (sql) => { executed = sql; return { rows: [] }; } };
+  const pool = { connect: async () => ({}), query: async (sql) => { executed = sql; return { rows: [] }; } };
   const store = new WorkerPostgresStore(pool, '0'.repeat(64));
   await store.migrate();
   const canonical = await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8');
