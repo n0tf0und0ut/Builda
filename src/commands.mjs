@@ -55,14 +55,15 @@ const menu = [
   [{ text: 'Inventory', callback_data: 'stock' }],
   [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Customers', callback_data: 'customers' }],
   [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
-  [{ text: 'Loyalty', callback_data: 'loyalty' }, { text: 'Help', callback_data: 'help' }],
+  [{ text: 'Orders', callback_data: 'orders' }, { text: 'Loyalty', callback_data: 'loyalty' }],
+  [{ text: 'Help', callback_data: 'help' }],
 ];
 
 export const mainMenu = { inline_keyboard: menu };
 export const commandHelp = `BUILDA — PRIVATE OWNER MENU
 
 Quick views
-/report — cash, inventory, debt, receivables, payables and equity
+/orders — customer order inbox and fulfillment\n/orderfulfill Order-ID | business cash account | pickup or delivery — record fully settled fulfillment\n/report — cash, inventory, debt, receivables, payables and equity
 /stock — inventory and current carrying cost
 /recommend — business-owner recommendations
 /replenish — replenishment assessment and missing inputs
