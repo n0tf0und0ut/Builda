@@ -52,7 +52,7 @@ test('durable notification outbox survives retries, deduplicates expiry, and ser
     assert.notEqual(workerA[0].id,workerB[0].id,'concurrent workers must claim distinct notifications');
 
     const retry=await orders.markNotificationFailed(workerA[0].id,{status:503});
-    assert.equal(retry.status,'pending');
+    assert.equal(retry.status,'retryable');
     const permanent=await orders.markNotificationFailed(workerB[0].id,{status:400});
     assert.equal(permanent.status,'failed','non-rate-limit Telegram 4xx failures are permanent');
     await pool.query('UPDATE builda_notification_outbox SET next_attempt_at=NOW() WHERE id=$1',[workerA[0].id]);
