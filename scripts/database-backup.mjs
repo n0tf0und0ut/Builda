@@ -205,6 +205,17 @@ async function serverMajor(pool) {
   const r=await pool.query("SELECT current_setting('server_version_num')::integer AS version");
   return Math.floor(Number(r.rows[0].version)/10000);
 }
+async function postgresTool(name,major) {
+  const versioned='/usr/lib/postgresql/'+major+'/bin/'+name;
+  try { await access(versioned); return versioned; } catch {}
+  const suffixed=name+'-'+major;
+  try { await execFileAsync(suffixed,['--version'],{env:process.env}); return suffixed; } catch {}
+  return name;
+}
+function clientMajor(version) {
+  const match=String(version).match(/\\(PostgreSQL\\)\\s+(\\d+)/i);
+  return match?Number(match[1]):null;
+}
 async function ensureEmptyDatabase(pool) {
   const result=await pool.query(`SELECT COUNT(*)::integer AS count FROM pg_class c
     JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -228,11 +239,15 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
   let backupPublished=false;
   try {
     const major=await serverMajor(pool);
+    const pgDump=await postgresTool('pg_dump',major);
+    const pgDumpVersion=(await run(pgDump,['--version'],process.env)).stdout.trim();
+    if(clientMajor(pgDumpVersion)!==major)
+      throw new Error('pg_dump major version must match PostgreSQL '+major+'. Install the matching PostgreSQL client package.');
     client=await pool.connect();
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const snapshot=(await client.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
     const {args,env}=connectionArgs(databaseUrl);
-    await run('pg_dump',[...args,'--format=custom','--no-owner','--no-acl','--lock-wait-timeout=30s','--snapshot='+snapshot,'--file='+dumpPath],env);
+    await run(pgDump,[...args,'--format=custom','--no-owner','--no-acl','--lock-wait-timeout=30s','--snapshot='+snapshot,'--file='+dumpPath],env);
     const asOfDate=dayAt(Date.now());
     const store=new PostgresStore(pool,ledgerKey);
     const snapshotData=await captureSnapshot(client,store,asOfDate);
@@ -243,7 +258,7 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
     const manifest={
       format:FORMAT,formatVersion:FORMAT_VERSION,createdAt:new Date().toISOString(),
       asOfDate,sourceDatabaseFingerprint:databaseFingerprint(databaseUrl),
-      postgresMajor:major,pgDumpVersion:(await run('pg_dump',['--version'],process.env)).stdout.trim(),
+      postgresMajor:major,pgDumpVersion,
       encryptedFile:path.basename(absolute),encryptedBytes:(await stat(encryptedPath)).size,
       ciphertextSha256:await hashFile(encryptedPath),encryption,
       ...snapshotData,
@@ -287,10 +302,14 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     const major=await serverMajor(pool);
     if(major!==manifest.postgresMajor)
       throw new Error('PostgreSQL major version mismatch. Restore requires PostgreSQL '+manifest.postgresMajor+'.');
+    const pgRestore=await postgresTool('pg_restore',major);
+    const pgRestoreVersion=(await run(pgRestore,['--version'],process.env)).stdout.trim();
+    if(clientMajor(pgRestoreVersion)!==major)
+      throw new Error('pg_restore major version must match PostgreSQL '+major+'. Install the matching PostgreSQL client package.');
     await decryptFile(backupPath,dumpPath,backupKey,manifest.encryption?.iv,manifest.encryption?.authTag);
     const {args,env}=connectionArgs(databaseUrl);
-    await run('pg_restore',['--list',dumpPath],env);
-    await run('pg_restore',[...args,'--exit-on-error','--single-transaction','--no-owner','--no-acl',dumpPath],env);
+    await run(pgRestore,['--list',dumpPath],env);
+    await run(pgRestore,[...args,'--exit-on-error','--single-transaction','--no-owner','--no-acl',dumpPath],env);
     const store=new PostgresStore(pool,ledgerKey);
     const client=await pool.connect();
     try {
