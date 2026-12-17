@@ -719,7 +719,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
         'Profit and cash flow are different measures; this period reflects recorded ledger activity only.',
         'Recent recorded profitability and cash flow:',
         ...(recentPeriods.length ? recentPeriods.map(period =>
-          `${period.month}: gross profit ${dollars(period.grossProfit)}; gross margin ${period.revenue > 0 ? (period.grossProfit / period.revenue * 100).toFixed(1) + '%' : 'not established'}; net profit ${dollars(period.netProfit)}; business cash flow ${dollars(period.businessCashFlow)}`
+          `${period.month}: revenue ${dollars(period.revenue)}; COGS ${dollars(period.cogs)}; gross profit ${dollars(period.grossProfit)}; gross margin ${period.revenue > 0 ? (period.grossProfit / period.revenue * 100).toFixed(1) + '%' : 'not established'}; operating expenses ${dollars(period.expenses)}; net profit ${dollars(period.netProfit)}; business cash flow ${dollars(period.businessCashFlow)}; profit/hour ${period.profitPerHour == null ? 'not established (time data missing)' : dollars(period.profitPerHour)}`
         ) : ['No monthly ledger periods are established.']),
         `Business cash: ${dollars(s.businessCash)}`,
         `Personal cash: ${dollars(s.personalCash)}`,
