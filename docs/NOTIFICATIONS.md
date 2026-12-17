@@ -14,7 +14,7 @@ The outbox is shared by the Node.js polling runtime and the Cloudflare webhook r
 - `delivered`: Telegram accepted the send request and the outbox acknowledgement was stored.
 - `failed`: retry limit reached or Telegram returned a permanent client error.
 
-Workers claim rows with `FOR UPDATE SKIP LOCKED`; concurrent workers cannot claim the same row at the same time. A stale `sending` lease is recovered after its lease expires. Delivery attempts are bounded at eight. Retry delay starts at 30 seconds, doubles after each failure, and is capped at one hour. Telegram HTTP 4xx errors other than 429 are treated as permanent; rate limits, server errors, and transport failures remain retryable.
+Workers claim rows with `FOR UPDATE SKIP LOCKED`; concurrent workers cannot claim the same row at the same time. The delivery loop claims one row immediately before sending rather than leasing a large sequential batch, so later notifications do not expire while waiting in memory. Telegram API requests have a 25-second timeout under the 60-second lease. A stale `sending` lease is recovered after its lease expires. Delivery attempts are bounded at eight. Retry delay starts at 30 seconds, doubles after each failure, and is capped at one hour. Telegram HTTP 4xx errors other than 429 are treated as permanent; rate limits, server errors, and transport failures remain retryable.
 
 A notification is not a financial event. Enqueueing, retrying, or failing a notification cannot post a sale, change a reservation, fulfill an order, or alter ledger balances. The order expiry and reservation release commit before delivery is attempted.
 
