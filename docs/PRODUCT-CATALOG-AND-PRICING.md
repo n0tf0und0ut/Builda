@@ -183,7 +183,7 @@ The existing inline-keyboard Telegram interface remains the only user interface.
 
 ## Out of scope
 
-Nested category trees, multiple warehouses, SKU/variant matrices, barcode scanning, supplier marketplaces, automated purchasing, external market-based repricing, promotional scheduling, customer checkout, a web dashboard, a Telegram Mini App, and replacement of the existing accounting engine.
+Nested category trees, multiple warehouses, SKU/variant matrices, barcode scanning, supplier marketplaces, automated purchasing, external market-based repricing, promotional scheduling, a web dashboard, a Telegram Mini App, and replacement of the existing accounting engine.
 
 ## Countable inventory and lot traceability
 
