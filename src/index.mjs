@@ -7,7 +7,7 @@ import { OrderService } from './order-service.mjs';
 const config = loadConfig();
 const pool = await createPool(config.databaseUrl);
 const store = new PostgresStore(pool, config.key);
-const orders = new OrderService(store);
+const orders = new OrderService(store, { expiryMinutes: config.orderExpiryMinutes });
 const api = new TelegramApi(config.token);
 const lockClient = await pool.connect();
 let stopping = false;
