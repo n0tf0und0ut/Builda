@@ -62,6 +62,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
   } finally {
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});
+    await pool.query('DELETE FROM builda_carts WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.end();
   }
 });
