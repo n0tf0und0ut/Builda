@@ -40,6 +40,7 @@ test('category fields are customizable, normalized, and required only when confi
     { Brand: 'Brand A', Strain: 'Blue Dream' });
   assert.throws(() => validateProductAttributes(fields, { Brand: 'Brand A' }), /Strain/);
   assert.throws(() => validateProductAttributes(fields, { Brand: 'A', brand: 'B', Strain: 'Blue Dream' }), /more than once/);
+  assert.throws(() => validateProductAttributes(fields, { Brand: 'Brand\\nA', Strain: 'Blue Dream' }), /control characters/);
   assert.throws(() => parseCategoryFields('Brand, brand'), /unique category fields/);
   assert.throws(() => parseCategoryFields('__proto__'), /reserved/);
   assert.throws(() => parseCategoryFields('Brand, Product|Size'), /cannot contain/);
