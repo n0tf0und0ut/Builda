@@ -1,0 +1,60 @@
+import { handleUpdate } from './app.mjs';
+import { PostgresStore, createPool } from './store/postgres.mjs';
+import { TelegramApi } from './telegram.mjs';
+
+let runtimePromise;
+
+function required(env, name) {
+  const value = env[name]?.trim();
+  if (!value) throw new Error(`Missing required Worker secret: ${name}`);
+  return value;
+}
+
+async function runtime(env) {
+  if (!runtimePromise) {
+    runtimePromise = (async () => {
+      if (!env.HYPERDRIVE?.connectionString) throw new Error('Hyperdrive binding HYPERDRIVE is not configured.');
+      const token = required(env, 'TELEGRAM_BOT_TOKEN');
+      const ownerId = required(env, 'BUILDA_OWNER_TELEGRAM_ID');
+      const key = required(env, 'BUILDA_LEDGER_KEY');
+      const webhookSecret = required(env, 'TELEGRAM_WEBHOOK_SECRET');
+      if (!/^\\d{1,20}$/.test(ownerId)) throw new Error('Invalid BUILDA_OWNER_TELEGRAM_ID.');
+      if (!/^[a-f0-9]{64}$/i.test(key)) throw new Error('Invalid BUILDA_LEDGER_KEY.');
+      if (!/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) throw new Error('Invalid TELEGRAM_WEBHOOK_SECRET.');
+      const pool = await createPool(env.HYPERDRIVE.connectionString);
+      const store = new PostgresStore(pool, key);
+      await store.migrate();
+      return { api: new TelegramApi(token), store, ownerId, webhookSecret };
+    })().catch((error) => {
+      runtimePromise = undefined;
+      throw error;
+    });
+  }
+  return runtimePromise;
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/') {
+      return Response.json({ service: 'Builda', status: 'ok' });
+    }
+    if (request.method !== 'POST' || url.pathname !== '/telegram') {
+      return new Response('Not found', { status: 404 });
+    }
+    try {
+      const configured = await runtime(env);
+      const supplied = request.headers.get('X-Telegram-Bot-Api-Secret-Token') ?? '';
+      if (supplied !== configured.webhookSecret) return new Response('Unauthorized', { status: 401 });
+      const length = Number(request.headers.get('content-length') ?? 0);
+      if (length > 1_000_000) return new Response('Payload too large', { status: 413 });
+      const update = await request.json();
+      if (!update || !Number.isSafeInteger(update.update_id)) return new Response('Invalid update', { status: 400 });
+      await handleUpdate(update, configured);
+      return new Response('ok');
+    } catch {
+      // Return a failure so Telegram retries; never expose secrets or ledger details.
+      return new Response('Temporarily unavailable', { status: 500 });
+    }
+  },
+};
