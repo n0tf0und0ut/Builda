@@ -54,8 +54,9 @@ function stockDisposition(product, sales, today, batches = []) {
     action = 'HOLD; MONITOR SELL-THROUGH';
     rationale = `At the recorded 60-day sales pace, current stock would take approximately ${Math.ceil(daysToClear)} days to clear. The recorded rate alone does not justify sacrificing price.`;
   }
+  const priceUnit = product.inventoryUnit ?? 'g';
   const priceGuidance = priceScenarios.length
-    ? `Historic realized price: ${money(historicPricePerGramCents)}/g. Current weighted cost: ${money(costPerGramCents)}/g. The 0%, 10%, and 20% price scenarios are comparisons only; no demand lift, carrying cost, or markdown optimum can be inferred from current records.`
+    ? `Historic realized price: ${money(historicPricePerGramCents)}/${priceUnit}. Current weighted cost: ${money(costPerGramCents)}/${priceUnit}. The 0%, 10%, and 20% price scenarios are comparisons only; no demand lift, carrying cost, or markdown optimum can be inferred from current records.`
     : 'Insufficient realized price or current cost history to calculate defensible price scenarios.';
   return {
     type: 'stock_disposition', product: product.name, stockGrams: round(stockGrams, 3),
@@ -67,7 +68,7 @@ function stockDisposition(product, sales, today, batches = []) {
     action, rationale, priceGuidance, priceScenarios,
     alternatives: ['Continue at current price', 'Controlled markdown', 'Bundle with another product', 'Liquidate', 'Discontinue', 'Hold and reassess'],
     batchAging, batchCount: batchAging.length,
-    breakEvenFloorPriceCents: costPerGramCents === null ? null : Math.ceil(costPerGramCents),
+    breakEvenFloorPriceCents: costPerGramCents === null ? null : Math.ceil(costPerGramCents), priceUnit,
     priceDecision: historicPricePerGramCents === null || costPerGramCents === null
       ? 'No defensible markdown price: realized price or current cost is missing.'
       : historicPricePerGramCents <= costPerGramCents
