@@ -52,6 +52,10 @@ function validateNewEvent(input, eventId) {
   if (event.kind === 'sale') validateSale(event, eventId);
   if (event.kind === 'customer' && (typeof event.customerId !== 'string' || !event.customerId.trim()))
     throw new BuildaError('New customer records require an immutable customer ID.');
+  if (event.kind === 'product' &&
+      (typeof event.categoryId !== 'string' || !event.categoryId.trim() ||
+       typeof event.productId !== 'string' || !event.productId.trim()))
+    throw new BuildaError('New products require a category and immutable product ID.');
   if (event.kind === 'correct' || event.kind === 'correctGroup') {
     for (const edit of correctionEdits(event)) {
       if (edit.replacement && ['refund', 'returnStock'].includes(edit.replacement.kind))
@@ -62,6 +66,10 @@ function validateNewEvent(input, eventId) {
       if (edit.replacement?.kind === 'customer' &&
         (typeof edit.replacement.customerId !== 'string' || !edit.replacement.customerId.trim()))
         throw new BuildaError('Corrected customer records require an immutable customer ID.');
+      if (edit.replacement?.kind === 'product' &&
+          (typeof edit.replacement.categoryId !== 'string' || !edit.replacement.categoryId.trim() ||
+           typeof edit.replacement.productId !== 'string' || !edit.replacement.productId.trim()))
+        throw new BuildaError('Corrected new products require a category and immutable product ID.');
     }
   }
   return event;
