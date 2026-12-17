@@ -48,6 +48,21 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(raceReservation.rows[0].quantity,'7000000000');
     const raceWinnerCustomer=race[0].status==='fulfilled'?'race-customer-a':'race-customer-b';
     await orders.cancelCustomer(owner,raceWinners[0].value.id,raceWinnerCustomer,'race-cancel');
+
+    // Concurrent stock adjustments must serialize against a live customer reservation.
+    await orders.add(owner,'reservation-adjustment-customer',product3Id,'2','eighth','reservation-adjustment-cart');
+    const adjustmentOrder=await orders.submit(owner,'reservation-adjustment-customer','Reservation Adjustment','reservation-adjustment-submit');
+    const adjustments=await Promise.allSettled([
+      store.append(owner,{kind:'sale',date,product:'Concurrent Test',productId:product3Id,productSnapshot:product3Snapshot,quantity:'2',unit:'g',amount:'20.00',received:'20.00',method:'pickup',account:'Business Cash',customer:'Walk-in'},{requestKey:'concurrent-stock-adjustment-a'}),
+      store.append(owner,{kind:'sale',date,product:'Concurrent Test',productId:product3Id,productSnapshot:product3Snapshot,quantity:'2',unit:'g',amount:'20.00',received:'20.00',method:'pickup',account:'Business Cash',customer:'Walk-in'},{requestKey:'concurrent-stock-adjustment-b'}),
+    ]);
+    assert.equal(adjustments.filter(item=>item.status==='fulfilled').length,1);
+    assert.equal(adjustments.filter(item=>item.status==='rejected').length,1);
+    const protectedReservation=await pool.query("SELECT SUM(quantity_nanograms)::text AS quantity FROM builda_inventory_reservations WHERE order_id=$1 AND status='active'",[adjustmentOrder.id]);
+    assert.equal(protectedReservation.rows[0].quantity,'7000000000');
+    assert.equal((await store.state(owner,date)).state.products.find(item=>item.id===product3Id).weight,8_000_000_000);
+    await orders.cancelCustomer(owner,adjustmentOrder.id,'reservation-adjustment-customer','reservation-adjustment-cancel');
+
     await orders.add(owner,'cart-quantity-test',product2Id,'1','g','cart-add-1');
     await orders.add(owner,'cart-quantity-test',product2Id,'1','g','cart-add-2');
     assert.equal((await orders.cart(owner,'cart-quantity-test'))[0].quantity,'2');
@@ -87,12 +102,26 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     );
 
     await orders.transition(owner,submitted.id,'accepted','accept-101');
+    let reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
+    assert.equal(reservationState.rows[0].status,'active');
     await orders.transition(owner,submitted.id,'processing','processing-101');
-    await orders.transition(owner,submitted.id,'ready','ready-101');
-    const fulfilled=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',cashReceived:'40.00',creditId:customerCredit.id,creditApplied:'20.00',requestKey:'fulfill-101'});
+    reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
+    assert.equal(reservationState.rows[0].status,'active');
+    const restartedOrders=new OrderService(store);
+    await restartedOrders.transition(owner,submitted.id,'ready','ready-101');
+    reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
+    assert.equal(reservationState.rows[0].status,'active');
+    await assert.rejects(
+      restartedOrders.fulfill(owner,submitted.id,{account:'Missing Account',method:'pickup',cashReceived:'40.00',creditId:customerCredit.id,creditApplied:'20.00',requestKey:'fulfill-101-failed'}),
+      /account/i,
+    );
+    assert.equal((await restartedOrders.detail(owner,submitted.id)).order.status,'ready');
+    reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
+    assert.equal(reservationState.rows[0].status,'active','failed fulfillment must not consume stock reservations');
+    const fulfilled=await restartedOrders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',cashReceived:'40.00',creditId:customerCredit.id,creditApplied:'20.00',requestKey:'fulfill-101'});
     assert.equal(fulfilled.duplicate,false);
     assert.equal(fulfilled.sales.length,1);
-    const duplicateFulfillment=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
+    const duplicateFulfillment=await restartedOrders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
     assert.equal(duplicateFulfillment.duplicate,true);
 
     const detail=await orders.detail(owner,submitted.id);
@@ -153,6 +182,13 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal((await orders.detail(owner,cancelled.id)).order.status,'cancelled');
     const released=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[cancelled.id]);
     assert.equal(released.rows[0].status,'released');
+
+    await orders.add(owner,'customer-decline',product2Id,'1','g');
+    const declined=await orders.submit(owner,'customer-decline','Customer Decline','submit-decline');
+    await orders.transition(owner,declined.id,'declined','decline-order');
+    assert.equal((await orders.detail(owner,declined.id)).order.status,'declined');
+    const declinedReservation=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[declined.id]);
+    assert.equal(declinedReservation.rows[0].status,'released');
 
     await orders.add(owner,'customer-505',productId,'1','g');
     const expiring=await orders.submit(owner,'customer-505','Customer Five','submit-505');
