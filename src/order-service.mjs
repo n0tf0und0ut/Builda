@@ -376,12 +376,13 @@ export class OrderService {
     const status=Number(error?.status ?? error?.statusCode ?? error?.response?.status);
     const code=Number.isInteger(status)?'TELEGRAM_HTTP_'+status:
       (typeof error?.code==='string'&&/^[A-Z0-9_]{1,48}$/.test(error.code)?error.code:'TELEGRAM_DELIVERY_FAILED');
+    const permanent=Number.isInteger(status)&&status>=400&&status<500&&status!==429;
     const result=await this.pool.query(`UPDATE builda_notification_outbox
-      SET status=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'pending' END,
+      SET status=CASE WHEN attempts>=max_attempts OR $3::boolean THEN 'failed' ELSE 'pending' END,
           next_attempt_at=NOW()+make_interval(secs=>LEAST(3600,30*power(2,GREATEST(attempts-1,0))::integer)),
           lease_until=NULL,failure_code=$2,updated_at=NOW()
       WHERE id=$1 AND status='sending'
-      RETURNING status,attempts,max_attempts`,[id,code]);
+      RETURNING status,attempts,max_attempts`,[id,code,permanent]);
     return result.rows[0] ?? null;
   }
 
