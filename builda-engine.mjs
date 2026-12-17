@@ -1,4 +1,4 @@
-import { parseCategoryFields, validateProductAttributes, validatePricing } from './builda-catalog.mjs';
+import { parseCategoryFields, validateProductAttributes, validatePricing, quantityInGrams, quotePrice } from './builda-catalog.mjs';
 import { progressHistory, forecast } from './builda-progression.mjs';
 import { beginEntry } from './builda-journal.mjs';
 import { strategyState, capitalPlan } from './builda-strategy.mjs';
@@ -527,6 +527,20 @@ export function applyRow(books, { event: e, id }, today) {
         orderId = optional(e, 'orderId') || id;
       check(paid + creditApplied <= c, 'Cash plus customer credit exceeds sale amount.');
       if (e.settled === true) check(paid + creditApplied === c, 'New customer sales must be fully settled by cash and/or one customer credit.');
+      if (e.pricingSnapshot != null) {
+        const snapshot = e.pricingSnapshot;
+        check(snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot),
+          'Invalid automatic pricing snapshot.');
+        const packageWeight = quantityInGrams(String(snapshot.quantity), snapshot.unit);
+        check(BigInt(packageWeight) === BigInt(q),
+          'Automatic pricing snapshot quantity does not match the recorded inventory quantity.');
+        const quote = quotePrice(p.pricing ?? {}, snapshot.unit, String(snapshot.quantity));
+        check(snapshot.unitPrice === quote.unitPrice &&
+          snapshot.discountCents === quote.discountCents &&
+          snapshot.discountPercent === quote.discountPercent &&
+          snapshot.totalCents === quote.totalCents && quote.totalCents === c,
+          'Automatic pricing snapshot does not match the product price in effect at this ledger position.');
+      }
       check(q <= p.weight, 'Sale exceeds recorded inventory.');
       check(['delivery', 'pickup'].includes(e.method), 'Choose delivery or pickup.');
       const cust = customer(e.customer, optional(e, 'customerId') || null);
