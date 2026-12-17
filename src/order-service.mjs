@@ -15,7 +15,7 @@ const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice
 const addDecimal = (a,b) => { const scale=1000000000n; const units=(v)=>{const [w,f='']=String(v).split('.');return BigInt(w)*scale+BigInt(f.padEnd(9,'0'));}; const n=units(a)+units(b), whole=(n/scale).toString(), fraction=(n%scale).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
 
 export class OrderService {
-  constructor(store) { this.store = store; this.pool = store.pool; this.secret = store.secret; }
+  constructor(store,{expiryMinutes=30}={}) { this.store = store; this.pool = store.pool; this.secret = store.secret; if(!Number.isInteger(expiryMinutes)||expiryMinutes<5||expiryMinutes>1440) throw new TypeError('Order expiry must be 5–1440 minutes.'); this.expiryMinutes=expiryMinutes; }
 
   async migrate() {
     await this.pool.query(`
@@ -60,6 +60,11 @@ export class OrderService {
         PRIMARY KEY(order_id,product_id)
       );
       CREATE INDEX IF NOT EXISTS builda_reservations_active ON builda_inventory_reservations(owner_id,product_id) WHERE status='active';
+      CREATE TABLE IF NOT EXISTS builda_cart_actions (
+        owner_id TEXT NOT NULL, update_key TEXT NOT NULL, customer_id TEXT NOT NULL,
+        action TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY(owner_id,update_key)
+      );
       CREATE TABLE IF NOT EXISTS builda_order_actions (
         owner_id TEXT NOT NULL, update_key TEXT NOT NULL, order_id UUID NOT NULL,
         action TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -83,6 +88,7 @@ export class OrderService {
     return BigInt(r.rows[0].quantity);
   }
   async catalog(ownerId) {
+    await this.expire(ownerId);
     const {state}=await this.store.state(ownerId);
     const reserved=await this.pool.query("SELECT product_id,COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active' GROUP BY product_id",[String(ownerId)]);
     const held=new Map(reserved.rows.map(x=>[x.product_id,BigInt(x.quantity)]));
@@ -102,11 +108,13 @@ export class OrderService {
     const r=await this.pool.query('SELECT product_id,quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 ORDER BY product_id',[String(ownerId),String(customerId)]);
     return r.rows;
   }
-  async add(ownerId, customerId, productId, quantity, unit) {
+  async add(ownerId, customerId, productId, quantity, unit, updateKey=randomUUID()) {
     const client=await this.pool.connect();
     try {
       await client.query('BEGIN');
       const state=await this.#lockedState(ownerId,client);
+      const prior=await client.query('SELECT 1 FROM builda_cart_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
+      if(prior.rowCount){await client.query('COMMIT');return this.cart(ownerId,customerId);}
       const p=state.products.find(x=>x.id===productId&&x.active!==false);
       const category=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
       if(!p||!category) throw new BuildaError('That product is no longer available.');
@@ -124,16 +132,20 @@ export class OrderService {
       await client.query(`INSERT INTO builda_cart_lines(owner_id,customer_id,product_id,quantity,unit) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(owner_id,customer_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity,unit=EXCLUDED.unit`,
         [String(ownerId),String(customerId),productId,existing.rowCount?addDecimal(existing.rows[0].quantity,quantity):String(quantity),unit]);
+      await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'add']);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
-  async remove(ownerId,customerId,productId) {
+  async remove(ownerId,customerId,productId,updateKey=randomUUID()) {
     const client=await this.pool.connect();
     try {
       await client.query('BEGIN');
       await this.#lockedState(ownerId,client);
+      const prior=await client.query('SELECT 1 FROM builda_cart_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
+      if(prior.rowCount){await client.query('COMMIT');return this.cart(ownerId,customerId);}
       await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
+      await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'remove']);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
@@ -160,12 +172,13 @@ export class OrderService {
         const lineCents=quote.totalCents;
         if(lineCents<=0) throw new BuildaError('Products must have a positive configured price before they can be ordered.');
         total+=lineCents;
+        if(!Number.isSafeInteger(total)) throw new BuildaError('Order total exceeds Builda’s supported financial precision.');
         lines.push({productId:p.id,name:p.name,category:c.name,attributes:p.attributes??{},quantity:line.quantity,unit:line.unit,nanograms:ng.toString(),unitPriceCents:Math.round(Number(quote.unitPrice)*100),lineTotalCents:lineCents,pricing:{...quote,unitPrices:p.pricing.unitPrices,quantityDiscounts:p.pricing.quantityDiscounts}});
       }
       const id=randomUUID();
       await client.query(`INSERT INTO builda_orders(id,owner_id,customer_id,customer_name,status,total_cents,expires_at,idempotency_key)
-        VALUES($1,$2,$3,$4,'pending',$5,NOW()+INTERVAL '30 minutes',$6)`,
-        [id,owner,customer,safe(customerName)||'Telegram customer',total,idempotencyKey]);
+        VALUES($1,$2,$3,$4,'pending',$5,NOW()+($7 * INTERVAL '1 minute'),$6)`,
+        [id,owner,customer,safe(customerName)||'Telegram customer',total,idempotencyKey,this.expiryMinutes]);
       for(let i=0;i<lines.length;i++){
         const x=lines[i];
         await client.query(`INSERT INTO builda_order_lines(order_id,line_no,product_id,product_name,category_id,category_name,attributes,quantity,unit,quantity_nanograms,unit_price_cents,line_total_cents,pricing_snapshot)
