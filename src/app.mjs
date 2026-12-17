@@ -21,7 +21,7 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
   if (callback) {
     try {
       const result = await executeCallback(callback.data, {
-        store, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
+        store, orders, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
       });
       await api.answerCallback(callback.id);
       if (result.action === 'backup') {
@@ -56,7 +56,7 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
   if (typeof message.text !== 'string') return;
   try {
     const result = await executeText(message.text, {
-      store, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
+      store, orders, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
     });
     if (result.action === 'backup') {
       const backup = await store.backup(ownerId);
