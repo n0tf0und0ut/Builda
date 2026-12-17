@@ -582,7 +582,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         const projections = projectedRevenueByUnit(p).map((r) => r.capacity + ' ' + r.unit + ' = $' + r.revenue).join(', ');
         return safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') + (fields ? ' — ' + fields : '') +
           ' — ' + grams(p.weight) + ' — cost ' + dollars(p.cost) + (projections ? ' — revenue options: ' + projections : '');
-      }).join('\n') + (rows.length > shown.length ? '\nShowing 20 of ' + rows.length + ' products with stock.' : '') :
+      }).join('\n') + (totalPages > 1 ? '\nPage ' + page + ' of ' + totalPages : '') :
         'No inventory has been recorded.', keyboard: { inline_keyboard: keyboard } };
     }
     case 'customers': {
