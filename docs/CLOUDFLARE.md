@@ -14,7 +14,7 @@ Builda's Cloudflare runtime uses Telegram webhooks and keeps the existing Postgr
 
 1. A Cloudflare account with Workers enabled.
 2. A Neon PostgreSQL project and database.
-3. A Hyperdrive configuration pointing to the Neon connection string. Use the pooled Neon connection string and keep its password private.
+3. A Hyperdrive configuration pointing to the Neon connection string. Use Neon’s direct (unpooled) connection string for Hyperdrive and keep its password private.
 4. A Telegram bot token and the owner's numeric Telegram ID.
 
 Do not point Cloudflare at the production database until a staging deployment and backup/restore test have passed. Use a separate Neon database and a separate Telegram bot token for staging.
