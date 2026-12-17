@@ -135,3 +135,21 @@ test('pricing detail and quote screens link back to the selected product', async
   const quote = await executeText('/quote Blue Dream | 1 | oz', ctx);
   assert.ok(quote.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
 });
+
+test('category and product lists paginate instead of silently hiding records', async () => {
+  const categories = Array.from({ length: 21 }, (_, i) => ({
+    id: 'category-' + i, name: 'Category ' + String(i).padStart(2, '0'), fields: [], archived: false,
+  }));
+  const products = Array.from({ length: 21 }, (_, i) => ({
+    ...product, id: 'product-' + i, name: 'Product ' + String(i).padStart(2, '0'),
+    categoryId: categories[i].id,
+  }));
+  const ctx = context({ categories, products });
+  const categoryPage = await executeText('/categories 2', ctx);
+  assert.match(categoryPage.text, /Page 2 of 2/);
+  assert.ok(categoryPage.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'categoryview category-20'));
+  const productPage = await executeText('/products 2', ctx);
+  assert.match(productPage.text, /Page 2 of 2/);
+  assert.ok(productPage.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview product-20'));
+  await assert.rejects(executeText('/products 3', ctx), /page does not exist/);
+});
