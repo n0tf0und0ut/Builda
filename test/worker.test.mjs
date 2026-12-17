@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import worker from '../src/worker.mjs';
+import worker, { createWorkerServices } from '../src/worker.mjs';
 import { WorkerPostgresStore } from '../src/store/worker-postgres.mjs';
 
 test('Worker exposes a non-sensitive health endpoint', async () => {
@@ -62,4 +62,22 @@ test('Worker PostgreSQL migration matches the canonical production migration', a
   assert.ok(executed.includes('BEGIN'));
   assert.ok(executed.includes('SELECT pg_advisory_xact_lock(746271, 1)'));
   assert.ok(executed.includes('COMMIT'));
+});
+
+
+test('Worker service bootstrap includes customer order storage and expiry configuration', async () => {
+  const executed = [];
+  const client = {
+    query: async (sql) => { executed.push(sql); return { rows: [] }; },
+    release: () => {},
+  };
+  const pool = { connect: async () => client, query: async (sql) => { executed.push(sql); return { rows: [] }; } };
+  const { store, orders } = createWorkerServices(pool, '0'.repeat(64), 45);
+  assert.equal(orders.store, store);
+  assert.equal(orders.expiryMinutes, 45);
+  await store.migrate();
+  await orders.migrate();
+  assert.ok(executed.some(sql => /CREATE TABLE IF NOT EXISTS builda_orders/.test(sql)));
+  assert.ok(executed.some(sql => /CREATE TABLE IF NOT EXISTS builda_inventory_reservations/.test(sql)));
+  assert.throws(() => createWorkerServices(pool, '0'.repeat(64), 4), /Order expiry must be 5–1440 minutes/);
 });
