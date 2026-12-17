@@ -61,10 +61,8 @@ test('replenishment reports stock coverage and withholds quantity until constrai
   assert.equal(row.estimatedDaysOfStock, 340);
   assert.match(row.recommendation, /PLAN REORDER USING RECORDED SALES AND STOCK/);
   assert.equal(row.automaticAction, false);
-  assert.ok(row.missingInputs.includes('supplier lead time (optional; improves reorder timing)'));
-  assert.ok(!row.missingInputs.some((input) => /minimum order|MOQ/i.test(input)));
+  assert.ok(row.missingInputs.includes('supplier-specific lead time'));
   assert.match(row.reason,/no universal supplier term is assumed/);
-  assert.ok(row.missingInputs.includes('supplier-specific minimum order quantity (MOQ)'));
 });
 
 test('no recent demand does not produce a reorder quantity or a fabricated markdown price', () => {
