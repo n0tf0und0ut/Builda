@@ -66,12 +66,12 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null){
   if(!categoryId){
     const categories=[...new Map(items.map(x=>[x.categoryId,{id:x.categoryId,name:x.category}])).values()];
     const rows=categories.map(x=>[{text:clean(x.name),callback_data:'cshop:'+x.id}]);
-    await api.sendMessage(chatId,categories.length?'PRODUCT CATEGORIES\\nChoose a category to browse.':'No products are currently published for ordering.',kb([...rows,[{text:'View cart',callback_data:'ccart'}]]));
+    await api.sendMessage(chatId,categories.length?'PRODUCT CATEGORIES\nChoose a category to browse.':'No products are currently published for ordering.',kb([...rows,[{text:'View cart',callback_data:'ccart'}]]));
     return;
   }
   const shown=items.filter(x=>x.categoryId===categoryId);
   const rows=shown.slice(0,45).map(x=>[{text:(clean(x.name)+' · '+x.unit+' · $'+x.price).slice(0,60),callback_data:'cadd:'+x.id+':'+x.unit}]);
-  await api.sendMessage(chatId,shown.length?'AVAILABLE PRODUCTS — '+clean(shown[0].category)+'\\nSelect an item to add one selling unit to your cart.\\nAvailability and price are rechecked at checkout.':'No available products in this category.',kb([...rows,[{text:'Back to categories',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
+  await api.sendMessage(chatId,shown.length?'AVAILABLE PRODUCTS — '+clean(shown[0].category)+'\nSelect an item to add one selling unit to your cart.\nAvailability and price are rechecked at checkout.':'No available products in this category.',kb([...rows,[{text:'Back to categories',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
 }
 async function showCart(api,chatId,orders,ownerId,customerId){
   const cart=await orders.cart(ownerId,customerId);
