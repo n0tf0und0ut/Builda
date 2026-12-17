@@ -128,7 +128,7 @@ export class OrderService {
             WHERE status IN ('pending','retryable');
           INSERT INTO builda_application_schema_migrations(version) VALUES (2);
         END IF;
-      END $$;
+      END; $;
       `);
       await client.query('COMMIT');
     } catch (error) {
