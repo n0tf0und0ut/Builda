@@ -107,7 +107,7 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     await orders.add(owner,'900001',productId,'2','g','backup-cart-add');
     const submitted=await orders.submit(owner,'900001','Backup Customer','backup-order-submit');
     for(let index=1;index<=10;index++) await store.append(owner,{
-      kind:'sale',date,product:'Backup Product',quantity:'10',unit:'g',amount:'100.00',
+      kind:'sale',date,product:'Backup Product',productId,productSnapshot,quantity:'10',unit:'g',amount:'100.00',
       received:'100.00',settled:true,method:'pickup',account:'Business Cash',
       customer:'Backup Customer',customerId:'telegram:900001',orderId:'backup-sale-'+index,closeOrder:true
     },{requestKey:'backup-sale-'+index});
