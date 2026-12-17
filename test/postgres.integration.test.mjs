@@ -17,13 +17,16 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     const duplicate = await store.append(owner, { kind: 'expense', date: '2026-12-16', account: 'Business Cash', category: 'must-not-write', amount: '1.00' }, { requestKey: 'account-1' });
     assert.equal(duplicate.duplicate, true);
 
-    await store.append(owner, { kind: 'product', date: '2026-12-16', name: 'Flower' }, { requestKey: 'product-1' });
+    const categoryId = randomUUID();
+    const productId = randomUUID();
+    await store.append(owner, { kind: 'categoryCreate', date: '2026-12-16', categoryId, name: 'Flower', fields: [] }, { requestKey: 'category-1' });
+    await store.append(owner, { kind: 'product', date: '2026-12-16', productId, categoryId, name: 'Flower', attributes: {} }, { requestKey: 'product-1' });
     await store.append(owner, { kind: 'customer', date: '2026-12-16', customerId: 'customer-jordan', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
     await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', quantity: '10', unit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
     await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '2', unit: 'g', amount: '40.00', received: '40.00', method: 'pickup', account: 'Business Cash', customer: 'Jordan' }, { requestKey: 'sale-1' });
 
     const before = await store.state(owner, '2026-12-16');
-    assert.equal(before.version, 5);
+    assert.equal(before.version, 6);
     assert.equal(before.state.products[0].weight, 8_000_000_000);
     assert.equal(before.state.products[0].cost, 8_000);
     assert.equal(before.state.customers[0].sales, 1);
@@ -33,7 +36,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       store.append(owner, { kind: 'inflow', date: '2026-12-16', account: 'Business Cash', amount: '1.00' }, { requestKey: 'concurrent-a' }),
       store.append(owner, { kind: 'inflow', date: '2026-12-16', account: 'Business Cash', amount: '2.00' }, { requestKey: 'concurrent-b' }),
     ]);
-    assert.deepEqual(concurrent.map((x) => x.seq).sort((a,b) => a-b), [6, 7]);
+    assert.deepEqual(concurrent.map((x) => x.seq).sort((a,b) => a-b), [7, 8]);
 
     await assert.rejects(
       store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '999', unit: 'g', amount: '1.00', received: '1.00', method: 'pickup', account: 'Business Cash' }, { requestKey: 'invalid-sale' }),
@@ -55,11 +58,16 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       /immutable customer ID/,
     );
     await assert.rejects(
+      store.append(owner, { kind: 'product', date: '2026-12-16', name: 'Uncategorized new product' }, { requestKey: 'uncategorized-product' }),
+      /require a category and immutable product ID/,
+    );
+
+    await assert.rejects(
       store.append(owner, { kind: 'rewardValueApproved', date: dayAt(Date.now()), amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
       /evidence-based financial ceiling|Run \/rewardreview/i,
     );
     const afterInvalid = await store.state(owner, '2026-12-16');
-    assert.equal(afterInvalid.version, 7);
+    assert.equal(afterInvalid.version, 8);
 
     const backup = await store.backup(owner);
     const client = await pool.connect();
@@ -70,7 +78,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       client.release();
     }
     const restored = await store.restore(owner, backup);
-    assert.equal(restored.restored, 7);
+    assert.equal(restored.restored, 8);
     const afterRestore = await store.state(owner, '2026-12-16');
     assert.equal(afterRestore.state.summary.businessCash, 104300);
     assert.equal(afterRestore.state.products[0].weight, 8_000_000_000);
