@@ -215,7 +215,7 @@ export class PostgresStore {
     const priceCents = cents(amount);
     if (priceCents <= 0) throw new BuildaError('Catalog prices must be greater than zero.');
     const product = await this.pool.query(
-      'SELECT id FROM builda_catalog_products WHERE owner_id=$1 AND product_name=$2',
+      'SELECT id FROM builda_catalog_products WHERE owner_id=$1 AND lower(product_name)=lower($2)',
       [owner, String(productValue ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')],
     );
     if (!product.rowCount) throw new BuildaError('Catalog product not found. Categorize it first.');
