@@ -88,7 +88,7 @@ function waitForRetry(ms, signal) {
 
 export async function runBot({ api, store, orders, ownerId, signal }) {
   await api.call('deleteWebhook', { drop_pending_updates: false });
-  await api.setCommands();
+  await api.setCommands(ownerId);
   let offset = 0;
   while (!signal?.aborted) {
     let updates;
