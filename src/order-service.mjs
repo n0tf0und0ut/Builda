@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { replay, dayAt, BuildaError } from '../builda-engine.mjs';
-import { quantityInNanograms, quotePrice } from '../builda-catalog.mjs';
+import { RETAIL_UNITS, quantityInNanograms, quotePrice } from '../builda-catalog.mjs';
 
 const TRANSITIONS = {
   pending: new Set(['accepted','declined','cancelled']),
@@ -90,14 +90,14 @@ export class OrderService {
     const {state}=await this.store.state(ownerId);
     const reserved=await this.pool.query("SELECT product_id,COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active' GROUP BY product_id",[String(ownerId)]);
     const held=new Map(reserved.rows.map(x=>[x.product_id,BigInt(x.quantity)]));
-    const factors={g:1000000000n,eighth:3500000000n,quarter:7000000000n,half:14000000000n,oz:28000000000n,qp:112000000000n,hp:224000000000n,p:448000000000n};
+    const factors=RETAIL_UNITS;
     return state.products.filter(p=>p.active!==false).flatMap(p=>{
       const category=state.categories.find(x=>x.id===p.categoryId);
       if(!category||category.archived) return [];
       const available=BigInt(p.weight??0)-(held.get(p.id)??0n);
       if(available<=0n) return [];
       const pricing=p.pricing??{unitPrices:{}};
-      return Object.entries(pricing.unitPrices??{}).filter(([unit,price])=>factors[unit]&&available>=factors[unit]&&Number(price)>0).map(([unit,price])=>({
+      return Object.entries(pricing.unitPrices??{}).filter(([unit,price])=>factors[unit]&&available>=BigInt(factors[unit])&&Number(price)>0).map(([unit,price])=>({
         id:p.id,name:p.name,categoryId:category.id,category:category.name,attributes:p.attributes??{},unit,price,
       }));
     });
