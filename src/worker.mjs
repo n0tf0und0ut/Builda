@@ -5,10 +5,10 @@ import { OrderService } from './order-service.mjs';
 
 let runtimePromise;
 
-function orderExpiryMinutes(env) {
+export function orderExpiryMinutes(env) {
   const raw = env.BUILDA_ORDER_EXPIRY_MINUTES?.trim() || '30';
   const value = Number(raw);
-  if (!/^\\d+$/.test(raw) || !Number.isInteger(value) || value < 5 || value > 1440)
+  if (!/^[0-9]+$/.test(raw) || !Number.isInteger(value) || value < 5 || value > 1440)
     throw new Error('BUILDA_ORDER_EXPIRY_MINUTES must be an integer from 5 to 1440.');
   return value;
 }
