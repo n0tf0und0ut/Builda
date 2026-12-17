@@ -240,3 +240,25 @@ test('inventory list pagination keeps stockout products reachable through the pr
   assert.match(page.text, /Page 2 of 2/);
   assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview stock-20'));
 });
+
+test('category product drill-down shows every assigned product across pages', async () => {
+  const products = Array.from({ length: 21 }, (_, i) => ({
+    ...product, id: 'category-product-' + i, name: 'Flower ' + String(i).padStart(2, '0'),
+  }));
+  const ctx = context({ categories: [category], products });
+  const detail = await executeCallback('categoryview ' + category.id, ctx);
+  assert.ok(detail.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'categoryproducts ' + category.id));
+  const page = await executeText('/categoryproducts ' + category.id + ' 2', ctx);
+  assert.match(page.text, /Page 2 of 2/);
+  assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview category-product-20'));
+});
+
+test('product category selection paginates active categories', async () => {
+  const categories = Array.from({ length: 21 }, (_, i) => ({
+    ...category, id: 'cat-' + i, name: 'Category ' + String(i).padStart(2, '0'),
+  }));
+  const ctx = context({ categories, products: [] });
+  const page = await executeText('/productaddhelp 2', ctx);
+  assert.match(page.text, /Page 2 of 2/);
+  assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productcategory cat-20'));
+});
