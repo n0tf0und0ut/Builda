@@ -113,3 +113,31 @@ test('archived products retain stock but reject additional stock entries', () =>
     product: 'Blue Dream', quantity: '1', unit: 'g', amount: '1.00',
   }, 5)], date), /Restore this product/);
 });
+
+test('category field changes cannot invalidate products already assigned to the category', () => {
+  const base = [
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: parseCategoryFields('Brand, Strain') }, 1),
+    row('product', { productId: 'blue-id', name: 'Blue Dream', categoryId: 'flower',
+      attributes: { Brand: 'Brand A', Strain: 'Blue Dream' } }, 2),
+  ];
+  const optionalAddition = row('categoryFields', {
+    categoryId: 'flower', fields: parseCategoryFields('Brand, Strain, Cultivar?'),
+  }, 3);
+  assert.equal(replay([...base, optionalAddition], date).categories[0].fields.length, 3);
+  assert.throws(() => replay([...base, row('categoryFields', {
+    categoryId: 'flower', fields: parseCategoryFields('Brand, Cultivar?'),
+  }, 3)], date), /Unknown product field: Strain/);
+  assert.throws(() => replay([...base, row('categoryFields', {
+    categoryId: 'flower', fields: parseCategoryFields('Brand, Strain, Cultivar'),
+  }, 3)], date), /Cultivar/);
+});
+
+test('new categorized products cannot collide by case or normalized whitespace', () => {
+  const rows = [
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: [] }, 1),
+    row('product', { productId: 'blue-id', name: 'Blue Dream', categoryId: 'flower', attributes: {} }, 2),
+  ];
+  assert.throws(() => replay([...rows, row('product', {
+    productId: 'other-id', name: ' blue   dream ', categoryId: 'flower', attributes: {},
+  }, 3)], date), /normalized name already exists/);
+});
