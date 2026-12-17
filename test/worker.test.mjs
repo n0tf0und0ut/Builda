@@ -48,11 +48,18 @@ test('Worker rejects unconfigured webhook and malformed updates', async () => {
 });
 
 test('Worker PostgreSQL migration matches the canonical production migration', async () => {
-  let executed;
-  const pool = { connect: async () => ({}), query: async (sql) => { executed = sql; return { rows: [] }; } };
+  const executed = [];
+  const client = {
+    query: async (sql) => { executed.push(sql); return { rows: [] }; },
+    release: () => {},
+  };
+  const pool = { connect: async () => client, query: async (sql) => { executed.push(sql); return { rows: [] }; } };
   const store = new WorkerPostgresStore(pool, '0'.repeat(64));
   await store.migrate();
   const canonical = await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8');
   const normalize = (sql) => sql.replace(/\s+/g, ' ').trim();
-  assert.equal(normalize(executed), normalize(canonical));
+  assert.ok(executed.some((sql) => normalize(sql) === normalize(canonical)));
+  assert.ok(executed.includes('BEGIN'));
+  assert.ok(executed.includes('SELECT pg_advisory_xact_lock(746271, 1)'));
+  assert.ok(executed.includes('COMMIT'));
 });
