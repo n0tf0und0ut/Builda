@@ -21,13 +21,8 @@ export function createWorkerServices(pool, key, expiryMinutes = 30) {
 
 export async function notifyExpiredOrders(orders, api, ownerId) {
   const expiredOrders = await orders.expire(ownerId);
-  for (const order of expiredOrders) {
-    await api.sendMessage(order.customer_id, 'Your pending order ' + order.id + ' expired. Its inventory reservation has been released.').catch(() => {});
-  }
-  if (expiredOrders.length) {
-    await api.sendMessage(ownerId, 'EXPIRED CUSTOMER ORDERS\n' + expiredOrders.map(order => order.id).join('\n')).catch(() => {});
-  }
-  return expiredOrders.length;
+  const delivery = await orders.deliverNotifications(api, ownerId);
+  return { expired: expiredOrders.length, ...delivery };
 }
 
 function required(env, name) {
@@ -87,6 +82,7 @@ export default {
         await store.migrate();
         await orders.migrate();
         await handleUpdate(update, { api: configured.api, store, orders, ownerId: configured.ownerId });
+        await orders.deliverNotifications(configured.api, configured.ownerId);
       } finally {
         await pool.end();
       }
