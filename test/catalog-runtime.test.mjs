@@ -92,3 +92,16 @@ test('opening stock and purchases normalize retail package sizes to grams', asyn
   assert.equal(calls[1].event.unit, 'g');
   assert.equal(calls[1].event.enteredUnit, 'eighth');
 });
+
+test('catalog navigation exposes category and product creation actions without a Mini App', async () => {
+  const ctx = context({ categories: [], products: [] });
+  const menu = await executeText('/catalog', ctx);
+  assert.match(menu.text, /PRODUCT CATALOG/);
+  const callbacks = menu.keyboard.inline_keyboard.flat().map((button) => button.callback_data);
+  assert.ok(callbacks.includes('categoryaddhelp'));
+  assert.ok(callbacks.includes('productaddhelp'));
+  const categoryPrompt = await executeText('/categoryaddhelp', ctx);
+  assert.match(categoryPrompt.text, /categoryadd Flower/);
+  const productPrompt = await executeText('/productaddhelp', ctx);
+  assert.match(productPrompt.text, /product Blue Dream/);
+});
