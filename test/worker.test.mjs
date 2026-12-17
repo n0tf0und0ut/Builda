@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import worker, { createWorkerServices } from '../src/worker.mjs';
+import worker, { createWorkerServices, orderExpiryMinutes } from '../src/worker.mjs';
 import { WorkerPostgresStore } from '../src/store/worker-postgres.mjs';
 
 test('Worker exposes a non-sensitive health endpoint', async () => {
@@ -80,4 +80,13 @@ test('Worker service bootstrap includes customer order storage and expiry config
   assert.ok(executed.some(sql => /CREATE TABLE IF NOT EXISTS builda_orders/.test(sql)));
   assert.ok(executed.some(sql => /CREATE TABLE IF NOT EXISTS builda_inventory_reservations/.test(sql)));
   assert.throws(() => createWorkerServices(pool, '0'.repeat(64), 4), /Order expiry must be 5–1440 minutes/);
+});
+
+test('Worker order expiry accepts default and valid values, rejects malformed values', () => {
+  assert.equal(orderExpiryMinutes({}), 30);
+  assert.equal(orderExpiryMinutes({ BUILDA_ORDER_EXPIRY_MINUTES: '45' }), 45);
+  for (const value of ['4', '1441', '1.5', '30x', '-5', '']) {
+    if (value === '') continue;
+    assert.throws(() => orderExpiryMinutes({ BUILDA_ORDER_EXPIRY_MINUTES: value }), /BUILDA_ORDER_EXPIRY_MINUTES/);
+  }
 });
