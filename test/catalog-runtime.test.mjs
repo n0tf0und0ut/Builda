@@ -124,6 +124,7 @@ test('category and product browse screens are linked by stable IDs', async () =>
   assert.match(productScreen.text, /Category: Flower/);
   assert.match(productScreen.text, /Package equivalents \(alternatives\): 112 gram, 32 eighth-ounce, 16 quarter-ounce, 8 half-ounce, 4 ounce, 1 quarter pound/);
   assert.ok(productScreen.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'categoryview ' + category.id));
+  assert.ok(productScreen.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'producthistory ' + product.id));
   const pricing = await executeCallback('productpricing ' + product.id, ctx);
   assert.match(pricing.text, /PRICING — Blue Dream/);
 });
@@ -301,4 +302,25 @@ test('new product and category labels reject delimiters that would corrupt Teleg
   const ctx = context({ categories: [category], products: [] });
   await assert.rejects(executeText('/categoryadd Bad\nCategory | Brand', ctx), /cannot contain pipes or line breaks/);
   await assert.rejects(executeText('/product Bad\nProduct | Flower | Brand=A | Strain=B', ctx), /cannot contain pipes or line breaks/);
+});
+
+test('product transaction history links recorded category and pricing snapshots', async () => {
+  const ctx = context({
+    categories: [category], products: [product],
+    batches: [{ id: 'batch-1', seq: 1, date: '2026-12-16', product: product.name,
+      productId: product.id, productSnapshot: { productId: product.id, name: product.name,
+        categoryId: category.id, categoryName: category.name, attributes: product.attributes },
+      enteredQuantity: '1', enteredUnit: 'qp', quantity: 112_000_000_000, cost: 10000, source: 'openingStock' }],
+    sales: [{ id: 'sale-1', seq: 2, date: '2026-12-17', product: product.name,
+      productId: product.id, productSnapshot: { productId: product.id, name: product.name,
+        categoryId: category.id, categoryName: category.name, attributes: product.attributes },
+      enteredQuantity: '2', enteredUnit: 'oz', quantity: 56_000_000_000, revenue: 32400,
+      customer: 'Jordan', method: 'pickup',
+      pricingSnapshot: { unit: 'oz', quantity: 2, unitPrice: '180.00', discountPercent: 10 } }],
+  });
+  const history = await executeCallback('producthistory ' + product.id, ctx);
+  assert.match(history.text, /TRANSACTION HISTORY — Blue Dream/);
+  assert.match(history.text, /Flower · Brand=Brand A · Strain=Blue Dream/);
+  assert.match(history.text, /180\.00\/ounce · discount 10%/);
+  assert.match(history.text, /324\.00/);
 });
