@@ -26,11 +26,6 @@ function stockDisposition(product, sales, today, batches = []) {
   const recentSoldGrams = grams(recent.reduce((sum, sale) => sum + sale.quantity, 0));
   const dailyVelocity = recentSoldGrams / WINDOW_DAYS;
   const daysToClear = dailyVelocity > 0 ? stockGrams / dailyVelocity : null;
-  const batchAging = batches.filter((batch) => batch.productId === product.id && BigInt(batch.remainingQuantity ?? batch.quantity) > 0n)
-    .map((batch) => ({ date: batch.date, ageDays: dateDays(today, batch.date), supplier: batch.supplier ?? null,
-      remainingQuantity: Number(BigInt(batch.remainingQuantity ?? batch.quantity)) / 1e9,
-      remainingOriginalCostCents: Number(batch.remainingCost ?? batch.cost ?? 0) }))
-    .sort((a,b) => b.ageDays-a.ageDays);
   const priceScenarios = historicPricePerGramCents === null || costPerGramCents === null ? [] :
     [0, 10, 20].map((discountPercent) => {
       const pricePerGramCents = historicPricePerGramCents * (1 - discountPercent / 100);
@@ -67,7 +62,6 @@ function stockDisposition(product, sales, today, batches = []) {
     estimatedDaysToClear: daysToClear === null ? null : Math.ceil(daysToClear),
     action, rationale, priceGuidance, priceScenarios,
     alternatives: ['Continue at current price', 'Controlled markdown', 'Bundle with another product', 'Liquidate', 'Discontinue', 'Hold and reassess'],
-    batchAging, batchCount: batchAging.length,
     breakEvenFloorPriceCents: costPerGramCents === null ? null : Math.ceil(costPerGramCents), priceUnit,
     priceDecision: historicPricePerGramCents === null || costPerGramCents === null
       ? 'No defensible markdown price: realized price or current cost is missing.'
@@ -135,9 +129,41 @@ function financialResilience(state) {
   return recommendations;
 }
 
+function lotAging(product, batches, today) {
+  const remainingLots = batches
+    .filter((batch) => batch.productId === product.id && BigInt(batch.remainingQuantity ?? batch.quantity) > 0n)
+    .map((batch) => ({
+      date: batch.date,
+      ageDays: dateDays(today, batch.date),
+      supplier: batch.supplier ?? null,
+      remainingQuantity: Number(BigInt(batch.remainingQuantity ?? batch.quantity)) / 1e9,
+      remainingCostCents: Number(batch.remainingCost ?? batch.cost ?? 0),
+      source: batch.source ?? 'openingStock',
+    }))
+    .sort((a, b) => b.ageDays - a.ageDays);
+  if (!remainingLots.length) return null;
+  const remainingCostCents = remainingLots.reduce((sum, lot) => sum + lot.remainingCostCents, 0);
+  const oldest = remainingLots[0];
+  return {
+    type: 'inventory_lot_aging',
+    product: product.name,
+    inventoryUnit: product.inventoryUnit ?? 'g',
+    action: oldest.ageDays >= 30 ? 'REVIEW AGING INVENTORY LOTS' : 'MONITOR INVENTORY LOT AGE',
+    rationale: `Remaining inventory is tracked by receipt lot and displayed oldest first. Lot acquisition cost is FIFO provenance only; official inventory carrying value and COGS remain the ledger's weighted-average calculations.`,
+    batchAging: remainingLots,
+    batchCount: remainingLots.length,
+    oldestLotAgeDays: oldest.ageDays,
+    remainingQuantity: round(remainingLots.reduce((sum, lot) => sum + lot.remainingQuantity, 0), 3),
+    remainingCostCents,
+    confidence: 'high: recorded receipt dates, remaining lot quantities and acquisition costs',
+  };
+}
+
 export function businessRecommendations(state, today = new Date().toISOString().slice(0, 10)) {
   const recommendations = [];
   for (const product of state.products ?? []) {
+    const lots = lotAging(product, state.batches ?? [], today);
+    if (lots) recommendations.push(lots);
     if (product.weight > 0) {
       const item = stockDisposition(product, state.sales ?? [], today, state.batches ?? []);
       if (item) recommendations.push(item);
