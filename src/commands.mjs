@@ -139,7 +139,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         keyboard: { inline_keyboard: [[{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
       return { text: 'ADD A PRODUCT\nChoose its category first. Builda will show the exact fields required for that category.',
         keyboard: { inline_keyboard: [
-          ...categories.slice(0, 20).map((category) => [{ text: category.name.slice(0, 45),
+          ...categories.slice(0, 20).map((category) => [{ text: safe(category.name).slice(0, 45),
             callback_data: 'productcategory ' + category.id }]),
           [{ text: 'Back to catalog', callback_data: 'catalog' }],
         ] } };
@@ -175,7 +175,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Category page does not exist.');
       const shown = rows.slice((page - 1) * 20, page * 20);
       const keyboard = [
-        ...shown.map((category) => [{ text: (category.archived ? 'Archived · ' : '') + category.name.slice(0, 45),
+        ...shown.map((category) => [{ text: (category.archived ? 'Archived · ' : '') + safe(category.name).slice(0, 45),
           callback_data: 'categoryview ' + category.id }]),
         ...(page > 1 || page < totalPages ? [[
           ...(page > 1 ? [{ text: 'Previous', callback_data: 'categories ' + (page - 1) }] : []),
@@ -286,7 +286,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Product page does not exist.');
       const shown = rows.slice((page - 1) * 20, page * 20);
       const keyboard = [
-        ...shown.map((product) => [{ text: (product.active === false ? 'Archived · ' : '') + product.name.slice(0, 45),
+        ...shown.map((product) => [{ text: (product.active === false ? 'Archived · ' : '') + safe(product.name).slice(0, 45),
           callback_data: 'productview ' + product.id }]),
         ...(page > 1 || page < totalPages ? [[
           ...(page > 1 ? [{ text: 'Previous', callback_data: 'products ' + (page - 1) }] : []),
@@ -337,7 +337,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const category = state.categories.find((item) => item.id === product.categoryId);
       return { text: 'EDIT PRODUCT CLASSIFICATION\nSend: /productedit ' + safe(product.name) +
         ' | Category name | Field=Value\nCurrent category: ' + safe(category?.name ?? 'Legacy / uncategorized') +
-        '\nConfigured fields: ' + (category?.fields.map((field) => field.name).join(', ') || 'Choose an active category first.'),
+        '\nConfigured fields: ' + (category?.fields.map((field) => field.name + (field.required ? ' *' : ' (optional)')).join(', ') || 'Choose an active category first.') +
+        '\nRequired fields must be supplied as Field=Value; optional fields may be omitted.',
         keyboard: { inline_keyboard: [[{ text: 'Back to product', callback_data: 'productview ' + product.id }]] } };
     }
     case 'productarchive':
@@ -569,7 +570,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Inventory page does not exist.');
       const shown = rows.slice((page - 1) * 20, page * 20);
       const keyboard = [
-        ...shown.map((product) => [{ text: product.name.slice(0, 45), callback_data: 'productview ' + product.id }]),
+        ...shown.map((product) => [{ text: safe(product.name).slice(0, 45), callback_data: 'productview ' + product.id }]),
         ...(page > 1 || page < totalPages ? [[
           ...(page > 1 ? [{ text: 'Previous', callback_data: 'stock ' + (page - 1) }] : []),
           ...(page < totalPages ? [{ text: 'Next', callback_data: 'stock ' + (page + 1) }] : []),
