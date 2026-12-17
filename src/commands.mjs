@@ -145,7 +145,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         const count = state.products.filter((p) => p.categoryId === c.id).length;
         return (c.archived ? 'ARCHIVED · ' : '') + safe(c.name) + ' — ' + count + ' product(s)\nFields: ' +
           (c.fields.length ? c.fields.map((field) => field.name + (field.required ? ' *' : '')).join(', ') : 'None');
-      }).join('\n') : 'No product categories yet. Create one with /categoryadd Category | Brand, Strain.', keyboard: mainMenu };
+      }).join('\n') : 'No product categories yet. Create one with /categoryadd Category | Brand, Strain.', keyboard: { inline_keyboard: [[{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
     }
     case 'categoryrename': {
       requireFields(2, '/categoryrename Existing category | New name');
@@ -206,7 +206,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         const fields = Object.entries(p.attributes ?? {}).map(([k, v]) => k + ': ' + safe(v)).join(' · ');
         return (p.active === false ? 'ARCHIVED · ' : '') + safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') +
           (fields ? ' — ' + fields : '') + ' — ' + grams(p.weight);
-      }).join('\n') : 'No products yet. Use /product Name | Category | Field=Value.', keyboard: mainMenu };
+      }).join('\n') : 'No products yet. Use /product Name | Category | Field=Value.', keyboard: { inline_keyboard: [[{ text: 'Add product', callback_data: 'productaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
     }
     case 'productarchive':
     case 'productrestore': {
