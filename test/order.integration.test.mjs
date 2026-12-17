@@ -22,10 +22,10 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await store.append(owner,{kind:'product',date,productId,categoryId,name:'Flower',attributes:{}},{requestKey:'product'});
     const productSnapshot={productId,name:'Flower',categoryId,categoryName:'Flower',attributes:{}};
     await store.append(owner,{kind:'openingStock',date,product:'Flower',productId,productSnapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'100.00'},{requestKey:'stock'});
-    await store.append(owner,{kind:'productPricing',date,product:'Flower',pricing:{unitPrices:{g:'10.00'},quantityDiscounts:[]}},{requestKey:'pricing'});
+    await store.append(owner,{kind:'productPricing',date,product:'Flower',pricing:{unitPrices:{g:'10.00',eighth:'70.00'},quantityDiscounts:[]}},{requestKey:'pricing'});
 
     await orders.add(owner,'customer-101',productId,'6','g');
-    await orders.add(owner,'customer-202',productId,'6','g');
+    await orders.add(owner,'customer-202',productId,'2','eighth');
     const submitted=await orders.submit(owner,'customer-101','Customer One','submit-101');
     assert.equal(submitted.duplicate,false);
     assert.equal(submitted.totalCents,6000);
@@ -63,6 +63,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_carts WHERE owner_id=$1',[owner]).catch(()=>{});
+    await pool.query('DELETE FROM builda_cart_actions WHERE owner_id=$1',[owner]).catch(()=>{});
+    await pool.query('DELETE FROM builda_order_actions WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.end();
   }
 });
