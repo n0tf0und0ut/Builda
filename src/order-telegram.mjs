@@ -19,9 +19,9 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         await orders.add(ownerId,customerId,productId,'1',unit,String(update.update_id));
         await api.answerCallback(callback.id,'Added to cart.');
         await api.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'. Use /cart to review.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
-      } else if(data==='cshop'){
+      } else if(data==='cshop'||data.startsWith('cshop:')){
         await api.answerCallback(callback.id);
-        await showShop(api,chat.id,orders,ownerId);
+        await showShop(api,chat.id,orders,ownerId,data.includes(':')?data.split(':')[1]:null);
       } else if(data==='ccart'){
         await api.answerCallback(callback.id);
         await showCart(api,chat.id,orders,ownerId,customerId);
