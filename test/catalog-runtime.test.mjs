@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { executeText } from '../src/commands.mjs';
+import { executeText, executeCallback } from '../src/commands.mjs';
 
 const context = (state, calls = []) => ({
   store: {
@@ -104,4 +104,25 @@ test('catalog navigation exposes category and product creation actions without a
   assert.match(categoryPrompt.text, /categoryadd Flower/);
   const productPrompt = await executeText('/productaddhelp', ctx);
   assert.match(productPrompt.text, /product Blue Dream/);
+});
+
+test('category and product browse screens are linked by stable IDs', async () => {
+  const ctx = context({ categories: [category], products: [product], customers: [] });
+  const categoryList = await executeText('/categories', ctx);
+  assert.ok(categoryList.keyboard.inline_keyboard.some((row) => row[0].callback_data === 'categoryview ' + category.id));
+  const categoryScreen = await executeCallback('categoryview ' + category.id, ctx);
+  assert.match(categoryScreen.text, /CATEGORY: Flower/);
+  const productScreen = await executeCallback('productview ' + product.id, ctx);
+  assert.match(productScreen.text, /PRODUCT: Blue Dream/);
+  assert.match(productScreen.text, /Category: Flower/);
+  assert.ok(productScreen.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'categoryview ' + category.id));
+  const pricing = await executeCallback('productpricing ' + product.id, ctx);
+  assert.match(pricing.text, /PRICING — Blue Dream/);
+});
+
+test('category field edit guidance uses real line breaks and preserves optional markers', async () => {
+  const ctx = context({ categories: [category], products: [product] });
+  const result = await executeCallback('categoryfieldshelp ' + category.id, ctx);
+  assert.match(result.text, /EDIT CATEGORY FIELDS\nSend:/);
+  assert.doesNotMatch(result.text, /\\nSend:/);
 });
