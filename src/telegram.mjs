@@ -8,6 +8,7 @@ export class TelegramApi {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(25_000),
     });
     const data = await response.json();
     if (!response.ok || !data.ok) {
