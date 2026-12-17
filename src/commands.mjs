@@ -809,7 +809,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         }
         const measure = r.inventoryUnit ?? 'g';
         const scenarios = r.priceScenarios?.length ? '\nPrice comparisons: ' + r.priceScenarios.map((p) => `${p.discountPercent}% off — ${dollars(p.pricePerGramCents)}/${measure}; gross margin ${p.grossMargin === null ? 'not established' : (p.grossMargin * 100).toFixed(1) + '%'}; gross contribution on current stock ${dollars(p.grossContributionAtCurrentStockCents)}`).join(' | ') : '';
-        const lots = r.batchAging?.length ? '\nRemaining lots (oldest first): ' + r.batchAging.slice(0,5).map(b=>`${b.ageDays} days old — ${b.remainingQuantity} ${measure}; supplier ${b.supplier ?? 'unknown'}`).join('; ') : '';
+        const lots = r.batchAging?.length ? '\nRemaining lots (oldest first): ' + r.batchAging.slice(0,5).map(b=>`${b.ageDays} days old — ${b.remainingQuantity} ${measure}; remaining lot cost ${dollars(b.remainingCostCents)}; supplier ${b.supplier ?? 'unknown'}`).join('; ') + (r.batchCount > 5 ? `; +${r.batchCount - 5} more lot(s)` : '') : '';
         const priceDecision = r.priceDecision ? '\nPrice decision: ' + r.priceDecision : '';
         const missing = r.missingInputs?.length ? '\nMissing inputs: ' + r.missingInputs.join(', ') : '';
         return [r.action, r.product ? safe(r.product) + ': ' : '', r.rationale, r.priceGuidance ?? '', scenarios, lots, priceDecision, missing].filter(Boolean).join('\n');
