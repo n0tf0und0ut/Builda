@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { replay, weight } from '../builda-engine.mjs';
 import {
-  RETAIL_UNITS, quantityInGrams, gramsStringFromNanograms, parseCategoryFields,
+  RETAIL_UNITS, quantityInNanograms, inventoryUnitsAvailable, gramsStringFromNanograms, parseCategoryFields,
   validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit,
 } from '../builda-catalog.mjs';
 
@@ -12,18 +12,23 @@ const row = (kind, fields, seq) => ({ id: 'catalog-' + seq, seq, event: { kind, 
 test('retail selling units convert exactly to the gram-based inventory ledger', () => {
   const expected = { g: 1, eighth: 3.5, quarter: 7, half: 14, oz: 28, qp: 112, hp: 224, p: 448 };
   for (const [unit, grams] of Object.entries(expected)) {
-    assert.equal(quantityInGrams('1', unit), String(grams * 1_000_000_000));
-    assert.equal(gramsStringFromNanograms(quantityInGrams('1', unit)), String(grams));
+    assert.equal(quantityInNanograms('1', unit), String(grams * 1_000_000_000));
+    assert.equal(gramsStringFromNanograms(quantityInNanograms('1', unit)), String(grams));
   }
-  assert.equal(quantityInGrams('2', 'eighth'), '7000000000');
-  assert.equal(quantityInGrams('0.5', 'quarter'), '3500000000');
-  assert.equal(quantityInGrams('0.000001', 'eighth'), '3500');
+  assert.equal(quantityInNanograms('2', 'eighth'), '7000000000');
+  assert.equal(quantityInNanograms('0.5', 'quarter'), '3500000000');
+  assert.equal(quantityInNanograms('0.000001', 'eighth'), '3500');
   assert.equal(weight('0.0000035', 'g'), 3500);
   assert.equal(weight('1', 'oz'), 28_349_523_125, 'historical physical-ounce conversion must remain unchanged');
-  assert.equal(quantityInGrams('1', 'oz'), 28_000_000_000, 'new retail ounce remains exactly 28g');
+  assert.equal(quantityInNanograms('1', 'oz'), 28_000_000_000, 'new retail ounce remains exactly 28g');
   assert.deepEqual(Object.keys(RETAIL_UNITS), Object.keys(expected));
-  assert.throws(() => quantityInGrams('0', 'g'), /outside the supported range/);
-  assert.throws(() => quantityInGrams('1', 'case'), /Choose g/);
+  assert.deepEqual(inventoryUnitsAvailable(112_000_000_000), [
+    { unit: 'g', quantity: 112 }, { unit: 'eighth', quantity: 32 },
+    { unit: 'quarter', quantity: 16 }, { unit: 'half', quantity: 8 },
+    { unit: 'oz', quantity: 4 }, { unit: 'qp', quantity: 1 },
+  ]);
+  assert.throws(() => quantityInNanograms('0', 'g'), /outside the supported range/);
+  assert.throws(() => quantityInNanograms('1', 'case'), /Choose g/);
 });
 
 test('category fields are customizable, normalized, and required only when configured', () => {
