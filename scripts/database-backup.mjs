@@ -373,7 +373,7 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     await pool.end();
   }
 }
-export { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, databaseFingerprint, captureSnapshot, manifestMac };
+export { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, databaseFingerprint, captureSnapshot, manifestMac, runStreamingProcess };
 
 if(import.meta.url===new URL(process.argv[1]??'', 'file:').href) {
   const [operation,...args]=process.argv.slice(2);
