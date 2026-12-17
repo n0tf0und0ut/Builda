@@ -562,14 +562,20 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     }
     case 'stock': {
       const { state } = await stateResult();
-      const rows = state.products.filter((p) => p.weight > 0);
-      return { text: rows.length ? 'INVENTORY\n' + rows.map((p) => {
+      const rows = state.products.filter((p) => p.weight > 0).sort((a, b) => a.name.localeCompare(b.name));
+      const shown = rows.slice(0, 20);
+      const keyboard = [
+        ...shown.map((product) => [{ text: product.name.slice(0, 45), callback_data: 'productview ' + product.id }]),
+        [{ text: 'All products', callback_data: 'products' }, { text: 'Product catalog', callback_data: 'catalog' }],
+      ];
+      return { text: rows.length ? 'INVENTORY\n' + shown.map((p) => {
         const category = state.categories.find((c) => c.id === p.categoryId);
         const fields = Object.entries(p.attributes ?? {}).map(([k, v]) => k + ': ' + safe(v)).join(' · ');
         const projections = projectedRevenueByUnit(p).map((r) => r.capacity + ' ' + r.unit + ' = $' + r.revenue).join(', ');
         return safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') + (fields ? ' — ' + fields : '') +
           ' — ' + grams(p.weight) + ' — cost ' + dollars(p.cost) + (projections ? ' — revenue options: ' + projections : '');
-      }).join('\n') : 'No inventory has been recorded.', keyboard: mainMenu };
+      }).join('\n') + (rows.length > shown.length ? '\nShowing 20 of ' + rows.length + ' products with stock.' : '') :
+        'No inventory has been recorded.', keyboard: { inline_keyboard: keyboard } };
     }
     case 'customers': {
       const { state } = await stateResult();
