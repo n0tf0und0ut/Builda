@@ -204,6 +204,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         keyboard: { inline_keyboard: [
           ...products.slice(0, 10).map((product) => [{ text: product.name.slice(0, 45),
             callback_data: 'productview ' + product.id }]),
+          ...(!category.archived ? [[{ text: 'Add product to category', callback_data: 'productcategory ' + category.id }]] : []),
           [{ text: 'Edit fields', callback_data: 'categoryfieldshelp ' + category.id }],
           [{ text: category.archived ? 'Restore category' : 'Archive category',
             callback_data: (category.archived ? 'categoryrestoreid ' : 'categoryarchiveid ') + category.id }],
