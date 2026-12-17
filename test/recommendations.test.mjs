@@ -54,6 +54,18 @@ test('liquidity reserve shortfall and open obligations are surfaced without allo
   assert.equal(rows.find((item) => item.type === 'debt_review').amountCents, 10000);
 });
 
+test('financial resilience exposes receivables and customer-credit and loyalty liabilities', () => {
+  const state = sampleState();
+  state.summary.businessReceivables = 12500;
+  state.summary.customerCreditLiability = 2500;
+  state.summary.loyaltyRewardPayable = 1000;
+  const rows = businessRecommendations(state, '2026-12-01');
+  assert.equal(rows.find(item => item.type === 'receivables_review').amountCents, 12500);
+  assert.equal(rows.find(item => item.type === 'customer_credit_liability').amountCents, 2500);
+  assert.equal(rows.find(item => item.type === 'loyalty_liability').amountCents, 1000);
+  assert.match(rows.find(item => item.type === 'receivables_review').missingInputs.join(' '), /aging/);
+});
+
 test('replenishment reports stock coverage and withholds quantity until constraints are known', () => {
   const row = replenishmentAssessment(sampleState(), '2026-12-01')[0];
   assert.equal(row.currentStockGrams, 850);
