@@ -63,8 +63,9 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
           await showShop(api,chat.id,orders,ownerId,categoryId,Number(page||1),Number(categoryPage||1));
         } else await showShop(api,chat.id,orders,ownerId,data.slice(6),1);
       } else if(data.startsWith('cview:')){
+        const [, productId, productPage, categoryPage] = data.split(':');
         await api.answerCallback(callback.id);
-        await showProduct(api,chat.id,orders,ownerId,data.slice(6));
+        await showProduct(api,chat.id,orders,ownerId,productId,Number(productPage||1),Number(categoryPage||1));
       } else if(data==='ccart'){
         await api.answerCallback(callback.id);
         await showCart(api,chat.id,orders,ownerId,customerId);
@@ -149,7 +150,7 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categor
   const totalPages=Math.max(1,Math.ceil(products.length/SHOP_PAGE_SIZE));
   const currentPage=pageNumber(page,totalPages);
   const pageProducts=products.slice((currentPage-1)*SHOP_PAGE_SIZE,currentPage*SHOP_PAGE_SIZE);
-  const rows=pageProducts.map(x=>[{text:clean(x.name).slice(0,60),callback_data:'cview:'+x.id}]);
+  const rows=pageProducts.map(x=>[{text:clean(x.name).slice(0,60),callback_data:'cview:'+x.id+':'+currentPage+':'+categoryPage}]);
   const navigation=[];
   if(currentPage>1) navigation.push({text:'Previous',callback_data:'cshop:c:'+categoryId+':'+(currentPage-1)+':'+categoryPage});
   if(currentPage<totalPages) navigation.push({text:'Next',callback_data:'cshop:c:'+categoryId+':'+(currentPage+1)+':'+categoryPage});
@@ -157,13 +158,13 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categor
   rows.push([{text:'Back to categories',callback_data:categoryPage>1?'cshop:p:'+categoryPage:'cshop'}],[{text:'View cart',callback_data:'ccart'}]);
   await api.sendMessage(chatId,'AVAILABLE PRODUCTS — '+clean(shown[0].category)+(totalPages>1?'\nPage '+currentPage+' of '+totalPages:'')+'\nSelect a product to view its details and selling units.',kb(rows));
 }
-async function showProduct(api,chatId,orders,ownerId,productId){
+async function showProduct(api,chatId,orders,ownerId,productId,productPage=1,categoryPage=1){
   const items=(await orders.catalog(ownerId)).filter(x=>x.id===productId);
   if(!items.length){await api.sendMessage(chatId,'This product is no longer available.');return;}
   const product=items[0];
   const text='PRODUCT\n'+clean(product.name)+'\nCategory: '+clean(product.category)+'\n\nAvailable selling units and prices:';
   const rows=items.map(x=>[{text:'Add 1 '+x.unit+' · $'+x.price,callback_data:'cadd:'+x.id+':'+x.unit}]);
-  await api.sendMessage(chatId,text,kb([...rows,[{text:'Back to products',callback_data:'cshop:'+product.categoryId}],[{text:'View cart',callback_data:'ccart'}]]));
+  await api.sendMessage(chatId,text,kb([...rows,[{text:'Back to products',callback_data:'cshop:c:'+product.categoryId+':'+productPage+':'+categoryPage}],[{text:'View cart',callback_data:'ccart'}]]));
 }
 async function showCart(api,chatId,orders,ownerId,customerId){
   const cart=await orders.cart(ownerId,customerId);
