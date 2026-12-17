@@ -111,6 +111,22 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(final.state.customerCredits.find(x=>x.id===customerCredit.id).remaining,0);
     assert.equal(final.state.summary.businessCash,110000);
 
+    // Distinct Telegram users can share a display name without sharing a
+    // customer ledger identity or customer-credit balance.
+    await orders.add(owner,'customer-duplicate-name',product3Id,'1','eighth','duplicate-name-add');
+    const duplicateNameOrder=await orders.submit(owner,'customer-duplicate-name','Customer One','duplicate-name-submit');
+    await orders.transition(owner,duplicateNameOrder.id,'accepted','duplicate-name-accept');
+    await orders.transition(owner,duplicateNameOrder.id,'processing','duplicate-name-processing');
+    await orders.transition(owner,duplicateNameOrder.id,'ready','duplicate-name-ready');
+    await orders.fulfill(owner,duplicateNameOrder.id,{account:'Business Cash',method:'pickup',cashReceived:'70.00',requestKey:'duplicate-name-fulfill'});
+    const duplicateNameState=await store.state(owner,date);
+    const originalCustomer=duplicateNameState.state.customers.find(x=>x.id==='telegram:customer-101');
+    const secondCustomer=duplicateNameState.state.customers.find(x=>x.id==='telegram:customer-duplicate-name');
+    assert.equal(originalCustomer.sales,1);
+    assert.equal(secondCustomer.sales,1);
+    assert.equal(secondCustomer.name,'Customer One (Telegram customer-duplicate-name)');
+    assert.notEqual(originalCustomer.id,secondCustomer.id);
+
     await orders.add(owner,'customer-606',productId,'1','g');
     await orders.add(owner,'customer-606',product2Id,'1','g');
     const multi=await orders.submit(owner,'customer-606','Customer Six','submit-606');
