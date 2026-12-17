@@ -406,9 +406,13 @@ export class OrderService {
   }
 
   async deliverNotifications(api,ownerId,limit=20) {
-    const claimed=await this.claimNotifications(ownerId,limit);
-    const result={claimed:claimed.length,delivered:0,retryable:0,failed:0};
-    for(const item of claimed) {
+    const result={claimed:0,delivered:0,retryable:0,failed:0};
+    // Claim one row immediately before sending. Claiming a batch and then
+    // sending sequentially can let later leases expire while waiting in memory.
+    for(let index=0;index<Math.max(1,Math.min(100,limit));index++) {
+      const [item]=await this.claimNotifications(ownerId,1);
+      if(!item) break;
+      result.claimed++;
       try {
         await api.sendMessage(item.recipient_id,String(item.payload?.text ?? 'Builda notification'));
         if(await this.markNotificationDelivered(item.id)) result.delivered++;
