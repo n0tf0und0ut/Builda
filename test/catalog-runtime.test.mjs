@@ -112,6 +112,7 @@ test('category and product browse screens are linked by stable IDs', async () =>
   assert.ok(categoryList.keyboard.inline_keyboard.some((row) => row[0].callback_data === 'categoryview ' + category.id));
   const categoryScreen = await executeCallback('categoryview ' + category.id, ctx);
   assert.match(categoryScreen.text, /CATEGORY: Flower/);
+  assert.ok(categoryScreen.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview ' + product.id));
   const productScreen = await executeCallback('productview ' + product.id, ctx);
   assert.match(productScreen.text, /PRODUCT: Blue Dream/);
   assert.match(productScreen.text, /Category: Flower/);
