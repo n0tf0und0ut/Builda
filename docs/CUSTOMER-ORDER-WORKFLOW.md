@@ -1,100 +1,71 @@
 # Customer Orders and Inventory Reservations
 
-## Scope
+## User experience
 
-Customer ordering is a Telegram experience backed by the existing Builda catalog, customer identities, nanogram inventory ledger, pricing rules and deterministic accounting engine. It must not introduce a second product, pricing, stock or accounting authority.
+Builda uses the existing Telegram bot and PostgreSQL database. No Mini App, separate storefront, parallel catalog, or second accounting system is introduced.
 
-The customer interface is public-facing Telegram bot interaction. The owner order inbox remains private and owner-authorized. Neither experience uses a Mini App.
+Customers use private bot chat:
+- `/shop`: browse active categories, then published products and configured selling units.
+- Select a product/unit to add one selling unit; repeated taps increase cart quantity.
+- `/cart`: review and remove cart lines.
+- Submit: create a pending order and reserve every line atomically.
+- `/myorders`: check status and payment status.
+- `/cancelorder Order-ID`: cancel an active order and release its reservation.
 
-## Invariants
+Owners use the private owner dashboard:
+- `/orders`: active order inbox and order detail.
+- Accept, decline, move to processing, mark ready, or cancel.
+- `/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | optional credit ID | optional credit applied`: post the fully settled order through the existing sale engine.
 
-1. Physical inventory is the replayed ledger quantity, expressed in nanograms.
-2. Active reservations are also expressed in nanograms. Available stock is physical on-hand nanograms minus active reserved nanograms.
-3. All retail units (g, eighth, quarter, half, oz, qp, hp and p) are converted through the existing exact quantityInNanograms conversion before validation or persistence. Discrete products, if supported later, require a separate unit dimension and must never be converted to weight.
-4. No operation may make available stock negative.
-5. No order submission or reservation creates a sale, revenue, cash movement, COGS, journal entry, or loyalty stamp.
-6. A sale is posted only through the existing sale event and existing replay validation. Do not change its full-settlement rule or accounting calculations.
-7. An order snapshots immutable product ID/name/category, unit, entered quantity, canonical nanograms, unit price, discount calculation, total, and customer identity at submission.
-8. Telegram update IDs and order IDs are idempotency keys. Duplicate callbacks, retries, and redelivery must not duplicate orders, reservations, releases, fulfillment, or sales.
-9. Archived products, archived categories, unpublished products, and products without an active inventory record or valid configured price cannot be ordered.
-10. Owner inventory adjustments, purchases, and sales must be serialized against reservations and must not reduce physical on-hand below active reservations.
+The customer interface displays only product/category names, configured selling units, and public prices. It does not display cost basis, margin, supplier notes, internal inventory quantities, or owner financial information.
 
-## Required transaction model
+## Inventory correctness
 
-The current PostgreSQL design stores encrypted ledger events and derives physical inventory by replay. A reservation table alone is insufficient: PostgreSQL cannot enforce a stock check against an encrypted event stream. The implementation therefore needs a transactional, per-owner inventory projection maintained in the same PostgreSQL transaction as ledger appends.
+The encrypted ledger remains the sole authority for physical stock. All quantities are converted by the existing `quantityInNanograms` function and stored as integer nanograms in order lines and reservations.
 
-Recommended tables:
+Available stock is:
 
-- builda_inventory_balances(owner_id, product_id, on_hand_ng, updated_at) with nonnegative check constraints and a composite owner/product primary key.
-- builda_order_heads(owner_id, order_id, customer_id, status, expires_at, created_at, updated_at) with unique (owner_id, order_id).
-- builda_order_lines(owner_id, order_id, line_no, product_id, product_snapshot, unit, entered_quantity, quantity_ng, price_snapshot, line_total_cents) with immutable submitted snapshots.
-- builda_inventory_reservations(owner_id, order_id, product_id, quantity_ng, status, expires_at) with nonnegative quantity and one active reservation per order line.
-- Unique idempotency key for customer submission and unique idempotency keys for owner lifecycle transitions.
+`ledger on-hand nanograms - active reservation nanograms`
 
-All quantities use integer nanograms (BIGINT within the engine's supported range); all money uses integer cents. Enforce owner/product foreign keys and status constraints.
+The existing PostgreSQL ledger-head row is the serialization lock shared by every ledger append and every order stock operation. Checkout locks that row, replays the current ledger, rechecks every line against active reservations, and writes the order, immutable line snapshots, and reservations in one transaction. The cart itself does not reserve stock.
 
-## Atomic submit algorithm
+Every normal ledger append replays the candidate event and checks the resulting product stock against active reservations before commit. A purchase, sale, stock loss, correction, or other inventory-changing event cannot reduce on-hand below quantities already promised to customers. This avoids a second inventory-balance authority or a projection that could drift from the encrypted ledger.
 
-Within one PostgreSQL transaction:
+Fulfillment locks the same ledger head and order/reservation rows. It validates that active reservation quantities exactly match the immutable order lines, appends every line as a normal fully settled `sale` event, replay-validates the complete candidate ledger, verifies other active reservations remain covered, marks reservations consumed, and marks the order paid/completed in the same transaction. The existing financial calculations are unchanged.
 
-1. Lock the owner's ledger head and relevant product inventory projection rows in deterministic product-ID order.
-2. Check the Telegram update idempotency key; return the existing order if already processed.
-3. Re-read active catalog state and price configuration. Reject archived, unpublished, or missing products.
-4. Recompute every line's exact nanograms and price from current catalog rules. Never trust quantities, prices, totals, or availability supplied by Telegram callback data.
-5. Calculate available = on_hand_ng - SUM(active reservation quantity_ng) for each product.
-6. Reject the entire submission if any line exceeds available stock. Do not partially reserve an order.
-7. Persist the order and immutable snapshots, create active reservations, and record the idempotency key.
-8. Commit. Only after commit, send the customer the order reference and pending-approval status.
+## Immutable order snapshots
 
-The cart is provisional and does not reserve stock. Every add/increase operation checks current availability for immediate feedback; submission repeats the full check under locks and is authoritative.
+At submission, each line stores product ID, name, category ID/name, attributes, quantity, selling unit, canonical nanograms, unit price, discount/quote snapshot, and line total. The order stores Telegram customer identity, customer display name, total, status, and expiry. Later catalog price changes do not rewrite an existing order's price.
 
-## Lifecycle
+The ledger sale uses the product's current catalog identity at the sale's ledger position because the existing replay validator requires that snapshot to match the catalog at that point. The original submitted product/category/price snapshot remains immutable on the order line.
 
-- pending: submitted, stock reserved, awaiting owner decision.
-- accepted: owner approved; reservation remains active.
-- processing: preparation started; reservation remains active.
-- ready: fulfillment ready; reservation remains active.
-- completed: fulfillment and sale reconciliation committed; reservation is consumed exactly once.
-- declined / cancelled / expired: reservation released exactly once.
+## Lifecycle and payment
 
-Order status and payment status are distinct. Submission is never payment. The owner records settlement at fulfillment using existing supported account/customer-credit inputs. Since the existing sale engine requires full settlement, the order cannot post its sale until the full settlement is provided. Do not add partial payment behavior by weakening the engine.
+Order statuses: `pending`, `accepted`, `processing`, `ready`, `completed`, `declined`, `cancelled`, `expired`.
 
-## Fulfillment and inventory projection
+Payment statuses are stored separately: `unpaid`, `partially_paid`, `paid`. This workflow only marks an order paid when the full order total is settled. The fulfillment command requires cash received plus any applied existing customer credit to equal the exact order total. No partial sale or revenue is recorded at submission.
 
-Fulfillment must atomically:
+Pending orders expire after `BUILDA_ORDER_EXPIRY_MINUTES` (default 30; valid range 5–1440). The polling loop runs expiry processing, and all stock-changing operations also perform synchronous expiry checks. Expiry, decline, and cancellation release active reservations exactly once. Acceptance and processing retain the reservation.
 
-1. Lock the order, reservation rows, product balance rows, and ledger head.
-2. Verify the order is in a fulfillable state and the reservation remains active and unexpired.
-3. Append the existing sale event with the original product and pricing snapshots and the owner-entered settlement data.
-4. Run normal replay validation.
-5. Decrement the inventory projection by exactly the sold nanograms and mark the reservation consumed in the same transaction.
-6. Commit.
+Telegram update IDs are used for cart actions, checkout, and owner lifecycle actions. Fulfillment uses a stable order-scoped idempotency key. Replayed updates cannot duplicate a cart increment, order, reservation transition, or sale.
 
-Do not separately deduct stock both in the reservation layer and the sale engine. The projection is a transactionally maintained index of ledger-derived on-hand stock, not a second inventory authority. Reconciliation must compare the projection with a fresh ledger replay and fail closed on divergence.
+## Database tables
 
-## Owner stock changes
+- `builda_carts` and `builda_cart_lines`: provisional customer carts.
+- `builda_cart_actions`: Telegram update idempotency for cart mutations.
+- `builda_orders`: order lifecycle, customer identity, total, payment status, expiry, and sale event IDs.
+- `builda_order_lines`: immutable checkout snapshots and canonical quantities.
+- `builda_inventory_reservations`: active, consumed, or released stock claims.
+- `builda_order_actions`: idempotent owner/customer lifecycle transitions.
 
-Every stock-increasing or stock-decreasing ledger append updates the projection in the same transaction. A stock decrease is rejected if resulting on-hand would be below active reservations. Product archive/unpublish is allowed but immediately prevents new cart additions/submissions; existing reservations remain visible to the owner and must be fulfilled, declined, cancelled, or expired explicitly.
+All tables are created by the runtime migration. No existing ledger events or financial records are rewritten.
 
-## Expiration
+## Verification
 
-A server-side expiry worker/maintenance pass selects expired pending orders using row locks (FOR UPDATE SKIP LOCKED), transitions each to expired, and releases its reservations in one transaction. Expiration must also be checked synchronously during submission, owner transitions, and fulfillment; correctness cannot depend on the worker running on time. Expiration duration must be configurable and documented.
+The PostgreSQL integration test covers checkout idempotency, two customers competing for insufficient stock, owner sale rejection when it would consume reserved stock, lifecycle transitions, and one-transaction sale fulfillment. Run with:
 
-## Required tests
+```sh
+TEST_DATABASE_URL=postgres://... npm test
+```
 
-- Available stock equals on-hand minus active reservations.
-- Add-to-cart and cart-increase reject quantities above available.
-- Submit revalidates against current inventory and current catalog state.
-- Multi-line order reserves all lines or none.
-- Simultaneous submissions for the last available stock: at most one succeeds.
-- Repeated Telegram update returns the same order and reservation.
-- Repeated accept/decline/cancel/expire/fulfill callbacks are idempotent.
-- Decline, cancellation and expiry release exactly once.
-- Fulfillment consumes the reservation and decrements on-hand exactly once.
-- Owner stock reduction below reservations is rejected.
-- Cross-unit equivalents compete for the same nanogram balance.
-- Archived/unpublished product cannot be ordered.
-- Catalog price changes do not rewrite submitted snapshots.
-- Order submission and status changes do not create financial events.
-- Fulfillment posts one existing fully settled sale; replay, COGS, weighted-average cost, cash, receivables and loyalty remain governed by the existing engine.
-- Projection reconciliation detects any drift against ledger replay.
+The integration test requires a reachable PostgreSQL database. Unit/domain tests remain runnable without PostgreSQL.
