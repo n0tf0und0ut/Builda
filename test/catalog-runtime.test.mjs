@@ -219,3 +219,24 @@ test('inventory pagination reports the current page and retains next navigation'
   assert.match(page.text, /Page 2 of 2/);
   assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview stock-20'));
 });
+
+test('product edit guidance distinguishes required and optional category fields', async () => {
+  const fieldsCategory = { ...category, fields: [
+    { name: 'Brand', required: true }, { name: 'Flavor', required: false },
+  ] };
+  const item = { ...product, categoryId: fieldsCategory.id };
+  const ctx = context({ categories: [fieldsCategory], products: [item] });
+  const result = await executeCallback('productedithelp ' + item.id, ctx);
+  assert.match(result.text, /Brand \*, Flavor \(optional\)/);
+  assert.match(result.text, /Required fields must be supplied/);
+});
+
+test('inventory list pagination keeps stockout products reachable through the product catalog', async () => {
+  const products = Array.from({ length: 21 }, (_, i) => ({
+    ...product, id: 'stock-' + i, name: 'Stock ' + String(i).padStart(2, '0'), weight: 1,
+  }));
+  const ctx = context({ categories: [category], products });
+  const page = await executeText('/stock 2', ctx);
+  assert.match(page.text, /Page 2 of 2/);
+  assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview stock-20'));
+});
