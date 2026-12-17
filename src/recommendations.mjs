@@ -60,8 +60,9 @@ function stockDisposition(product, sales, today, batches = []) {
   return {
     type: 'stock_disposition', product: product.name, stockGrams: round(stockGrams, 3),
     stockCostCents: product.cost, daysSinceActivity: dateDays(today, anchor),
-    recentSoldGrams: round(recentSoldGrams, 3),
+    recentSoldGrams: round(recentSoldGrams, 3), recentSold: round(recentSoldGrams, 3),
     recentDailySalesGrams: dailyVelocity > 0 ? round(dailyVelocity, 3) : null,
+    recentDailySales: dailyVelocity > 0 ? round(dailyVelocity, 3) : null,
     estimatedDaysToClear: daysToClear === null ? null : Math.ceil(daysToClear),
     action, rationale, priceGuidance, priceScenarios,
     alternatives: ['Continue at current price', 'Controlled markdown', 'Bundle with another product', 'Liquidate', 'Discontinue', 'Hold and reassess'],
@@ -71,7 +72,8 @@ function stockDisposition(product, sales, today, batches = []) {
       ? 'No defensible markdown price: realized price or current cost is missing.'
       : historicPricePerGramCents <= costPerGramCents
         ? 'No discount is recommended: realized price is already at or below weighted cost.'
-        : 'Weighted-cost floor is available, but an optimal markdown cannot be inferred without observed price-response evidence. Owner approval is required.'
+        : 'Weighted-cost floor is available, but an optimal markdown cannot be inferred without observed price-response evidence. Owner approval is required.',
+    inventoryUnit: product.inventoryUnit ?? 'g',
     missingInputs: ['price elasticity or observed response to prior discounts', 'carrying/storage cost', 'product condition and remaining shelf life where relevant'],
     confidence: dailyVelocity > 0 ? 'moderate: recorded sales and inventory only' : 'low: no recent sales signal',
     automaticAction: false,
@@ -162,9 +164,11 @@ export function replenishmentAssessment(state, today = new Date().toISOString().
     const supplier = latestBatch ? (state.suppliers ?? []).find((item) => item.name === latestBatch.supplier) : null;
     const minimumOrder = supplier?.minimumOrderQuantity != null ? `${supplier.minimumOrderQuantity} ${supplier.minimumOrderUnit}` : null;
     return {
-      product: product.name, currentStockGrams: round(stockGrams, 3),
-      recordedLifetimeSalesGrams: round(grams(lifetimeSold), 3), recentSoldGrams: round(grams(recentSold), 3),
-      recentDailySalesGrams: recentSold > 0 ? round(recentDailyGrams, 3) : null,
+      product: product.name, unit: product.inventoryUnit ?? 'g', currentStock: round(stockGrams, 3), currentStockGrams: (product.inventoryUnit ?? 'g') === 'unit' ? null : round(stockGrams, 3),
+      recordedLifetimeSales: round(grams(lifetimeSold), 3), recordedLifetimeSalesGrams: (product.inventoryUnit ?? 'g') === 'unit' ? null : round(grams(lifetimeSold), 3),
+      recentSold: round(grams(recentSold), 3), recentSoldGrams: (product.inventoryUnit ?? 'g') === 'unit' ? null : round(grams(recentSold), 3),
+      recentDailySales: recentSold > 0 ? round(recentDailyGrams, 3) : null,
+      recentDailySalesGrams: (product.inventoryUnit ?? 'g') === 'unit' ? null : (recentSold > 0 ? round(recentDailyGrams, 3) : null),
       estimatedDaysOfStock,
       recommendation: recentDailyGrams <= 0 ? 'DO NOT REORDER: no recent demand is recorded' :
         'PLAN REORDER USING RECORDED SALES AND STOCK; VERIFY DELIVERY TIMING IF POSSIBLE',
