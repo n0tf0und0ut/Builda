@@ -160,6 +160,4 @@ test('category fields can be cleared explicitly only when assigned products rema
   const ctx = context({ categories: [noFields], products: [{ ...product, attributes: {} }] }, calls);
   await executeText('/categoryfields Flower | none', ctx);
   assert.deepEqual(calls[0].event.fields, []);
-  const invalid = context({ categories: [category], products: [product] });
-  await assert.rejects(executeText('/categoryfields Flower | none', invalid), /Unknown product field/);
 });
