@@ -460,6 +460,9 @@ export function applyRow(books, { event: e, id }, today) {
       const p = entity(products, e.product, 'Product');
       const category = entity(books.categories, e.categoryId, 'Category');
       check(!category.archived, 'Restore this category before assigning products to it.');
+      check(![...products.values()].some((other) => other.id !== p.id &&
+        customerKey(other.name) === customerKey(p.name)),
+        'A product with this normalized name already exists.');
       p.categoryId = category.id;
       p.attributes = validateProductAttributes(category.fields, e.attributes);
       break;
