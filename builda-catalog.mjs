@@ -76,11 +76,11 @@ const cents = (value) => {
 export function validatePricing(pricing = {}) {
   const unitPrices = {};
   for (const [unit, value] of Object.entries(pricing.unitPrices ?? {})) {
-    if (!(unit in RETAIL_UNITS)) throw new Error('Unsupported selling unit: ' + unit);
+    if (!Object.hasOwn(RETAIL_UNITS, unit)) throw new Error('Unsupported selling unit: ' + unit);
     unitPrices[unit] = (cents(value) / 100).toFixed(2);
   }
   const quantityDiscounts = (pricing.quantityDiscounts ?? []).map((rule) => {
-    if (!(rule.unit in RETAIL_UNITS) || rule.unit === 'g') throw new Error('Quantity discounts must use a package unit.');
+    if (!Object.hasOwn(RETAIL_UNITS, rule.unit) || rule.unit === 'g') throw new Error('Quantity discounts must use a package unit.');
     const minQuantity = Number(rule.minQuantity);
     const percent = Number(rule.percent);
     if (!Number.isFinite(minQuantity) || minQuantity < 2 || minQuantity > 10000 ||
@@ -95,7 +95,7 @@ export function validatePricing(pricing = {}) {
 }
 export function quotePrice(pricing, unit, quantity) {
   const config = validatePricing(pricing);
-  if (!(unit in RETAIL_UNITS)) throw new Error('Unsupported selling unit.');
+  if (!Object.hasOwn(RETAIL_UNITS, unit)) throw new Error('Unsupported selling unit.');
   const { numerator, denominator } = decimal(quantity);
   if (numerator <= 0n || numerator > 10000n * denominator) throw new Error('Enter a valid sale quantity.');
   const count = Number(numerator) / Number(denominator);
@@ -105,8 +105,8 @@ export function quotePrice(pricing, unit, quantity) {
   const applicable = config.quantityDiscounts
     .filter((rule) => rule.unit === unit && count >= rule.minQuantity)
     .sort((a, b) => b.percent - a.percent)[0];
-  const discountBasisPoints = BigInt(Math.round((applicable?.percent ?? 0) * 100));
-  const discountCentsBig = (grossCentsBig * discountBasisPoints + 5000n) / 10000n;
+  const discountRate = BigInt(Math.round((applicable?.percent ?? 0) * 10000));
+  const discountCentsBig = (grossCentsBig * discountRate + 500000n) / 1000000n;
   const totalCentsBig = grossCentsBig - discountCentsBig;
   const grossCents = Number(grossCentsBig);
   const discountCents = Number(discountCentsBig);
