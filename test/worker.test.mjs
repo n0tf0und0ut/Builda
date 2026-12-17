@@ -53,6 +53,6 @@ test('Worker PostgreSQL migration matches the canonical production migration', a
   const store = new WorkerPostgresStore(pool, '0'.repeat(64));
   await store.migrate();
   const canonical = await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8');
-  const normalize = (sql) => sql.replace(/\\s+/g, ' ').trim();
+  const normalize = (sql) => sql.replace(/\s+/g, ' ').trim();
   assert.equal(normalize(executed), normalize(canonical));
 });
