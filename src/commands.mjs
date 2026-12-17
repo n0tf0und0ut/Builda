@@ -563,9 +563,16 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'stock': {
       const { state } = await stateResult();
       const rows = state.products.filter((p) => p.weight > 0).sort((a, b) => a.name.localeCompare(b.name));
-      const shown = rows.slice(0, 20);
+      const totalPages = Math.max(1, Math.ceil(rows.length / 20));
+      const page = values[0] ? Number(values[0]) : 1;
+      if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Inventory page does not exist.');
+      const shown = rows.slice((page - 1) * 20, page * 20);
       const keyboard = [
         ...shown.map((product) => [{ text: product.name.slice(0, 45), callback_data: 'productview ' + product.id }]),
+        ...(page > 1 || page < totalPages ? [[
+          ...(page > 1 ? [{ text: 'Previous', callback_data: 'stock ' + (page - 1) }] : []),
+          ...(page < totalPages ? [{ text: 'Next', callback_data: 'stock ' + (page + 1) }] : []),
+        ]] : []),
         [{ text: 'All products', callback_data: 'products' }, { text: 'Product catalog', callback_data: 'catalog' }],
       ];
       return { text: rows.length ? 'INVENTORY\n' + shown.map((p) => {
