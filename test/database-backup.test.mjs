@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
 import { OrderService } from '../src/order-service.mjs';
-import { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, manifestMac } from '../scripts/database-backup.mjs';
+import { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, manifestMac, runStreamingProcess } from '../scripts/database-backup.mjs';
 import { dayAt } from '../builda-engine.mjs';
 
 const enabled=Boolean(process.env.TEST_DATABASE_URL);
@@ -35,6 +35,27 @@ test('full PostgreSQL backup encryption detects tampering and incomplete ciphert
     await writeFile(damaged,bytes);
     await assert.rejects(decryptFile(damaged,path.join(directory,'bad.dump'),backupKey,meta.iv,meta.authTag));
     await assert.rejects(decryptFile(encrypted,path.join(directory,'wrong-key.dump'),Buffer.alloc(32,0x43),meta.iv,meta.authTag));
+  } finally { await rm(directory,{recursive:true,force:true}); }
+});
+
+test('interrupted dump and restore streams leave no partial archive or plaintext recovery file', async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'builda-stream-interrupt-'));
+  const source=path.join(directory,'archive.source');
+  const encrypted=path.join(directory,'archive.enc');
+  const partial=path.join(directory,'partial.enc');
+  try {
+    await writeFile(source,'private operational archive fixture');
+    const metadata=await encryptFile(source,encrypted,backupKey);
+    await assert.rejects(runStreamingProcess(
+      process.execPath,['-e',"process.stdout.write('partial archive'); process.exit(1)"],
+      process.env,{output:partial,key:backupKey}
+    ),/failed/);
+    await assert.rejects(access(partial));
+    await assert.rejects(runStreamingProcess(
+      process.execPath,['-e',"process.stdin.resume(); process.stdin.on('end',()=>process.exit(1));"],
+      process.env,{input:encrypted,key:backupKey,iv:metadata.iv,authTag:metadata.authTag}
+    ),/failed/);
+    assert.deepEqual((await readdir(directory)).sort(),['archive.enc','archive.source']);
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
 
