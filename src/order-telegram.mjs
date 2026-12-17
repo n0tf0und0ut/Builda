@@ -44,10 +44,12 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         await showCart(api,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cocancel:')){
         const id=data.slice(9);
-        await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
-        await api.answerCallback(callback.id,'Order cancelled. Reserved stock released.');
-        await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
-        await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\n'+id).catch(()=>{});
+        const result=await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
+        await api.answerCallback(callback.id,result.duplicate?'Already cancelled.':'Order cancelled. Reserved stock released.');
+        if(!result.duplicate) {
+          await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
+          await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\\n'+id).catch(()=>{});
+        }
       } else if(data.startsWith('cadd:')){
         const [,productId,unit]=data.split(':');
         const catalog=await orders.catalog(ownerId), item=catalog.find(x=>x.id===productId&&x.unit===unit);
@@ -73,8 +75,12 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
       } else if(data==='ccheckout'){
         const result=await orders.submit(ownerId,customerId,name,String(update.update_id));
         await api.answerCallback(callback.id,result.duplicate?'Already submitted.':'Order submitted.');
-        await api.sendMessage(chat.id,'Order '+result.id+' submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for '+orders.expiryMinutes+' minutes while the business reviews the order. Use /myorders to check status.');
-        await api.sendMessage(ownerId,'NEW CUSTOMER ORDER\n'+result.id+'\nCustomer: '+clean(name)+'\nTotal: '+dollars(result.totalCents??0),kb([[{text:'Review order',callback_data:'o:'+result.id}]]));
+        if(result.duplicate) {
+          await api.sendMessage(chat.id,'That checkout was already submitted as order '+result.id+'. Use /myorders to check its status.');
+        } else {
+          await api.sendMessage(chat.id,'Order '+result.id+' submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for '+orders.expiryMinutes+' minutes while the business reviews the order. Use /myorders to check status.');
+          await api.sendMessage(ownerId,'NEW CUSTOMER ORDER\\n'+result.id+'\\nCustomer: '+clean(name)+'\\nTotal: '+dollars(result.totalCents??0),kb([[{text:'Review order',callback_data:'o:'+result.id}]]));
+        }
       } else if(data.startsWith('cremove:')){
         await orders.remove(ownerId,customerId,data.slice(8),String(update.update_id));
         await api.answerCallback(callback.id,'Removed.');
@@ -221,8 +227,10 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       const [,id,next]=data.split(':');
       const result=await orders.transition(ownerId,id,next,String(update.update_id));
       await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+next);
-      const detail=await orders.detail(ownerId,id);
-      await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.'+(['declined','cancelled'].includes(next)?' The inventory reservation has been released.':'')).catch(()=>{});
+      if(!result.duplicate) {
+        const detail=await orders.detail(ownerId,id);
+        await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.'+(['declined','cancelled'].includes(next)?' The inventory reservation has been released.':'')).catch(()=>{});
+      }
       await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
     }
     if(data.startsWith('of:')){
@@ -245,9 +253,11 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       if(![4,6].includes(args.length)||args.slice(0,4).some(x=>!x)||(args.length===6&&(!args[4]||!args[5]))) throw new BuildaError('Syntax: /orderfulfill Order-ID | business cash account | pickup or delivery | cash received | Credit-ID (optional) | credit applied (optional)');
       if(!['pickup','delivery'].includes(args[2].toLowerCase())) throw new BuildaError('Choose pickup or delivery.');
       const result=await orders.fulfill(ownerId,args[0],{account:args[1],method:args[2].toLowerCase(),cashReceived:args[3],creditId:args[4]==='none'?'':(args[4]??''),creditApplied:args[5]??'0',requestKey:'fulfill:'+args[0]});
-      const detail=await orders.detail(ownerId,args[0]);
       await api.sendMessage(message.chat.id,result.duplicate?'This order was already fulfilled.':'Order fulfilled. '+result.sales.length+' sale line(s) recorded and fully settled.');
-      await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.').catch(()=>{});
+      if(!result.duplicate) {
+        const detail=await orders.detail(ownerId,args[0]);
+        await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.').catch(()=>{});
+      }
       return true;
     }
   }
