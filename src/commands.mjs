@@ -67,7 +67,7 @@ Record activity (use | between fields)
 /catalog — Products & categories menu
 /categories — manage flat, customizable product categories
 /categoryrename Existing category | New name
-/categoryfields Category | Field 1, Field 2 (use ? for optional fields)
+/categoryfields Category | Field 1, Field 2 (use ? for optional fields; use none to clear)
 /categoryarchive Category
 /categoryrestore Category
 /product Product name | Category name | Field=Value | Field=Value
@@ -209,7 +209,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const { state } = await stateResult();
       const category = findCategory(state, values[0]);
       if (!category) throw new BuildaError('Category not found.');
-      return append({ kind: 'categoryFields', date: today, categoryId: category.id, fields: parseCategoryFields(values[1].split(',')) });
+      const fields = values[1].toLowerCase() === 'none' ? [] : parseCategoryFields(values[1].split(','));
+      return append({ kind: 'categoryFields', date: today, categoryId: category.id, fields });
     }
     case 'categoryarchive':
     case 'categoryrestore':
