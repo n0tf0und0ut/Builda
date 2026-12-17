@@ -52,7 +52,7 @@ export function parseCategoryFields(input) {
     const field = typeof value === 'string' ? { name: optionalField ? rawName.slice(0, -1) : rawName, required: !optionalField } : value;
     const name = String(field?.name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     if (!name || name.length > 40) throw new Error('Category fields must have names between 1 and 40 characters.');
-    if (/[|,=]/.test(name)) throw new Error('Category field names cannot contain |, comma or = because those characters separate command fields.');
+    if (/[|,=\r\n\u0000-\u001F\u007F]/.test(name)) throw new Error('Category field names cannot contain command separators or control characters.');
     if (['__proto__', 'prototype', 'constructor'].includes(normalized(name)))
       throw new Error('That field name is reserved and cannot be used.');
     return { name, required: field.required !== false };
