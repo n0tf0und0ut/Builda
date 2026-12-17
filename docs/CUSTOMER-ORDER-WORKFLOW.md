@@ -10,7 +10,7 @@ Customers use private bot chat:
 - `/cart`: increase/decrease quantities or remove cart lines; every change is checked against current availability. The cart displays current quantity discounts and a correctly quoted estimated total, which is recalculated at checkout.
 - Submit: create a pending order and reserve every line atomically.
 - `/myorders`: open customer-scoped order details to inspect line items, status, and payment status. Cancelling an active order requires a separate confirmation tap.
-- `/cancelorder Order-ID`: cancel an active order and release its reservation.
+- `/cancelorder Order-ID`: request cancellation; a separate confirmation tap is required before the order is cancelled and its reservation released.
 
 Owners use the private owner dashboard:
 - `/orders`: active order inbox and order detail.
