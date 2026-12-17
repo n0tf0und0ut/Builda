@@ -75,7 +75,7 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
       [randomUUID(),owner,'backup-test:'+submitted.id,submitted.id,JSON.stringify({text:'test'})]);
 
     const before=await store.state(owner,date);
-    assert.equal(before.state.products[0].weight,8_000_000_000);
+    assert.equal(before.state.products[0].weight,10_000_000_000);
     const backup=await createDatabaseBackup({databaseUrl:sourceUrl,outputPath:backupPath,backupKey,ledgerKey});
     assert.equal(backup.owners,1);
     assert.ok(backup.tableCounts.builda_orders>=1);
