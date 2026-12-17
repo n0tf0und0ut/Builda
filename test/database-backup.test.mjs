@@ -101,21 +101,33 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     await store.append(owner,{kind:'categoryCreate',date,categoryId,name:'Backup Category',fields:[]},{requestKey:'backup-category'});
     await store.append(owner,{kind:'product',date,productId,categoryId,name:'Backup Product',attributes:{}},{requestKey:'backup-product'});
     const productSnapshot={productId,name:'Backup Product',categoryId,categoryName:'Backup Category',attributes:{}};
-    await store.append(owner,{kind:'openingStock',date,product:'Backup Product',productId,productSnapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'100.00'},{requestKey:'backup-stock'});
+    await store.append(owner,{kind:'openingStock',date,product:'Backup Product',productId,productSnapshot,quantity:'1000',unit:'g',enteredQuantity:'1000',enteredUnit:'g',amount:'1000.00'},{requestKey:'backup-stock'});
     await store.append(owner,{kind:'productPricing',date,product:'Backup Product',pricing:{unitPrices:{g:'10.00'},quantityDiscounts:[]}},{requestKey:'backup-price'});
     await store.append(owner,{kind:'customer',date,customerId:'telegram:900001',name:'Backup Customer',contact:'',note:''},{requestKey:'backup-customer'});
     await orders.add(owner,'900001',productId,'2','g','backup-cart-add');
     const submitted=await orders.submit(owner,'900001','Backup Customer','backup-order-submit');
+    for(let index=1;index<=10;index++) await store.append(owner,{
+      kind:'sale',date,product:'Backup Product',quantity:'10',unit:'g',amount:'100.00',
+      received:'100.00',settled:true,method:'pickup',account:'Business Cash',
+      customer:'Backup Customer',customerId:'telegram:900001',orderId:'backup-sale-'+index,closeOrder:true
+    },{requestKey:'backup-sale-'+index});
+    await store.append(owner,{kind:'creditIssue',date,customer:'Backup Customer',customerId:'telegram:900001',
+      creditType:'goodwill',amount:'20.00',reason:'Backup recovery fixture'},{requestKey:'backup-credit'});
+    await store.append(owner,{kind:'rewardValueApproved',date,amount:'5.00',note:'Backup recovery fixture'},{requestKey:'backup-reward-value'});
     await sourcePool.query(`INSERT INTO builda_notification_outbox
       (id,owner_id,notification_key,order_id,recipient_id,recipient_role,kind,payload,status)
       VALUES($1,$2,$3,$4,'900001','customer','test',$5::jsonb,'pending')`,
       [randomUUID(),owner,'backup-test:'+submitted.id,submitted.id,JSON.stringify({text:'test'})]);
 
     const before=await store.state(owner,date);
-    assert.equal(before.state.products[0].weight,10_000_000_000);
+    assert.equal(before.state.products[0].weight,900_000_000_000);
     const backup=await createDatabaseBackup({databaseUrl:sourceUrl,outputPath:backupPath,backupKey,ledgerKey});
     assert.equal(backup.owners,1);
     assert.ok(backup.tableCounts.builda_orders>=1);
+    assert.equal(before.state.summary.customerCreditLiability,2000);
+    assert.equal(before.state.summary.loyaltyRewardPayable,500);
+    assert.equal(before.state.customers[0].creditBalance,2000);
+    assert.equal(before.state.customers[0].rewardsEarned,1);
     const manifestPath=backupPath+'.manifest.json';
     const incompatibleManifest=JSON.parse(await readFile(manifestPath,'utf8'));
     incompatibleManifest.schemaVersions.ledger=[99];
@@ -150,6 +162,10 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     assert.equal(after.version,before.version);
     assert.equal(after.state.products[0].weight,before.state.products[0].weight);
     assert.equal(after.state.summary.businessCash,before.state.summary.businessCash);
+    assert.equal(after.state.summary.customerCreditLiability,2000);
+    assert.equal(after.state.summary.loyaltyRewardPayable,500);
+    assert.equal(after.state.customers[0].creditBalance,2000);
+    assert.equal(after.state.customers[0].rewardsEarned,1);
     const orderRows=await targetPool.query('SELECT status FROM builda_orders WHERE owner_id=$1',[owner]);
     assert.equal(orderRows.rows[0].status,'pending');
     const reservationRows=await targetPool.query("SELECT status,quantity_nanograms::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active'",[owner]);
