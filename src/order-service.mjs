@@ -111,6 +111,21 @@ export class OrderService {
         version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       INSERT INTO builda_application_schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
+      DO $
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM builda_application_schema_migrations WHERE version=2) THEN
+          ALTER TABLE builda_notification_outbox
+            DROP CONSTRAINT IF EXISTS builda_notification_outbox_status_check;
+          ALTER TABLE builda_notification_outbox
+            ADD CONSTRAINT builda_notification_outbox_status_check
+            CHECK(status IN ('pending','sending','delivered','failed','retryable'));
+          DROP INDEX IF EXISTS builda_notification_due;
+          CREATE INDEX builda_notification_due
+            ON builda_notification_outbox(owner_id,next_attempt_at,created_at)
+            WHERE status IN ('pending','retryable');
+          INSERT INTO builda_application_schema_migrations(version) VALUES (2);
+        END IF;
+      END $;
       `);
       await client.query('COMMIT');
     } catch (error) {
