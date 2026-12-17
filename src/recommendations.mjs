@@ -163,6 +163,25 @@ function financialResilience(state) {
     confidence: 'high: recorded debt balance; repayment priority depends on missing interest rates and due dates',
     missingInputs: ['interest rates', 'payment schedule and due dates'],
   });
+  if (summary.businessReceivables > 0) recommendations.push({
+    type: 'receivables_review', action: 'REVIEW COLLECTION OF RECORDED BUSINESS RECEIVABLES',
+    rationale: `Recorded business receivables total ${money(summary.businessReceivables)}. This is an outstanding claim, not available cash; collection timing cannot be established without due dates and aging.`,
+    amountCents: summary.businessReceivables,
+    confidence: 'high: recorded balance; collection timing unknown',
+    missingInputs: ['receivable due dates', 'receivable aging and collection status'],
+  });
+  if (summary.customerCreditLiability > 0) recommendations.push({
+    type: 'customer_credit_liability', action: 'PRESERVE CASH FOR ISSUED CUSTOMER-CREDIT LIABILITY',
+    rationale: `Issued customer credit remains a recorded liability of ${money(summary.customerCreditLiability)}. Do not treat it as deployable cash.`,
+    amountCents: summary.customerCreditLiability,
+    confidence: 'high: replayed customer-credit liability',
+  });
+  if (summary.loyaltyRewardPayable > 0) recommendations.push({
+    type: 'loyalty_liability', action: 'ACCOUNT FOR PENDING LOYALTY REWARD PAYABLE',
+    rationale: `Earned but unissued loyalty rewards carry a recorded payable of ${money(summary.loyaltyRewardPayable)}. Keep it visible in liquidity and reward-value decisions.`,
+    amountCents: summary.loyaltyRewardPayable,
+    confidence: 'high: replayed loyalty reward payable',
+  });
   return recommendations;
 }
 
