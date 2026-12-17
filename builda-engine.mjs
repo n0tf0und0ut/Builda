@@ -424,12 +424,14 @@ export function applyRow(books, { event: e, id }, today) {
     case 'product': {
       const n = name(e.name);
       const category = e.categoryId ? entity(books.categories, e.categoryId, 'Category') : null;
+      const productId = e.productId || id;
+      check(![...products.values()].some((product) => product.id === productId), 'Product ID is already assigned.');
       if (category) {
         check(!category.archived, 'Restore this category before assigning new products to it.');
         check(e.attributes && typeof e.attributes === 'object', 'Product attributes are required.');
       }
       fresh(products, n, {
-        id: e.productId || id,
+        id: productId,
         name: n,
         categoryId: category?.id ?? null,
         attributes: category ? validateProductAttributes(category.fields, e.attributes) : {},
