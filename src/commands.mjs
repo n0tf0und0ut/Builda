@@ -1,3 +1,4 @@
+import { quantityInGrams, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
 import { randomUUID } from 'node:crypto';
 import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { businessRecommendations, replenishmentAssessment } from './recommendations.mjs';
@@ -11,8 +12,25 @@ const grams = (nanograms) => (nanograms / 1e9).toFixed(2) + ' g';
 const safe = (x) => String(x ?? '').replace(/[<>&]/g, '');
 const customerKey = (x) => String(x ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 const findCustomer = (state, value) => state.customers.find((x) => customerKey(x.name) === customerKey(value));
+const catalogKey = (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
+const findProduct = (state, value) => state.products.find((x) => catalogKey(x.name) === catalogKey(value));
+const findCategory = (state, value) => state.categories.find((x) => catalogKey(x.name) === catalogKey(value));
+const parseAttributes = (items) => {
+  const attributes = {};
+  for (const item of items) {
+    const split = item.indexOf('=');
+    if (split < 1) throw new BuildaError('Product attributes use Field=Value, for example Brand=Example.');
+    attributes[item.slice(0, split).trim()] = item.slice(split + 1).trim();
+  }
+  return attributes;
+};
+const unitLabel = (unit) => RETAIL_UNIT_LABELS[unit] ?? unit;
+const retailQuantity = (quantity, unit) => gramsStringFromNanograms(quantityInGrams(quantity, unit));
+
+
 const menu = [
-  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Inventory', callback_data: 'stock' }],
+  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Products & categories', callback_data: 'catalog' }],
+  [{ text: 'Inventory', callback_data: 'stock' }],
   [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Customers', callback_data: 'customers' }],
   [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
   [{ text: 'Loyalty', callback_data: 'loyalty' }, { text: 'Help', callback_data: 'help' }],
@@ -37,7 +55,17 @@ Quick views
 
 Record activity (use | between fields)
 /account Name | business or personal | opening balance
-/product Product name
+/categoryadd Category name | Field 1, Field 2 (optional)
+/categories — manage flat, customizable product categories
+/product Product name | Category name | Field=Value | Field=Value
+/products — active and archived products
+/productedit Product name | Category name | Field=Value | Field=Value
+/productarchive Product name
+/productrestore Product name
+/price Product | unit | price (or off)
+/discount Product | unit | minimum quantity | percent
+/pricing Product — prices and revenue capacity by selling unit
+/quote Product | quantity | unit — calculate the configured price
 /newcustomer Name | contact (optional) | note (optional)
 /opening Product | quantity | g or oz | total cost
 /purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier
@@ -53,7 +81,7 @@ Record activity (use | between fields)
 /settings business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
 /void Event-ID | reason
 
-All money is USD. Quantity supports up to six decimal places. The bot only accepts private messages from the configured owner. Records are immutable; corrections append a void record and preserve the original.
+All money is USD. Inventory is stored in nanograms; product quantities accept g, eighth, quarter, half, oz (28g retail), qp, hp and p. Quantity supports up to six decimal places. The bot only accepts private messages from the configured owner. Records are immutable; corrections append a void record and preserve the original.
 Example:
 /sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Business Cash | Sam`;
 
@@ -88,28 +116,169 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       requireFields(3, '/account Name | business or personal | opening balance');
       if (!['business', 'personal'].includes(values[1]) || !amount(values[2])) throw new BuildaError('Enter a valid account domain and USD amount.');
       return append({ kind: 'account', date: today, name: values[0], domain: values[1], amount: values[2] });
+    case 'categoryadd': {
+      requireFields(1, '/categoryadd Category name | Field 1, Field 2 (optional)');
+      const { state } = await stateResult();
+      if (findCategory(state, values[0])) throw new BuildaError('That category already exists.');
+      const fields = parseCategoryFields(values[1] ? values[1].split(',') : []);
+      return append({ kind: 'categoryCreate', date: today, categoryId: randomUUID(), name: values[0], fields });
+    }
+    case 'categories': {
+      const { state } = await stateResult();
+      return { text: state.categories.length ? 'PRODUCT CATEGORIES\n' + state.categories.map((c) => {
+        const count = state.products.filter((p) => p.categoryId === c.id).length;
+        return (c.archived ? 'ARCHIVED · ' : '') + safe(c.name) + ' — ' + count + ' product(s)\nFields: ' +
+          (c.fields.length ? c.fields.map((field) => field.name + (field.required ? ' *' : '')).join(', ') : 'None');
+      }).join('\n') : 'No product categories yet. Create one with /categoryadd Category | Brand, Strain.', keyboard: mainMenu };
+    }
+    case 'categoryrename': {
+      requireFields(2, '/categoryrename Existing category | New name');
+      const { state } = await stateResult();
+      const category = findCategory(state, values[0]);
+      if (!category) throw new BuildaError('Category not found.');
+      if (findCategory(state, values[1])) throw new BuildaError('A category with that name already exists.');
+      return append({ kind: 'categoryRename', date: today, categoryId: category.id, name: values[1] });
+    }
+    case 'categoryfields': {
+      requireFields(2, '/categoryfields Category | Field 1, Field 2');
+      const { state } = await stateResult();
+      const category = findCategory(state, values[0]);
+      if (!category) throw new BuildaError('Category not found.');
+      return append({ kind: 'categoryFields', date: today, categoryId: category.id, fields: parseCategoryFields(values[1].split(',')) });
+    }
+    case 'categoryarchive':
+    case 'categoryrestore': {
+      requireFields(1, '/' + command + ' Category name');
+      const { state } = await stateResult();
+      const category = findCategory(state, values[0]);
+      if (!category) throw new BuildaError('Category not found.');
+      if (command === 'categoryarchive' && category.archived) throw new BuildaError('Category is already archived.');
+      if (command === 'categoryrestore' && !category.archived) throw new BuildaError('Category is already active.');
+      return append({ kind: command === 'categoryarchive' ? 'categoryArchive' : 'categoryRestore', date: today, categoryId: category.id });
+    }
+    case 'catalog': {
+      const { state } = await stateResult();
+      const count = state.categories.filter((c) => !c.archived).length;
+      return { text: 'PRODUCT CATALOG\n' + count + ' active categor' + (count === 1 ? 'y' : 'ies') +
+        '.\n\nCreate categories first, then assign every new product to one category. Use /categories and /products to manage the catalog.',
+        keyboard: { inline_keyboard: [[{ text: 'Categories', callback_data: 'categories' }, { text: 'Products', callback_data: 'products' }], [{ text: 'Inventory', callback_data: 'stock' }, { text: 'Main menu', callback_data: 'menu' }]] } };
+    }
     case 'product':
-      if (!raw.trim()) throw new BuildaError('Syntax: /product Product name');
-      return append({ kind: 'product', date: today, name: raw.trim() });
+    case 'productedit': {
+      requireFields(2, '/' + command + ' Product name | Category | Field=Value | Field=Value');
+      const { state } = await stateResult();
+      const category = findCategory(state, values[1]);
+      if (!category) throw new BuildaError('Category not found. Create or restore the category first.');
+      if (category.archived) throw new BuildaError('Restore this category before assigning products to it.');
+      const attributes = validateProductAttributes(category.fields, parseAttributes(values.slice(2)));
+      const existing = findProduct(state, values[0]);
+      if (command === 'product' && existing) throw new BuildaError('Product already exists. Use /productedit to change its classification.');
+      if (command === 'productedit' && !existing) throw new BuildaError('Product not found.');
+      return append(command === 'product'
+        ? { kind: 'product', date: today, productId: randomUUID(), name: values[0], categoryId: category.id, attributes }
+        : { kind: 'productUpdate', date: today, product: existing.name, categoryId: category.id, attributes });
+    }
+    case 'products': {
+      const { state } = await stateResult();
+      const rows = state.products.slice().sort((a, b) => a.name.localeCompare(b.name));
+      return { text: rows.length ? 'PRODUCTS\n' + rows.map((p) => {
+        const category = state.categories.find((c) => c.id === p.categoryId);
+        const fields = Object.entries(p.attributes ?? {}).map(([k, v]) => k + ': ' + safe(v)).join(' · ');
+        return (p.active === false ? 'ARCHIVED · ' : '') + safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') +
+          (fields ? ' — ' + fields : '') + ' — ' + grams(p.weight);
+      }).join('\n') : 'No products yet. Use /product Name | Category | Field=Value.', keyboard: mainMenu };
+    }
+    case 'productarchive':
+    case 'productrestore': {
+      requireFields(1, '/' + command + ' Product name');
+      const { state } = await stateResult();
+      const product = findProduct(state, values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      if (command === 'productarchive' && product.active === false) throw new BuildaError('Product is already archived.');
+      if (command === 'productrestore' && product.active !== false) throw new BuildaError('Product is already active.');
+      return append({ kind: command === 'productarchive' ? 'productArchive' : 'productRestore', date: today, product: product.name });
+    }
+    case 'price': {
+      requireFields(3, '/price Product | unit | price (or off)');
+      const unit = values[1].toLowerCase();
+      if (!(unit in RETAIL_UNITS)) throw new BuildaError('Choose g, eighth, quarter, half, oz, qp, hp or p.');
+      const { state } = await stateResult();
+      const product = findProduct(state, values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      const pricing = validatePricing(product.pricing ?? {});
+      if (values[2].toLowerCase() === 'off') delete pricing.unitPrices[unit];
+      else {
+        if (!amount(values[2])) throw new BuildaError('Enter a valid USD price.');
+        pricing.unitPrices[unit] = Number(values[2]).toFixed(2);
+      }
+      return append({ kind: 'productPricing', date: today, product: product.name, pricing });
+    }
+    case 'discount': {
+      requireFields(4, '/discount Product | unit | minimum quantity | percent');
+      const unit = values[1].toLowerCase();
+      if (!(unit in RETAIL_UNITS) || unit === 'g' || !/^\d+(?:\.\d{1,3})?$/.test(values[2]) ||
+          !/^\d+(?:\.\d{1,3})?$/.test(values[3])) throw new BuildaError('Enter a package unit, minimum quantity and discount percentage.');
+      const { state } = await stateResult();
+      const product = findProduct(state, values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      const pricing = validatePricing(product.pricing ?? {});
+      pricing.quantityDiscounts = pricing.quantityDiscounts.filter((r) => !(r.unit === unit && r.minQuantity === Number(values[2])));
+      pricing.quantityDiscounts.push({ unit, minQuantity: Number(values[2]), percent: Number(values[3]) });
+      return append({ kind: 'productPricing', date: today, product: product.name, pricing: validatePricing(pricing) });
+    }
+    case 'pricing':
+    case 'quote': {
+      requireFields(command === 'pricing' ? 1 : 3, command === 'pricing' ? '/pricing Product' : '/quote Product | quantity | unit');
+      const { state } = await stateResult();
+      const product = findProduct(state, values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      if (command === 'quote') {
+        const quote = quotePrice(product.pricing ?? {}, values[2].toLowerCase(), values[1]);
+        return { text: 'PRICE QUOTE\n' + safe(product.name) + '\n' + quote.quantity + ' × ' + unitLabel(quote.unit) +
+          ' at $' + quote.unitPrice + '\nDiscount: ' + quote.discountPercent + '%\nTotal: ' + dollars(quote.totalCents), keyboard: mainMenu };
+      }
+      const prices = Object.entries(product.pricing?.unitPrices ?? {}).map(([unit, price]) => unit + ': $' + price);
+      const discounts = (product.pricing?.quantityDiscounts ?? []).map((r) => r.minQuantity + '+ ' + unitLabel(r.unit) + ': ' + r.percent + '% off');
+      const projections = projectedRevenueByUnit(product).map((r) => r.capacity + ' × ' + unitLabel(r.unit) + ': $' + r.revenue);
+      return { text: 'PRICING — ' + safe(product.name) + '\nPrices: ' + (prices.join(' · ') || 'Not configured') +
+        '\nQuantity discounts: ' + (discounts.join(' · ') || 'None') +
+        '\nProjected sell-through (one package size at a time):\n' + (projections.join('\n') || 'Not established — configure prices and record stock.') +
+        '\nProjected figures are alternatives, not additive.', keyboard: mainMenu };
+    }
+
     case 'newcustomer':
       requireFields(1, '/newcustomer Name | contact (optional) | note (optional)');
       return append({ kind: 'customer', date: today, customerId: randomUUID(), name: values[0], contact: values[1] ?? '', note: values[2] ?? '' });
     case 'opening':
       requireFields(4, '/opening Product | quantity | g or oz | total cost');
-      if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, unit and USD cost.');
-      return append({ kind: 'openingStock', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3] });
+      if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !amount(values[3])) throw new BuildaError('Enter a valid quantity, retail unit and USD cost.');
+      return append({ kind: 'openingStock', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3] });
     case 'purchase':
       requireFields(7, '/purchase Product | quantity | g or oz | total cost | amount paid | business account | supplier');
-      if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, unit, cost and paid amount.');
-      return append({ kind: 'purchase', date: today, product: values[0], quantity: values[1], unit: values[2], amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
+      if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !amount(values[3]) || !amount(values[4])) throw new BuildaError('Enter valid purchase quantity, retail unit, cost and paid amount.');
+      return append({ kind: 'purchase', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g', enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: values[3], paid: values[4], account: values[5], supplier: values[6] });
     case 'sale': {
       requireFields(7, '/sale Product | quantity | g or oz | eligible merchandise subtotal after discounts (excludes tax/delivery) | cash received | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no');
-      if (!qty(values[1]) || !['g', 'oz'].includes(values[2]) || !amount(values[3]) || !amount(values[4]) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
+      if (!qty(values[1]) || !(values[2].toLowerCase() in RETAIL_UNITS) || !(values[3].toLowerCase() === 'auto' || amount(values[3])) ||
+          !(values[4].toLowerCase() === 'auto' || amount(values[4])) || !['pickup', 'delivery'].includes(values[5])) throw new BuildaError('Enter valid sale details.');
+      let saleAmount = values[3];
+      let pricingSnapshot = null;
+      if (saleAmount.toLowerCase() === 'auto') {
+        const { state } = await stateResult();
+        const product = findProduct(state, values[0]);
+        if (!product) throw new BuildaError('Product not found.');
+        const quote = quotePrice(product.pricing ?? {}, values[2].toLowerCase(), values[1]);
+        saleAmount = quote.total;
+        pricingSnapshot = { unit: quote.unit, quantity: quote.quantity, unitPrice: quote.unitPrice,
+          discountCents: quote.discountCents, discountPercent: quote.discountPercent, totalCents: quote.totalCents };
+      }
       const creditApplied = values[9] || '0';
-      if (!amount(creditApplied) || Math.round(Number(values[3]) * 100) !== Math.round((Number(values[4]) + Number(creditApplied)) * 100))
+      if (!amount(creditApplied) || Math.round(Number(saleAmount) * 100) !== Math.round(((values[4].toLowerCase() === 'auto' ? Number(saleAmount) - Number(creditApplied) : Number(values[4])) + Number(creditApplied)) * 100))
         throw new BuildaError('Every new customer sale must be fully settled by cash and/or one customer credit. Partial payments are not accepted.');
       if (values[8] && Number(creditApplied) <= 0) throw new BuildaError('Enter a positive credit amount when supplying a credit ID.');
       if (!values[8] && Number(creditApplied) > 0) throw new BuildaError('A customer credit ID is required.');
+      const receivedAmount = values[4].toLowerCase() === 'auto' ? (Number(saleAmount) - Number(creditApplied)).toFixed(2) : values[4];
+      if (!amount(receivedAmount)) throw new BuildaError('Enter a valid cash received amount.');
       let customer = values[7] ?? '', customerId = '';
       if (customer) {
         const { state } = await stateResult();
@@ -120,8 +289,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (values[11] && !['yes', 'no'].includes(values[11].toLowerCase())) throw new BuildaError('Close order must be yes or no.');
       const orderId = values[10] || randomUUID();
       const closeOrder = !values[10] || values[11]?.toLowerCase() === 'yes';
-      return append({ kind: 'sale', date: today, product: values[0], quantity: values[1], unit: values[2],
-        amount: values[3], received: values[4], settled: true, method: values[5], account: values[6],
+      return append({ kind: 'sale', date: today, product: values[0], quantity: retailQuantity(values[1], values[2].toLowerCase()), unit: 'g',
+        enteredQuantity: values[1], enteredUnit: values[2].toLowerCase(), amount: saleAmount, received: receivedAmount, pricingSnapshot, settled: true, method: values[5], account: values[6],
         customer, customerId, creditId: values[8] ?? '', creditApplied, orderId, closeOrder });
     }
     case 'orderclose':
@@ -218,7 +387,13 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'stock': {
       const { state } = await stateResult();
       const rows = state.products.filter((p) => p.weight > 0);
-      return { text: rows.length ? 'INVENTORY\n' + rows.map((p) => `${safe(p.name)} — ${grams(p.weight)} — carrying cost ${dollars(p.cost)}`).join('\n') : 'No inventory has been recorded.', keyboard: mainMenu };
+      return { text: rows.length ? 'INVENTORY\n' + rows.map((p) => {
+        const category = state.categories.find((c) => c.id === p.categoryId);
+        const fields = Object.entries(p.attributes ?? {}).map(([k, v]) => k + ': ' + safe(v)).join(' · ');
+        const projections = projectedRevenueByUnit(p).map((r) => r.capacity + ' ' + r.unit + ' = $' + r.revenue).join(', ');
+        return safe(p.name) + ' — ' + safe(category?.name ?? 'Legacy / uncategorized') + (fields ? ' — ' + fields : '') +
+          ' — ' + grams(p.weight) + ' — cost ' + dollars(p.cost) + (projections ? ' — revenue options: ' + projections : '');
+      }).join('\n') : 'No inventory has been recorded.', keyboard: mainMenu };
     }
     case 'customers': {
       const { state } = await stateResult();
