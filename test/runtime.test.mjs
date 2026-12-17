@@ -129,7 +129,15 @@ test('customer-credit commands resolve immutable identities and reject unsupport
 
 
 test('owner help is button-driven and exposes no slash-command instructions', async () => {
-  const ctx = { store: {}, ownerId: '42', updateId: 1, today: '2026-12-17' };
+  const emptyState = {
+    products: [], categories: [], customers: [], customerCredits: [], creditApplications: [],
+    creditAdjustments: [], loyaltyEntitlements: [], loyaltyExceptions: [], loyaltyStamps: [],
+    sales: [], payables: [], batches: [], suppliers: [], settings: null, rewardValue: null,
+    summary: { businessCash: 0, personalCash: 0, inventory: 0, businessReceivables: 0,
+      businessPayables: 0, customerCreditLiability: 0, loyaltyRewardPayable: 0,
+      businessDebt: 0, businessEquity: 0, personalWorth: 0, deployable: null, sustainable: null },
+  };
+  const ctx = { store: { state: async () => ({ state: emptyState, rows: [] }) }, ownerId: '42', updateId: 1, today: '2026-12-17' };
   const home = await executeText('/help', ctx);
   assert.match(home.text, /^BUILDA/);
   assert.ok(home.text.length < 200);
@@ -142,7 +150,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
     button.text && button.callback_data && !button.text.startsWith('/')),
   'Help home must expose actions as buttons, never slash-command text');
   for (const callback of ['report', 'stock', 'recommend', 'replenish', 'customers', 'history']) {
-    assert.doesNotReject(() => executeText('/' + callback, ctx), callback + ' must resolve to a command handler');
+    await assert.doesNotReject(() => executeText('/' + callback, ctx), callback + ' must resolve to a command handler');
   }
 
   const expected = {
@@ -150,7 +158,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
     helpinventory: ['stock', 'replenish'],
     helporders: ['customers', 'orders'],
     helpfinance: ['report', 'creditbalance', 'loyalty', 'rewardreview'],
-    helpsystem: ['history', 'backup', 'restore'],
+    helpsystem: ['history', 'notifications', 'backup', 'restore'],
   };
   for (const [section, destinations] of Object.entries(expected)) {
     const page = await executeText('/' + section, ctx);
