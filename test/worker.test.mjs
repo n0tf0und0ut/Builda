@@ -91,26 +91,29 @@ test('Worker order expiry accepts default and valid values, rejects malformed va
   }
 });
 
-test('scheduled Worker expiry notifies each customer and the owner', async () => {
-  const sent = [];
-  const orders = { expire: async ownerId => {
-    assert.equal(ownerId, '1001');
-    return [{ id: 'order-1', customer_id: '2001' }, { id: 'order-2', customer_id: '2002' }];
-  } };
-  const api = { sendMessage: async (chatId, message) => sent.push([chatId, message]) };
-  assert.equal(await notifyExpiredOrders(orders, api, '1001'), 2);
-  assert.equal(sent.length, 3);
-  assert.equal(sent[0][0], '2001');
-  assert.match(sent[0][1], /order-1 expired/);
-  assert.equal(sent[1][0], '2002');
-  assert.equal(sent[2][0], '1001');
-  assert.match(sent[2][1], /order-1/);
-  assert.match(sent[2][1], /order-2/);
+test('scheduled Worker expiry drains durable notifications for expired orders', async () => {
+  const calls = [];
+  const orders = {
+    expire: async ownerId => {
+      assert.equal(ownerId, '1001');
+      return [{ id: 'order-1', customer_id: '2001' }, { id: 'order-2', customer_id: '2002' }];
+    },
+    deliverNotifications: async (_api, ownerId) => {
+      calls.push(ownerId);
+      return { claimed: 4, delivered: 4, retryable: 0, failed: 0 };
+    },
+  };
+  const result = await notifyExpiredOrders(orders, {}, '1001');
+  assert.deepEqual(calls, ['1001']);
+  assert.deepEqual(result, { expired: 2, claimed: 4, delivered: 4, retryable: 0, failed: 0 });
 });
 
-test('scheduled Worker expiry does not notify when no orders expire', async () => {
-  const sent = [];
-  const count = await notifyExpiredOrders({ expire: async () => [] }, { sendMessage: async (...args) => sent.push(args) }, '1001');
-  assert.equal(count, 0);
-  assert.equal(sent.length, 0);
+test('scheduled Worker drains the outbox even when no new orders expire', async () => {
+  let drained = 0;
+  const result = await notifyExpiredOrders({
+    expire: async () => [],
+    deliverNotifications: async () => { drained++; return { claimed: 0, delivered: 0, retryable: 0, failed: 0 }; },
+  }, {}, '1001');
+  assert.equal(result.expired, 0);
+  assert.equal(drained, 1);
 });
