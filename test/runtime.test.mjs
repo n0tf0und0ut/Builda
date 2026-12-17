@@ -157,11 +157,12 @@ test('financial summary distinguishes recorded operating profit from business ca
     summary: {
       businessCash: 10000, personalCash: 5000, inventory: 2000,
       businessReceivables: 3000, businessPayables: 4000,
-      customerCreditLiability: 500, loyaltyRewardPayable: 200,
+      customerCreditLiability: 500, loyaltyRewardPayable: 0,
       businessDebt: 6000, businessEquity: 14200, personalWorth: 5000,
       deployable: 1000, sustainable: null,
     },
     monthly: [{ month: '2026-12', revenue: 10000, grossProfit: 8000, netProfit: 7500, businessCashFlow: -2500 }],
+    rewardValue: null, loyaltyEntitlements: [{}],
   };
   const result = await executeText('/report', {
     store: { state: async () => ({ state, rows: [] }) },
@@ -171,6 +172,8 @@ test('financial summary distinguishes recorded operating profit from business ca
   assert.match(result.text, /Business cash flow \(recorded period\): \$-25\.00/);
   assert.match(result.text, /Profit and cash flow are different measures/);
   assert.match(result.text, /gross margin 80.0%/);
+  assert.match(result.text, /Approved loyalty reward value: Not established/);
+  assert.match(result.text, /Earned unpriced loyalty entitlements: 1/);
 });
 
 test('cash scenario command reuses the deterministic engine without writing ledger events', async () => {
