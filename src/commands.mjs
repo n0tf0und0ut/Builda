@@ -62,60 +62,126 @@ const menu = [
 ];
 
 export const mainMenu = { inline_keyboard: menu };
-export const commandHelp = `BUILDA — PRIVATE OWNER MENU
+export const commandHelp = `BUILDA HELP
 
-Quick views
-/orders — customer order inbox and fulfillment\n/orderhistory — review prior customer orders\n/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | optional credit ID | optional credit applied — record fully settled fulfillment\n/report — cash, inventory, debt, receivables, payables and equity
-/stock — inventory and current carrying cost
-/recommend — business-owner recommendations
-/replenish — replenishment assessment and missing inputs
-/customers — customer purchase history and repeat activity
-/customer Name — one customer profile
-/creditbalance [customer] — available customer-credit balances and IDs
-/loyalty — stamps, permanent rewards and credit balances
-/rewardreview — evidence-based fixed reward ceiling and missing inputs
-/history — latest ledger entries
-/backup — encrypted ledger backup
-/restore — then upload a Builda JSON backup
+Choose a section below. Each section contains the commands and the exact format to use.
 
-Record activity (use | between fields)
-/account Name | business or personal | opening balance
-/categoryadd Category name | Field 1, Field 2 (add ? to make a field optional)
-/catalog — Products & categories menu
-/categories — manage flat, customizable product categories
-/categoryrename Existing category | New name
-/categoryfields Category | Field 1, Field 2 (use ? for optional fields; use none to clear)
+QUICK VIEWS
+/report  Financial summary
+/stock  Inventory and carrying cost
+/recommend  Owner recommendations
+/replenish  Replenishment assessment
+/customers  Customer activity
+/orders  Order inbox
+/history  Recent ledger entries
+
+For a command's format, open its section below. Use | between fields.`;
+
+const helpSections = {
+  helpcatalog: {
+    text: `CATALOG & PRICING
+
+/catalog  Open the catalog menu
+/categories  List and manage categories
+/categoryadd Name | Field 1, Field 2
+/categoryrename Old name | New name
+/categoryfields Category | Field 1, Field 2
 /categoryarchive Category
 /categoryrestore Category
-/product Product name | Category name | Field=Value | Field=Value
-/products — active and archived products
-/productedit Product name | Category name | Field=Value | Field=Value
-/productarchive Product name
-/productrestore Product name
-/productunit Product | g or unit — set before recording stock
-/supplierterms Supplier | lead days or blank | MOQ quantity or blank | MOQ unit or blank
-/price Product | unit | price (or off)
+
+/product Name | Category | Field=Value
+/products  List active and archived products
+/productedit Name | Category | Field=Value
+/productarchive Product
+/productrestore Product
+/productunit Product | g or unit
+
+/price Product | unit | price
 /discount Product | unit | minimum quantity | percent
-/pricing Product — prices and revenue capacity by selling unit
-/quote Product | quantity | unit — calculate the configured price
+/pricing Product  Show configured prices
+/quote Product | quantity | unit
+
+Add ? after a category field to make it optional. Use none to clear all category fields.`,
+  },
+  helpinventory: {
+    text: `INVENTORY & PURCHASING
+
+/opening Product | quantity | unit | total cost
+/purchase Product | quantity | unit | total cost | amount paid | business account | supplier
+/supplierterms Supplier | lead days | MOQ quantity | MOQ unit
+
+Weight units: g, eighth, quarter, half, oz, qp, hp, p.
+Retail oz is 28 g. Count products use whole-number unit quantities only.
+
+Set a product's inventory unit before recording stock. Quantity supports up to six decimal places. Leave unknown supplier terms blank; do not enter zero to mean unknown.`,
+  },
+  helporders: {
+    text: `CUSTOMERS & ORDERS
+
 /newcustomer Name | contact (optional) | note (optional)
-/opening Product | quantity | g, eighth, quarter, half, oz, qp, hp, p or unit | total cost
-/purchase Product | quantity | g, eighth, quarter, half, oz, qp, hp, p or unit | total cost | amount paid | business account | supplier
-/sale Product | quantity | unit | amount or auto | cash received or auto | pickup or delivery | business account | customer | credit ID | credit applied | order ID (optional) | close order yes/no
-/orderclose Order-ID — close a multi-line order and award its stamp
-/creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
-/creditadjust Credit-ID | amount | reason — cancel unused customer credit with an audit record
-/rewardvalue amount | reason — permanently approve the fixed reward value after /rewardreview
-/rewardissue entitlement ID — issue the earned reward as customer credit
-/loyaltyadjust entitlement ID | reason — acknowledge a correction-related loyalty exception
+/customer Name  View one customer
+/customers  Customer purchase history
+/orders  Order inbox and fulfillment
+/orderhistory  Prior customer orders
+
+/orderfulfill Order-ID | business cash account | pickup or delivery | cash received | credit ID (optional) | credit applied (optional)
+/orderclose Order-ID  Close a multi-line order and award its stamp
+
+/sale Product | quantity | unit | merchandise subtotal or auto | cash received or auto | pickup or delivery | business account | customer | credit ID (optional) | credit applied (optional) | order ID (optional) | close order yes/no
+
+Checkout does not record revenue. Fulfillment must be fully settled and is posted through the existing sale ledger. Customer payments are not processed by Builda.`,
+  },
+  helpfinance: {
+    text: `FINANCE, CREDIT & LOYALTY
+
+/account Name | business or personal | opening balance
 /expense Account | category | amount
 /inflow Account | amount
-/settings business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
+/settings Business reserve | personal reserve | monthly tax | working capital | personal expenses | business expenses
 /void Event-ID | reason
 
-All money is USD. Inventory uses scaled integer base quantities: nanograms for weight products and nanounits for count products. Weight products accept g, eighth, quarter, half, oz (28g retail), qp, hp and p; count products accept whole unit quantities only. Quantity supports up to six decimal places. The bot only accepts private messages from the configured owner. Records are immutable; corrections append a void record and preserve the original.
-Example:
-/sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Business Cash | Sam`;
+/creditbalance [customer]  Credit balances and IDs
+/creditissue Customer | sale or goodwill | amount | reason | source sale ID (sale-related only)
+/creditadjust Credit-ID | amount | reason
+
+/loyalty  Stamps, rewards and credit balances
+/rewardreview  Review reward ceiling and missing evidence
+/rewardvalue amount | reason  Approve fixed reward value
+/rewardissue Entitlement-ID  Issue earned reward credit
+/loyaltyadjust Entitlement-ID | reason  Record a correction exception
+
+Reward value approval is permanent. Run /rewardreview before approving it.`,
+  },
+  helpsystem: {
+    text: `SYSTEM & RECORDS
+
+/backup  Send an encrypted ledger backup
+/restore  Then upload a Builda JSON backup
+/history  View recent ledger entries
+/help  Show this help menu
+
+All money is USD. Records are immutable. Corrections append a void record and preserve the original.
+
+Important: /backup exports the encrypted ledger only. It does not include carts, orders, reservations or operational database tables. Use a full PostgreSQL backup for complete recovery.`,
+  },
+};
+
+const helpHomeKeyboard = { inline_keyboard: [
+  [{ text: 'Catalog & pricing', callback_data: 'helpcatalog' }, { text: 'Inventory', callback_data: 'helpinventory' }],
+  [{ text: 'Customers & orders', callback_data: 'helporders' }, { text: 'Finance & loyalty', callback_data: 'helpfinance' }],
+  [{ text: 'System & records', callback_data: 'helpsystem' }],
+  [{ text: 'Main menu', callback_data: 'menu' }],
+] };
+const helpSectionKeyboard = (section) => ({ inline_keyboard: [
+  [{ text: 'Help home', callback_data: 'help' }, { text: 'Main menu', callback_data: 'menu' }],
+  ...Object.keys(helpSections).filter((key) => key !== section).reduce((rows, key, index, keys) => {
+    if (index % 2 === 0) rows.push(keys.slice(index, index + 2).map((item) => ({
+      text: ({ helpcatalog: 'Catalog', helpinventory: 'Inventory', helporders: 'Orders', helpfinance: 'Finance', helpsystem: 'System' })[item],
+      callback_data: item,
+    })));
+    return rows;
+  }, []),
+] });
 
 function parseCommand(text) {
   const match = text.trim().match(/^\/([a-z_]+)(?:\s+([\s\S]*))?$/i);
@@ -143,7 +209,13 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'menu':
       return { text: 'Builda is ready. Select a view or send a command.', keyboard: mainMenu };
     case 'help':
-      return { text: commandHelp, keyboard: mainMenu };
+      return { text: commandHelp, keyboard: helpHomeKeyboard };
+    case 'helpcatalog':
+    case 'helpinventory':
+    case 'helporders':
+    case 'helpfinance':
+    case 'helpsystem':
+      return { text: helpSections[command].text, keyboard: helpSectionKeyboard(command) };
     case 'account':
       requireFields(3, '/account Name | business or personal | opening balance');
       if (!['business', 'personal'].includes(values[1]) || !amount(values[2])) throw new BuildaError('Enter a valid account domain and USD amount.');
