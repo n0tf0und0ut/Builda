@@ -145,10 +145,17 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'categories': {
       const { state } = await stateResult();
       const rows = state.categories.slice().sort((a, b) => a.name.localeCompare(b.name));
-      const shown = rows.slice(0, 20);
+      const totalPages = Math.max(1, Math.ceil(rows.length / 20));
+      const page = values[0] ? Number(values[0]) : 1;
+      if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Category page does not exist.');
+      const shown = rows.slice((page - 1) * 20, page * 20);
       const keyboard = [
         ...shown.map((category) => [{ text: (category.archived ? 'Archived · ' : '') + category.name.slice(0, 45),
           callback_data: 'categoryview ' + category.id }]),
+        ...(page > 1 || page < totalPages ? [[
+          ...(page > 1 ? [{ text: 'Previous', callback_data: 'categories ' + (page - 1) }] : []),
+          ...(page < totalPages ? [{ text: 'Next', callback_data: 'categories ' + (page + 1) }] : []),
+        ]] : []),
         [{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }],
       ];
       return { text: rows.length ? 'PRODUCT CATEGORIES\n' + shown.map((c) => {
@@ -247,10 +254,17 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'products': {
       const { state } = await stateResult();
       const rows = state.products.slice().sort((a, b) => a.name.localeCompare(b.name));
-      const shown = rows.slice(0, 20);
+      const totalPages = Math.max(1, Math.ceil(rows.length / 20));
+      const page = values[0] ? Number(values[0]) : 1;
+      if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('Product page does not exist.');
+      const shown = rows.slice((page - 1) * 20, page * 20);
       const keyboard = [
         ...shown.map((product) => [{ text: (product.active === false ? 'Archived · ' : '') + product.name.slice(0, 45),
           callback_data: 'productview ' + product.id }]),
+        ...(page > 1 || page < totalPages ? [[
+          ...(page > 1 ? [{ text: 'Previous', callback_data: 'products ' + (page - 1) }] : []),
+          ...(page < totalPages ? [{ text: 'Next', callback_data: 'products ' + (page + 1) }] : []),
+        ]] : []),
         [{ text: 'Add product', callback_data: 'productaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }],
       ];
       return { text: rows.length ? 'PRODUCTS\n' + shown.map((p) => {
