@@ -58,7 +58,7 @@ test('30-day stock review does not create arbitrary markdown prices or buy quant
   assert.match(recs[0].priceGuidance, /Insufficient realized price/);
   const replenishment = replenishmentAssessment(state);
   assert.equal(replenishment[0].recommendation, 'DO NOT REORDER: no recent demand is recorded');
-  assert.ok(replenishment[0].missingInputs.includes('supplier lead time (optional; improves reorder timing)'));
+  assert.ok(replenishment[0].missingInputs.includes('supplier-specific lead time'));
 });
 
 test('Telegram update handler rejects non-owner and non-private contexts', async () => {
