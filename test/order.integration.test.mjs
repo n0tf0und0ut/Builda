@@ -80,6 +80,9 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(final.state.sales.length,2);
     assert.equal(final.state.sales.find(s=>s.productId===productId).revenue,6000);
     assert.equal(final.state.customers.find(x=>x.id==='telegram:customer-101').id,'telegram:customer-101');
+    assert.equal(final.state.customers.find(x=>x.id==='telegram:customer-101').creditBalance,0);
+    assert.equal(final.state.customerCredits.find(x=>x.id===customerCredit.id).remaining,0);
+    assert.equal(final.state.summary.businessCash,110000);
 
     await orders.add(owner,'customer-404',productId,'1','g');
     const cancelled=await orders.submit(owner,'customer-404','Customer Four','submit-404');
