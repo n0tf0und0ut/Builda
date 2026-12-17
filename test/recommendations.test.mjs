@@ -87,11 +87,11 @@ test('replenishment includes stockout products with recorded demand', () => {
     row('sale', { product: 'Sold Out', quantity: '10', unit: 'g', amount: '200', received: '200',
       method: 'pickup', account: 'Cash' }, 4, '2026-12-10'),
   ], '2026-12-17');
-  const row = replenishmentAssessment(state, '2026-12-17')[0];
-  assert.equal(row.currentStockGrams, 0);
-  assert.equal(row.recentSoldGrams, 10);
-  assert.equal(row.estimatedDaysOfStock, 0);
-  assert.match(row.recommendation, /PLAN REORDER/);
+  const assessment = replenishmentAssessment(state, '2026-12-17')[0];
+  assert.equal(assessment.currentStockGrams, 0);
+  assert.equal(assessment.recentSoldGrams, 10);
+  assert.equal(assessment.estimatedDaysOfStock, 0);
+  assert.match(assessment.recommendation, /PLAN REORDER/);
 });
 
 test('archived products and archived categories are excluded from replenishment', () => {
