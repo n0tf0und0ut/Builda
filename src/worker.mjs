@@ -43,14 +43,21 @@ export default {
     if (request.method !== 'POST' || url.pathname !== '/telegram') {
       return new Response('Not found', { status: 404 });
     }
+    const expected = env.TELEGRAM_WEBHOOK_SECRET?.trim();
+    if (!expected) return new Response('Webhook is not configured', { status: 503 });
+    const supplied = request.headers.get('X-Telegram-Bot-Api-Secret-Token') ?? '';
+    if (supplied !== expected) return new Response('Unauthorized', { status: 401 });
+    const length = Number(request.headers.get('content-length') ?? 0);
+    if (length > 1_000_000) return new Response('Payload too large', { status: 413 });
+    let update;
+    try {
+      update = await request.json();
+    } catch {
+      return new Response('Invalid JSON', { status: 400 });
+    }
+    if (!update || !Number.isSafeInteger(update.update_id)) return new Response('Invalid update', { status: 400 });
     try {
       const configured = await runtime(env);
-      const supplied = request.headers.get('X-Telegram-Bot-Api-Secret-Token') ?? '';
-      if (supplied !== configured.webhookSecret) return new Response('Unauthorized', { status: 401 });
-      const length = Number(request.headers.get('content-length') ?? 0);
-      if (length > 1_000_000) return new Response('Payload too large', { status: 413 });
-      const update = await request.json();
-      if (!update || !Number.isSafeInteger(update.update_id)) return new Response('Invalid update', { status: 400 });
       await handleUpdate(update, configured);
       return new Response('ok');
     } catch {
