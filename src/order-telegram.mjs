@@ -41,8 +41,8 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         if(data==='cshop') await showShop(api,chat.id,orders,ownerId);
         else if(data.startsWith('cshop:p:')) await showShop(api,chat.id,orders,ownerId,null,Number(data.split(':')[2]));
         else if(data.startsWith('cshop:c:')) {
-          const [, , categoryId, page] = data.split(':');
-          await showShop(api,chat.id,orders,ownerId,categoryId,Number(page||1));
+          const [, , categoryId, page, categoryPage] = data.split(':');
+          await showShop(api,chat.id,orders,ownerId,categoryId,Number(page||1),Number(categoryPage||1));
         } else await showShop(api,chat.id,orders,ownerId,data.slice(6),1);
       } else if(data.startsWith('cview:')){
         await api.answerCallback(callback.id);
@@ -103,7 +103,7 @@ function pageNumber(value, totalPages) {
   return page;
 }
 
-async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1){
+async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categoryPage=1){
   const items=await orders.catalog(ownerId);
   if(!categoryId){
     const categories=[...new Map(items.map(x=>[x.categoryId,{id:x.categoryId,name:x.category}])).values()]
@@ -111,7 +111,7 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1){
     const totalPages=Math.max(1,Math.ceil(categories.length/SHOP_PAGE_SIZE));
     const currentPage=pageNumber(page,totalPages);
     const shown=categories.slice((currentPage-1)*SHOP_PAGE_SIZE,currentPage*SHOP_PAGE_SIZE);
-    const rows=shown.map(x=>[{text:clean(x.name).slice(0,60),callback_data:'cshop:c:'+x.id+':1'}]);
+    const rows=shown.map(x=>[{text:clean(x.name).slice(0,60),callback_data:'cshop:c:'+x.id+':1:'+currentPage}]);
     const navigation=[];
     if(currentPage>1) navigation.push({text:'Previous',callback_data:'cshop:p:'+(currentPage-1)});
     if(currentPage<totalPages) navigation.push({text:'Next',callback_data:'cshop:p:'+(currentPage+1)});
@@ -129,10 +129,10 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1){
   const pageProducts=products.slice((currentPage-1)*SHOP_PAGE_SIZE,currentPage*SHOP_PAGE_SIZE);
   const rows=pageProducts.map(x=>[{text:clean(x.name).slice(0,60),callback_data:'cview:'+x.id}]);
   const navigation=[];
-  if(currentPage>1) navigation.push({text:'Previous',callback_data:'cshop:c:'+categoryId+':'+(currentPage-1)});
-  if(currentPage<totalPages) navigation.push({text:'Next',callback_data:'cshop:c:'+categoryId+':'+(currentPage+1)});
+  if(currentPage>1) navigation.push({text:'Previous',callback_data:'cshop:c:'+categoryId+':'+(currentPage-1)+':'+categoryPage});
+  if(currentPage<totalPages) navigation.push({text:'Next',callback_data:'cshop:c:'+categoryId+':'+(currentPage+1)+':'+categoryPage});
   if(navigation.length) rows.push(navigation);
-  rows.push([{text:'Back to categories',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]);
+  rows.push([{text:'Back to categories',callback_data:categoryPage>1?'cshop:p:'+categoryPage:'cshop'}],[{text:'View cart',callback_data:'ccart'}]);
   await api.sendMessage(chatId,'AVAILABLE PRODUCTS — '+clean(shown[0].category)+(totalPages>1?'\\nPage '+currentPage+' of '+totalPages:'')+'\\nSelect a product to view its details and selling units.',kb(rows));
 }
 async function showProduct(api,chatId,orders,ownerId,productId){
