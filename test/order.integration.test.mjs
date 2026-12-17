@@ -33,6 +33,11 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const product3Snapshot={productId:product3Id,name:'Concurrent Test',categoryId,categoryName:'Flower',attributes:{}};
     await store.append(owner,{kind:'openingStock',date,product:'Concurrent Test',productId:product3Id,productSnapshot:product3Snapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'50.00'},{requestKey:'stock-3'});
     await store.append(owner,{kind:'productPricing',date,product:'Concurrent Test',pricing:{unitPrices:{eighth:'70.00'},quantityDiscounts:[]}},{requestKey:'pricing-3'});
+    await orders.add(owner,'cart-retail-unit-test',product3Id,'1','eighth','retail-cart-add-1');
+    await orders.add(owner,'cart-retail-unit-test',product3Id,'1','eighth','retail-cart-add-2');
+    assert.equal((await orders.cart(owner,'cart-retail-unit-test'))[0].quantity,'2',
+      'cart quantity must remain in the selected retail unit, not be rewritten as grams');
+    await orders.remove(owner,'cart-retail-unit-test',product3Id,'retail-cart-remove');
     await orders.add(owner,'race-customer-a',product3Id,'2','eighth','race-add-a');
     await orders.add(owner,'race-customer-b',product3Id,'2','eighth','race-add-b');
     const race=await Promise.allSettled([
