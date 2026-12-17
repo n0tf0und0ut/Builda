@@ -46,6 +46,15 @@ test('customer orders reserve stock atomically and fulfill through the existing 
       orders.submit(owner,'customer-202','Customer Two','submit-202'),
       /Stock changed/,
     );
+    // The second line is now short of stock. The first line must not be reserved
+    // partially when the multi-line checkout fails.
+    await assert.rejects(
+      orders.submit(owner,'customer-303','Customer Three','submit-303'),
+      /Stock changed/,
+    );
+    const activeReservations=await pool.query("SELECT product_id,COUNT(*)::int AS count FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active' GROUP BY product_id",[owner]);
+    assert.equal(activeReservations.rows.length,1);
+    assert.equal(activeReservations.rows[0].product_id,productId);
     await assert.rejects(
       store.append(owner,{kind:'sale',date,product:'Flower',productId,productSnapshot,quantity:'5',unit:'g',amount:'50.00',received:'50.00',method:'pickup',account:'Business Cash',customer:'Walk-in'},{requestKey:'oversell-reservation'}),
       /reserved for customer orders/,
@@ -64,20 +73,21 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(detail.order.status,'completed');
     assert.equal(detail.order.payment_status,'paid');
     const final=await store.state(owner,date);
-    assert.equal(final.state.products[0].weight,4_000_000_000);
-    assert.equal(final.state.sales.length,1);
-    assert.equal(final.state.sales[0].revenue,6000);
-    assert.equal(final.state.customers[0].id,'telegram:customer-101');
+    assert.equal(final.state.products.find(p=>p.id===productId).weight,4_000_000_000);
+    assert.equal(final.state.products.find(p=>p.id===product2Id).weight,4_000_000_000);
+    assert.equal(final.state.sales.length,2);
+    assert.equal(final.state.sales.find(s=>s.productId===productId).revenue,6000);
+    assert.equal(final.state.customers.find(x=>x.id==='telegram:customer-101').id,'telegram:customer-101');
 
-    await orders.add(owner,'customer-303',productId,'1','g');
-    const cancelled=await orders.submit(owner,'customer-303','Customer Three','submit-303');
+    await orders.add(owner,'customer-404',productId,'1','g');
+    const cancelled=await orders.submit(owner,'customer-404','Customer Four','submit-404');
     await orders.cancelCustomer(owner,cancelled.id,'customer-404','cancel-404');
     assert.equal((await orders.detail(owner,cancelled.id)).order.status,'cancelled');
     const released=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[cancelled.id]);
     assert.equal(released.rows[0].status,'released');
 
-    await orders.add(owner,'customer-404',productId,'1','g');
-    const expiring=await orders.submit(owner,'customer-404','Customer Four','submit-404');
+    await orders.add(owner,'customer-505',productId,'1','g');
+    const expiring=await orders.submit(owner,'customer-505','Customer Five','submit-505');
     await pool.query("UPDATE builda_orders SET expires_at=NOW()-INTERVAL '1 minute' WHERE id=$1",[expiring.id]);
     await orders.expire(owner);
     assert.equal((await orders.detail(owner,expiring.id)).order.status,'expired');
