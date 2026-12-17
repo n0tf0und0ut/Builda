@@ -189,3 +189,24 @@ test('duplicate customer cancellation callbacks do not repeat notifications', as
   assert.deepEqual(recipients, []);
   assert.equal(h.answers[0][1], 'Already cancelled.');
 });
+
+
+test('/cancelorder text command requires confirmation before releasing inventory', async () => {
+  const sent = [];
+  const api = { sendMessage: async (...args) => sent.push(args) };
+  let cancelled = false;
+  const orders = { cancelCustomer: async () => { cancelled = true; } };
+  const update = {
+    update_id: 9003,
+    message: {
+      text: '/cancelorder 77777777-7777-4777-8777-777777777777',
+      from: { id: 2001, first_name: 'Customer' },
+      chat: { id: 2001, type: 'private' },
+    },
+  };
+  await handleCustomerOrderUpdate(update, { api, orders, ownerId: '1001' });
+  assert.equal(cancelled, false);
+  assert.match(sent[0][1], /Confirm cancellation/);
+  assert.equal(sent[0][2].inline_keyboard[0][0].callback_data, 'cocancel:77777777-7777-4777-8777-777777777777');
+  assert.equal(sent[0][2].inline_keyboard[1][0].callback_data, 'corder:77777777-7777-4777-8777-777777777777');
+});
