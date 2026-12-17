@@ -192,3 +192,11 @@ test('projected revenue dynamically applies configured package discounts', () =>
   product.pricing = { unitPrices: { oz: '200.00' }, quantityDiscounts: [] };
   assert.deepEqual(projectedRevenueByUnit(product).map((row) => [row.capacity, row.revenue]), [[4, '800.00']]);
 });
+
+test('package projections remain valid at the accounting engine safe-integer inventory ceiling', () => {
+  const rows = projectedRevenueByUnit({
+    weight: Number.MAX_SAFE_INTEGER,
+    pricing: { unitPrices: { g: '0.00' }, quantityDiscounts: [] },
+  });
+  assert.equal(rows[0].capacity, 9_007_199);
+});
