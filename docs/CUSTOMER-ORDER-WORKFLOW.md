@@ -20,6 +20,10 @@ Owners use the private owner dashboard:
 
 The customer interface displays only product/category names, configured selling units, and public prices. Arbitrary category attributes are kept private because custom fields may contain supplier or other internal information. It does not display cost basis, margin, supplier notes, internal inventory quantities, or owner financial information.
 
+## Durable expiry notifications
+
+Order expiry and reservation release enqueue customer and owner notifications in the same PostgreSQL transaction. Both polling and webhook runtimes drain the durable outbox. Claims use PostgreSQL row locking with `SKIP LOCKED`, time-limited leases, bounded exponential backoff, and a maximum of eight attempts. Permanently failed notifications are visible in the owner-only Notifications menu and can be retried without repeating an order transition or financial event. See [Durable Notifications](NOTIFICATIONS.md) for the state machine and the Telegram Bot API exactly-once delivery boundary.
+
 ## Inventory correctness
 
 The encrypted ledger remains the sole authority for physical stock. All quantities are converted by the existing `quantityInNanograms` function and stored as integer nanograms in order lines and reservations.
