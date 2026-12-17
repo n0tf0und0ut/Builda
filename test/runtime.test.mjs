@@ -128,6 +128,26 @@ test('customer-credit commands resolve immutable identities and reject unsupport
 });
 
 
+test('financial summary distinguishes recorded operating profit from business cash flow', async () => {
+  const state = {
+    summary: {
+      businessCash: 10000, personalCash: 5000, inventory: 2000,
+      businessReceivables: 3000, businessPayables: 4000,
+      customerCreditLiability: 500, loyaltyRewardPayable: 200,
+      businessDebt: 6000, businessEquity: 14200, personalWorth: 5000,
+      deployable: 1000, sustainable: null,
+    },
+    monthly: [{ month: '2026-12', netProfit: 7500, businessCashFlow: -2500 }],
+  };
+  const result = await executeText('/report', {
+    store: { state: async () => ({ state, rows: [] }) },
+    ownerId: '42', updateId: 3, today: '2026-12-17',
+  });
+  assert.match(result.text, /Operating profit \(recorded period\): \$75\.00/);
+  assert.match(result.text, /Business cash flow \(recorded period\): \$-25\.00/);
+  assert.match(result.text, /Profit and cash flow are different measures/);
+});
+
 test('cash scenario command reuses the deterministic engine without writing ledger events', async () => {
   let appends = 0;
   const state = {
