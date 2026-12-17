@@ -62,9 +62,9 @@ async function run(program,args,env) {
   try { return await execFileAsync(program,args,{env,maxBuffer:8*1024*1024}); }
   catch(error) {
     const code=Number.isInteger(error.code)?error.code:'unknown';
-    const firstError=String(error.stderr??'').split('\\n').find(line=>/error:|fatal:/i.test(line))??'';
-    const safeDetail=firstError.replace(/postgres(?:ql)?:\\/\\/[^\\s]+/gi,'[redacted connection]')
-      .replace(/(password\\s*[=:]\\s*)[^\\s]+/gi,'$1[redacted]').slice(0,500);
+    const firstError=String(error.stderr??'').split('\n').find(line=>/error:|fatal:/i.test(line))??'';
+    const safeDetail=firstError.replace(/postgres(?:ql)?:\/\/[^\s]+/gi,'[redacted connection]')
+      .replace(/(password\s*[=:]\s*)[^\s]+/gi,'$1[redacted]').slice(0,500);
     throw new Error(program+' failed (exit '+code+'). '+(safeDetail||'Check PostgreSQL client compatibility and database connectivity.'));
   }
 }
