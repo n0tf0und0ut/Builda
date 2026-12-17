@@ -70,6 +70,10 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal((await orders.cart(owner,'cart-quantity-test'))[0].quantity,'2');
     await orders.decrease(owner,'cart-quantity-test',product2Id,'cart-decrease');
     assert.equal((await orders.cart(owner,'cart-quantity-test'))[0].quantity,'1');
+    await orders.add(owner,'cart-fraction-test',product2Id,'2.5','g','cart-fraction-add');
+    await orders.decrease(owner,'cart-fraction-test',product2Id,'cart-fraction-decrease');
+    assert.equal((await orders.cart(owner,'cart-fraction-test'))[0].quantity,'1.5',
+      'fractional quantities must be reduced exactly without binary floating-point arithmetic');
 
     await orders.add(owner,'customer-101',productId,'6','g');
     await orders.add(owner,'customer-202',productId,'2','eighth');
