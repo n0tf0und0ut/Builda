@@ -115,9 +115,13 @@ Review the ledger or access backup and recovery actions. The encrypted ledger ba
 };
 
 const helpHomeKeyboard = { inline_keyboard: [
-  [{ text: 'Catalog & pricing', callback_data: 'helpcatalog' }, { text: 'Inventory', callback_data: 'helpinventory' }],
-  [{ text: 'Customers & orders', callback_data: 'helporders' }, { text: 'Finance & loyalty', callback_data: 'helpfinance' }],
-  [{ text: 'System & records', callback_data: 'helpsystem' }],
+  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Inventory', callback_data: 'stock' }],
+  [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Replenishment', callback_data: 'replenish' }],
+  [{ text: 'Customers', callback_data: 'customers' }, { text: 'Order inbox', callback_data: 'orders' }],
+  [{ text: 'Ledger history', callback_data: 'history' }],
+  [{ text: 'Catalog & pricing', callback_data: 'helpcatalog' }, { text: 'Inventory help', callback_data: 'helpinventory' }],
+  [{ text: 'Customers & orders help', callback_data: 'helporders' }, { text: 'Finance & loyalty help', callback_data: 'helpfinance' }],
+  [{ text: 'System & records help', callback_data: 'helpsystem' }],
   [{ text: 'Main menu', callback_data: 'menu' }],
 ] };
 const helpSectionKeyboard = (section) => ({ inline_keyboard: [
