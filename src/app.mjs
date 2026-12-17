@@ -98,7 +98,8 @@ export async function runBot({ api, store, orders, ownerId, signal }) {
       await waitForRetry(3000, signal);
       continue;
     }
-    await orders.expire(ownerId).catch(() => {});
+    const expiredOrders = await orders.expire(ownerId).catch(() => []);
+    for (const order of expiredOrders) await api.sendMessage(order.customer_id, 'Your pending order ' + order.id + ' expired. Its inventory reservation has been released.').catch(() => {});
     for (const update of updates) {
       if (signal?.aborted) break;
       offset = Math.max(offset, update.update_id + 1);
