@@ -105,3 +105,25 @@ test('confirmed customer cancellation releases the order through the service', a
   assert.deepEqual(calls, [['1001', orderId, '2001', '9001']]);
   assert.match(h.sent[0][1], /cancelled/i);
 });
+
+test('/myorders lists orders as inspection links, never cancellation actions', async () => {
+  const sent = [];
+  const api = { sendMessage: async (...args) => sent.push(args) };
+  const orders = { list: async () => [{
+    id: '44444444-4444-4444-8444-444444444444',
+    status: 'pending',
+    total_cents: 2500,
+  }] };
+  const update = {
+    update_id: 9002,
+    message: {
+      text: '/myorders',
+      from: { id: 2001, first_name: 'Customer' },
+      chat: { id: 2001, type: 'private' },
+    },
+  };
+  await handleCustomerOrderUpdate(update, { api, orders, ownerId: '1001' });
+  const button = sent[0][2].inline_keyboard[0][0];
+  assert.equal(button.callback_data, 'corder:44444444-4444-4444-8444-444444444444');
+  assert.equal(button.callback_data.startsWith('cocancel:'), false);
+});
