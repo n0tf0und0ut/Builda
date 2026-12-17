@@ -99,8 +99,8 @@ export class OrderService {
       const available=BigInt(p.weight??0)-(held.get(p.id)??0n);
       if(available<=0n) return [];
       const pricing=p.pricing??{unitPrices:{}};
-      return Object.entries(pricing.unitPrices??{}).filter(([unit])=>factors[unit]&&available>=factors[unit]).map(([unit,price])=>({
-        id:p.id,name:p.name,category:category.name,attributes:p.attributes??{},unit,price,
+      return Object.entries(pricing.unitPrices??{}).filter(([unit,price])=>factors[unit]&&available>=factors[unit]&&Number(price)>0).map(([unit,price])=>({
+        id:p.id,name:p.name,categoryId:category.id,category:category.name,attributes:p.attributes??{},unit,price,
       }));
     });
   }
@@ -118,6 +118,7 @@ export class OrderService {
       const p=state.products.find(x=>x.id===productId&&x.active!==false);
       const category=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
       if(!p||!category) throw new BuildaError('That product is no longer available.');
+      if(!Object.hasOwn(p.pricing?.unitPrices??{},unit)||Number(p.pricing.unitPrices[unit])<=0) throw new BuildaError('That selling unit is not currently published.');
       const q=quantityInNanograms(String(quantity),unit), ng=BigInt(q);
       const reserved=await this.#reserved(ownerId,productId,client);
       if(ng+reserved>BigInt(p.weight)) throw new BuildaError('That quantity is no longer available.');
