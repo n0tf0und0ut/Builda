@@ -272,10 +272,11 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
   try { await access(manifestPath); throw new Error('Backup manifest already exists; refusing to overwrite it.'); } catch(error) { if(error.code!=='ENOENT') throw error; }
   const temporary=await mkdtemp(path.join(directory,'.builda-backup-'));
   const encryptedPath=path.join(temporary,'database.dump.enc');
-  const pool=await createPool(databaseUrl);
+  let pool;
   let client;
   let backupPublished=false;
   try {
+    pool=await createPool(databaseUrl);
     const major=await serverMajor(pool);
     const pgDump=await postgresTool('pg_dump',major);
     const pgDumpVersion=(await run(pgDump,['--version'],process.env)).stdout.trim();
@@ -314,7 +315,7 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
     throw error;
   } finally {
     client?.release();
-    await pool.end();
+    await pool?.end();
     await rm(temporary,{recursive:true,force:true});
   }
 }
