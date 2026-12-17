@@ -1,82 +1,74 @@
 # Product Catalog, Inventory Units and Pricing
 
-Status: approved product requirements; implementation and runtime acceptance are separate release gates.
+Status: implemented on `feat/product-categories`; review, automated test execution and staging acceptance remain release gates.
 
-## Purpose
+## Product model
 
-Builda needs one coherent product system. The primary capability is a customizable category hierarchy that lets the owner organize products in the way the business actually sells them. Inventory quantities, selling units, pricing and revenue potential belong to each product and must use the same product identity.
+Builda uses one cohesive product identity across classification, stock, pricing and transactions. These are related layers, not separate product records:
 
-The interface remains the private Telegram bot. Do not introduce a Mini App, website dashboard, second database, or unrelated background service.
+- **Category** classifies what kind of product it is.
+- **Category fields** describe the product (for example Brand and Strain).
+- **Inventory** records available quantity and weighted-average carrying cost.
+- **Pricing** defines configured selling-unit prices and quantity discounts.
+- **Transactions** record actual purchases and sale amounts.
 
-## 1. Product classification
+The product catalog is the organizing foundation. Inventory and pricing attach to the product; they do not create separate product trees or accounting systems.
 
-### Hierarchy
+## 1. Flat customizable categories
 
-Support a simple, owner-managed hierarchy with up to three levels:
+Categories are intentionally flat. There are no nested categories or unlimited category trees.
 
-1. Product category / type (for example, Flower, Concentrates, Edibles, Disposables, Accessories).
-2. Brand (a child of the product type).
-3. Strain or specific product (a child of the brand).
-
-Example:
+A category can define its own custom product fields. For example:
 
 ```text
 Flower
-└── Brand A
-    ├── Blue Dream
-    ├── Gelato
-    └── Sour Diesel
+  Brand: Brand A
+  Strain: Blue Dream
 
 Concentrates
-└── Brand B
-    ├── Live Rosin
-    └── Wax
+  Brand: Brand B
+  Product: Live Rosin
+
+Disposables
+  Brand: Brand C
+  Device: Model X
+  Flavor: Example
 ```
 
-This is a maximum-three-level structure, not unlimited nesting. The owner can create, rename, reorder, archive and restore categories and child entries. Names are unique among siblings after normalization; the same brand name may exist under different product types.
+This preserves the approved flat-category decision while allowing category-specific classification. Brand and Strain are attributes of a product under Flower; they are not child categories.
 
-Different product types may use different labels for the lower levels. For example, Flower → Brand → Strain; Disposables → Brand → Device/Product; Edibles → Brand → Product/Flavor. The data model should preserve the hierarchy without forcing every type to use the word “strain”.
+Rules:
+- Every newly created product must belong to exactly one active category.
+- A category can define up to 12 unique fields.
+- Fields are required by default. Add a trailing `?` to make a field optional (for example `Brand, Strain, Flavor?`).
+- Category names are unique after Unicode, case and whitespace normalization.
+- Category IDs are stable; renaming does not detach products.
+- Categories can be renamed, have their fields changed, archived and restored.
+- Archiving a category preserves its products and product classifications. Archived categories cannot receive new products until restored.
+- Categories are archived, not destructively deleted.
 
-### Classification rules
+## 2. Products and legacy compatibility
 
-- Every active product must have a valid top-level category.
-- A product may be assigned to a brand and a third-level entry where that structure is used.
-- Category hierarchy is customizable by the owner; do not hard-code the sample category names.
-- Category and node IDs are stable. Renaming or reordering never breaks product or transaction references.
-- Products retain their full classification when archived.
-- Archiving a category must not erase its descendants, products, inventory or history.
-- A category with products or descendants cannot be destructively deleted. Archive it instead.
-- An archived node cannot receive new products or children until restored.
-- Moving a node between parents requires explicit confirmation and must preserve its identity.
-- Existing products must be migrated or explicitly classified without inventing a category or rewriting historical transactions. Provide an owner-guided legacy classification flow before treating legacy products as fully categorized.
-
-## 2. Product record
-
-A product is a stable inventory identity, not just a display name. It should include:
-
-- Stable product ID.
-- Product type/category path.
-- Brand and strain/product designation where applicable.
-- Display name.
-- Optional description and notes.
+A product has:
+- Stable catalog ID.
+- Immutable ledger-facing product name.
+- One required category ID.
+- Category-specific attribute values.
 - Active or archived status.
-- Base inventory unit and supported selling units.
-- Configurable prices and discount rules.
-- Created/updated metadata.
+- Inventory balance and weighted-average carrying cost.
+- Product-specific selling prices and quantity discount rules.
 
-Existing ledger transactions currently identify products by name. Any introduction of stable product IDs must remain backward compatible with historical name-based events. Do not rewrite old ledger events or change the accounting meaning of past transactions. New events should use stable identity where practical while retaining a safe legacy resolution path.
+Existing purchase and sale events identify products by name. To avoid rewriting history or changing the accounting engine's interpretation, product names remain immutable in this release. Product edits change classification and attributes, not the historical identity used by transactions.
 
-Product edits affect future activity only. A rename, category move or price change must not rewrite historical sale descriptions, purchase costs, inventory movements or reports.
+Products can be reclassified with `/productedit`. Product archive/restore does not delete stock, cost, purchase history, sales or reports. Existing stock can be sold down after archiving; additional stock requires restoring the product and its category.
 
-## 3. Inventory quantities and selling units
+Legacy products created before categories existed remain visible as **Legacy / uncategorized**. Their ledger events are not rewritten. The owner can classify them explicitly with `/productedit`. New product creation always requires an active category and all configured required fields.
 
-### Canonical quantity
+## 3. Retail inventory units
 
-Store physical inventory in the existing canonical integer-nanogram unit. Never maintain separate independent stock balances for grams, eighths, ounces, etc. Convert all entered quantities to the canonical unit before validating or recording a movement.
+The existing accounting engine remains authoritative. Physical inventory is stored as integer nanograms and money as integer USD cents. New retail quantities are converted to grams before inventory events enter the engine.
 
-For the requested retail weight denominations, use these exact business conversion values:
-
-| Selling unit | Canonical retail weight |
+| Unit | Retail weight |
 |---|---:|
 | Gram (g) | 1 g |
 | Eighth | 3.5 g |
@@ -87,210 +79,108 @@ For the requested retail weight denominations, use these exact business conversi
 | Half pound (HP) | 224 g |
 | Pound (P) | 448 g |
 
-These are explicit retail package conventions. Do not silently reinterpret the existing engine's physical avoirdupois ounce conversion (28.349523125 g). The implementation must distinguish a retail ounce package (28 g) from a physical ounce measurement. Existing historical gram/ounce transactions must retain their current interpretation.
+These are retail package conventions. A retail ounce is exactly 28g. The engine's existing physical ounce conversion (28.349523125g) is not changed. Historical ledger events containing `unit: "oz"` retain their original interpretation; only new catalog commands normalize retail package units to grams.
 
-### Selling-unit configuration
-
-- Each product can enable only the selling units it actually offers.
-- Each enabled unit has a configured package weight in canonical grams.
-- Default denominations above are provided for weight-based products.
-- The owner can disable a denomination or configure a different package size where appropriate.
-- A sale entered as an enabled package unit deducts its exact configured canonical weight.
-- The system must reject sales exceeding available stock.
-- Inventory remains one canonical balance; package counts are derived from available weight.
-- Quantity precision and conversions must use integer/decimal-safe arithmetic. No binary floating-point arithmetic for ledger quantities or money.
-
-The weight denominations are not forced onto non-weight products. Other product types can use suitable units (for example, each, pack or unit) in a later compatible extension.
+Inventory is one canonical balance. Selling one ounce deducts 28g; selling two eighths deducts 7g. The existing weighted-average costing, stock validation, journal and reports continue to run through the current accounting engine.
 
 ## 4. Configurable pricing
 
-Each product has its own pricing configuration. Pricing must not be hard-coded globally or assumed to be a single price per gram.
+Prices are configured per product and per selling unit. A unit becomes available for automatic quoting when it has a price; setting its price to `off` disables that unit.
 
-Support:
+Supported commands:
+- `/price Product | unit | amount` — set or change one unit price.
+- `/price Product | unit | off` — disable a selling unit.
+- `/pricing Product` — show prices, discounts and revenue alternatives.
+- `/quote Product | quantity | unit` — preview the effective price.
+- `/sale ... | auto | auto ...` — use the configured price and calculate cash received after any customer credit.
 
-- Independently configured prices for each enabled selling unit.
-- A configurable base price and suggested prices derived from it.
-- Manual per-unit price overrides.
-- Enable/disable controls for selling units.
-- Effective-price preview before a sale is recorded.
-- Historical price snapshots on each sale.
-- Optional default price templates at category level, applied only when creating a product or explicitly applying a template.
+A manual sale amount remains supported. Automatic quotes record a pricing snapshot on the sale event, including unit, quantity, unit price and applied discount. A future price change never changes a historical sale.
 
-A change to a category default must never silently overwrite a product's existing manual price.
+## 5. Quantity discounts
 
-Money remains integer USD cents in the domain engine. User-entered decimal amounts must be validated and converted using existing money rules.
+Quantity discounts are optional and product-specific.
 
-## 5. Quantity discounts and promotions
+`/discount Product | unit | minimum quantity | percent`
 
-Support configurable quantity pricing without requiring a discount:
+Rules:
+- Discounts apply only to the specified package unit.
+- A threshold must be at least two packages.
+- The strongest single applicable discount is used.
+- Discounts do not stack.
+- The quote shows the effective price before a sale is committed.
+- The final charged amount is stored on the sale event.
 
-- Quantity thresholds and corresponding fixed prices or discount percentages.
-- Product-specific discount rules.
-- Optional category-level templates for new products.
-- Explicit precedence between package price, quantity discount and manual override.
-- A clear effective price shown before the transaction is committed.
-- Optional promotional price with start and end dates.
-- No automatic stacking of package pricing, quantity discounts and promotions unless the owner explicitly configures a stacking rule.
+No automatic market-based repricing or promotional schedule is introduced in this release.
 
-The final charged price is recorded on the sale event. Future pricing changes must not alter historical sales.
+## 6. Amount on hand and projected revenue
 
-## 6. Amount on hand and stock views
+Inventory views show:
+- Product category and configured attributes.
+- Amount on hand in grams.
+- Existing weighted-average carrying cost.
+- Revenue capacity for each configured selling unit with a price.
 
-Product details and inventory views should show:
+Projected revenue is displayed as separate package-size scenarios. For example, the same 112g stock might be sold as 112 grams, 32 eighths, four retail ounces or one QP. These are alternatives and must never be added together.
 
-- Amount on hand in grams and the product's configured display unit.
-- Equivalent available package counts for enabled selling units.
-- Inventory carrying cost using the existing weighted-average costing engine.
-- Cost per canonical gram where supported by the existing cost data.
-- Recent purchases and sales.
-- Stock movement history.
-- Current selling prices by enabled unit.
-- Archived status where relevant.
+A single blended revenue estimate is not reported without an explicit sales mix. Projected revenue is gross sales potential, not profit, cash received or recorded revenue. Unsold residual stock and costs are not silently converted into revenue.
 
-All inventory movements continue through the existing ledger and accounting validation. Catalog metadata must not directly mutate stock or accounting balances.
+## 7. Telegram commands
 
-## 7. Projected revenue
+```text
+/categoryadd Flower | Brand, Strain
+/categories
+/categoryrename Flower | Flower & Botanicals
+/categoryfields Flower | Brand, Strain, Cultivar
+/categoryarchive Flower
+/categoryrestore Flower
 
-Projected revenue is an estimate, not recorded revenue and not inventory carrying value.
+/product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream
+/products
+/productedit Blue Dream | Flower | Brand=Brand B | Strain=Blue Dream
+/productarchive Blue Dream
+/productrestore Blue Dream
 
-For a selected selling-unit mix:
+/price Blue Dream | g | 10.00
+/price Blue Dream | eighth | 30.00
+/price Blue Dream | oz | 180.00
+/discount Blue Dream | oz | 2 | 10
+/quote Blue Dream | 2 | oz
+/pricing Blue Dream
 
-`Projected revenue = sum(package quantity × configured package price)`
+/opening Blue Dream | 1 | qp | 100.00
+/purchase Blue Dream | 2 | oz | 200.00 | 200.00 | Business Cash | Supplier
+/sale Blue Dream | 2 | oz | auto | auto | pickup | Business Cash
+```
 
-The system must not imply there is one objectively correct projected revenue figure when the owner has not specified how remaining inventory will be sold.
+The existing inline-keyboard Telegram interface remains the only user interface. No Mini App, website dashboard, second database or separate inventory service is introduced.
 
-Show:
-- Revenue potential by enabled package size.
-- Maximum theoretical revenue under clearly stated assumptions.
-- An optional owner-configured sales mix for a blended estimate.
-- The assumed mix and price schedule alongside the estimate.
-- A clear “not enough pricing data” state when prices are missing.
+## 8. Accounting and replay invariants
 
-Do not double-count stock by calculating the full remaining balance independently at every package size and summing those scenarios. Package-size scenarios are alternatives, not additive revenue.
-
-Projected revenue is not profit. Do not subtract cost and label the result revenue; if margin estimates are shown, identify the assumptions and use the existing weighted-average cost basis.
-
-## 8. Telegram experience
-
-Keep the existing inline-keyboard and private-chat interaction model.
-
-Products section:
-- Browse products
-- Add product
-- Categories
-- Archived products
-
-Category management:
-- Add category / child
-- Rename
-- Reorder
-- View products
-- Archive / restore
-
-Product creation should be a short guided flow:
-1. Select or create the top-level category.
-2. Select or create the brand/child category when applicable.
-3. Select or create the specific product/strain when applicable.
-4. Enter product details.
-5. Configure enabled selling units and prices (allow saving a product with prices to configure later only if no sale can be made until valid pricing exists).
-6. Review and confirm.
-
-Product detail:
-- Classification path.
-- Amount on hand.
-- Inventory cost.
-- Selling units and prices.
-- Projected revenue with assumptions.
-- Edit, stock history, pricing, archive/restore.
-
-UX requirements:
-- One clear action per screen.
-- Back and Cancel controls.
-- Confirm category moves and archive operations.
-- Edit existing Telegram messages rather than flooding the chat.
-- Preserve unfinished input where practical.
-- Clear validation messages; never silently discard an entered value.
-- No Mini App.
-
-## 9. Accounting and compatibility invariants
-
-- Category operations never change stock, cost, revenue, cash or liabilities.
-- Product metadata edits never change historical transactions.
+- Category operations do not change stock, cost, revenue, cash or liabilities.
+- Product metadata edits do not rewrite historical transactions.
 - Price changes affect future sales only.
-- Every sale continues to be validated against canonical available stock.
-- Sale revenue remains the actual amount charged, not a recomputed current catalog price.
-- Inventory costing remains the existing weighted-average method.
-- Historical event replay must produce the same financial outputs as before the catalog feature.
-- Archiving a product does not erase remaining inventory or transaction history. Define and test the policy for selling down archived stock; do not silently make existing stock inaccessible.
-- All new state must be represented in the existing immutable event ledger and survive encrypted backup/restore.
+- New stock movements use the existing inventory engine and exact gram normalization.
+- Sales cannot exceed recorded available inventory.
+- Existing weighted-average costing and journal behavior remain unchanged.
+- Legacy product events remain replayable and uncategorized until explicitly classified.
+- Catalog state is represented by immutable ledger events and therefore participates in existing encrypted backup/restore.
 - PostgreSQL remains the sole production persistence layer.
 
-## 10. Migration and legacy products
+## 9. Required verification
 
-The current ledger has name-based product events and may contain products without categories or catalog prices.
+- Category create, rename, field update, archive and restore.
+- Required and optional category fields.
+- Stable category and product identities.
+- Legacy products and unchanged historical replay.
+- All eight retail unit conversions, including retail ounce versus physical ounce.
+- Price validation, quantity discount thresholds and non-stacking behavior.
+- Quote calculation and automatic sale price snapshots.
+- Projected revenue alternatives do not double-count stock.
+- Category/product metadata changes do not alter accounting totals.
+- Archived product/category stock-add restrictions and sale-down behavior.
+- Telegram owner-only runtime behavior, idempotency and existing regression suite.
+- PostgreSQL integration and encrypted backup/restore.
 
-Migration must:
-- Preserve every existing event and its original meaning.
-- Build a deterministic mapping from legacy product names to stable catalog identities.
-- Mark legacy products as needing classification rather than assigning an invented business category.
-- Provide an owner workflow to classify them.
-- Keep existing inventory and reports available during classification.
-- Prevent new catalog product creation without required classification.
-- Define whether an unclassified legacy product can continue to be sold during the transition; if allowed, label it clearly and require owner classification before it can use new catalog features.
-- Never silently change historical gram/ounce conversion behavior.
+## Out of scope
 
-## 11. Required tests
-
-### Category/catalog domain
-- Create, rename, reorder, archive and restore nodes.
-- Enforce maximum hierarchy depth and valid parent relationships.
-- Enforce sibling-name uniqueness while allowing same names under different parents.
-- Stable IDs survive rename and move.
-- Products require a top-level category.
-- Archived categories cannot accept new children/products.
-- Existing product classification survives archive/restore.
-- Legacy products remain replayable and can be classified without changing accounting results.
-
-### Inventory and units
-- Verify every listed retail denomination converts to its exact configured gram weight.
-- Verify retail ounce (28g) is not confused with physical ounce (28.349523125g).
-- Test fractional grams and package quantities at precision boundaries.
-- Test stock deductions, insufficient stock and repeated/idempotent Telegram updates.
-- Verify category and metadata changes never alter stock or cost.
-
-### Pricing
-- Per-unit prices, base-price suggestions and manual overrides.
-- Quantity thresholds and fixed/percentage discounts.
-- Promotion windows and precedence.
-- No unintended discount stacking.
-- Historical sale price remains unchanged after future edits.
-- Money remains exact to integer cents.
-
-### Revenue estimates
-- Package-size alternatives do not double-count inventory.
-- Mixed package calculations never exceed available stock.
-- Missing prices are reported as unknown.
-- Sales-mix assumptions are visible and reproducible.
-- Revenue and profit are not conflated.
-
-### Runtime, persistence and recovery
-- Telegram create/browse/edit/archive/restore flows.
-- Back, cancel, invalid input and owner-only restrictions.
-- Atomic append and idempotency.
-- PostgreSQL replay parity.
-- Encrypted backup and restore include catalog state.
-- Existing test suite remains green.
-
-## 12. Out of scope
-
-- Unlimited-depth category trees.
-- Multiple warehouses or locations.
-- Supplier marketplace or automated purchasing.
-- Barcode scanning, SKU/variant matrices or customer checkout.
-- Automatic repricing based on external market data.
-- Website dashboard or Telegram Mini App.
-- Replacing the accounting engine or introducing a second database.
-
-## Release gates
-
-This document records the approved target behavior. It does not mean the feature is implemented. Release requires code, migrations if needed, domain/runtime/PostgreSQL tests, documentation, CI, review and staging acceptance. Do not merge based solely on a specification commit or compilation.
+Nested category trees, multiple warehouses, SKU/variant matrices, barcode scanning, supplier marketplaces, automated purchasing, external market-based repricing, promotional scheduling, customer checkout, a web dashboard, a Telegram Mini App, and replacement of the existing accounting engine.
