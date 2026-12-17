@@ -228,11 +228,11 @@ export class OrderService {
     try {
       await client.query('BEGIN');
       await this.#lockedState(ownerId,client);
+      const prior=await client.query('SELECT 1 FROM builda_order_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
+      if(prior.rowCount){await client.query('COMMIT');return {duplicate:true};}
       const r=await client.query('SELECT status FROM builda_orders WHERE owner_id=$1 AND id=$2 AND customer_id=$3 FOR UPDATE',[String(ownerId),orderId,String(customerId)]);
       if(!r.rowCount) throw new BuildaError('Order not found.');
       if(!['pending','accepted','processing','ready'].includes(r.rows[0].status)) throw new BuildaError('This order can no longer be cancelled.');
-      const prior=await client.query('SELECT 1 FROM builda_order_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
-      if(prior.rowCount){await client.query('COMMIT');return {duplicate:true};}
       await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[orderId]);
       await client.query("UPDATE builda_orders SET status='cancelled',updated_at=NOW() WHERE owner_id=$1 AND id=$2",[String(ownerId),orderId]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),orderId,'cancelled']);
