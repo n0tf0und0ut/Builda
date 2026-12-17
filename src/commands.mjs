@@ -211,8 +211,8 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'categoryproducts': {
       requireFields(1, '/categoryproducts Category-ID | page (optional)');
       const { state } = await stateResult();
-      const categoryId = raw.trim().split(/\\s+/)[0];
-      const pageValue = raw.trim().split(/\\s+/)[1];
+      const categoryId = raw.trim().split(/\s+/)[0];
+      const pageValue = raw.trim().split(/\s+/)[1];
       const category = state.categories.find((item) => item.id === categoryId);
       if (!category) throw new BuildaError('Category not found.');
       const rows = state.products.filter((product) => product.categoryId === category.id).sort((a, b) => a.name.localeCompare(b.name));
