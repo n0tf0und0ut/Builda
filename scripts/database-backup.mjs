@@ -128,25 +128,58 @@ async function captureSnapshot(client,store,asOfDate) {
     const state=replay(rows,asOfDate);
     const orders=(await client.query(`SELECT status,COUNT(*)::text AS count FROM builda_orders
       WHERE owner_id=$1 GROUP BY status ORDER BY status`,[ownerId])).rows;
-    const reservations=(await client.query(`SELECT product_id,quantity_nanograms::text AS quantity
+    const reservations=(await client.query(`SELECT order_id,product_id,quantity_nanograms::text AS quantity
       FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active'
-      ORDER BY product_id`,[ownerId])).rows;
+      ORDER BY order_id,product_id`,[ownerId])).rows;
+    const orderRows=(await client.query(`SELECT id,customer_id,customer_name,status,payment_status,total_cents::text,
+      expires_at::text,idempotency_key,sale_event_ids::text FROM builda_orders
+      WHERE owner_id=$1 ORDER BY id`,[ownerId])).rows;
+    const orderIds=orderRows.map(row=>row.id);
+    const orderLines=orderIds.length?(await client.query(`SELECT order_id,line_no,product_id,product_name,
+      category_id,category_name,attributes::text,quantity::text,unit,quantity_nanograms::text,
+      unit_price_cents::text,line_total_cents::text,pricing_snapshot::text
+      FROM builda_order_lines WHERE order_id=ANY($1::uuid[]) ORDER BY order_id,line_no`,[orderIds])).rows:[];
+    const carts=(await client.query(`SELECT customer_id,updated_at::text FROM builda_carts
+      WHERE owner_id=$1 ORDER BY customer_id`,[ownerId])).rows;
+    const cartLines=(await client.query(`SELECT customer_id,product_id,quantity::text,unit FROM builda_cart_lines
+      WHERE owner_id=$1 ORDER BY customer_id,product_id`,[ownerId])).rows;
+    const cartActions=(await client.query(`SELECT update_key,customer_id,action FROM builda_cart_actions
+      WHERE owner_id=$1 ORDER BY update_key`,[ownerId])).rows;
+    const orderActions=(await client.query(`SELECT update_key,order_id,action FROM builda_order_actions
+      WHERE owner_id=$1 ORDER BY update_key`,[ownerId])).rows;
+    const notifications=(await client.query(`SELECT notification_key,order_id,recipient_role,kind,payload::text,
+      status,attempts,max_attempts,next_attempt_at::text,lease_until::text,failure_code,delivered_at::text
+      FROM builda_notification_outbox WHERE owner_id=$1 ORDER BY notification_key`,[ownerId])).rows;
     const inventory=(state.products??[]).map(p=>({
-      id:p.id,weight:p.weight,cost:p.cost,inventoryUnit:p.inventoryUnit??'g'
+      id:p.id,weight:p.weight,cost:p.cost,inventoryUnit:p.inventoryUnit??'g',
+      active:p.active,categoryId:p.categoryId,attributes:p.attributes??{},pricing:p.pricing??null
     })).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
     const customerBalances=(state.customers??[]).map(c=>({
       id:c.id,creditBalance:c.creditBalance??null,stamps:c.stamps??null,
       rewardsEarned:c.rewardsEarned??null,rewardsIssued:c.rewardsIssued??null
     })).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    const credits=[...(state.customerCredits??[])].sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    const loyalty={
+      stamps:state.loyaltyStamps??[],entitlements:state.loyaltyEntitlements??[],
+      exceptions:state.loyaltyExceptions??[],adjustments:state.loyaltyAdjustments??[]
+    };
     ownerSnapshots.push({
       ownerFingerprint:stableHash(ownerId),
       revision,
       productCount:inventory.length,
       customerCount:customerBalances.length,
       inventoryHash:stableHash(inventory),
+      lotProvenanceHash:stableHash(state.batches??[]),
       customerBalancesHash:stableHash(customerBalances),
+      customerCreditsHash:stableHash(credits),
+      loyaltyStateHash:stableHash(loyalty),
       activeReservationsHash:stableHash(reservations),
       orderStatesHash:stableHash(orders),
+      orderRecordsHash:stableHash(orderRows),
+      orderLineSnapshotsHash:stableHash(orderLines),
+      cartsHash:stableHash({carts,cartLines}),
+      idempotencyHash:stableHash({cartActions,orderActions}),
+      notificationStateHash:stableHash(notifications),
       customerCreditLiability:state.summary?.customerCreditLiability??null,
       loyaltyRewardPayable:state.summary?.loyaltyRewardPayable??null,
       financialSummaryHash:stableHash(state.summary??null),
@@ -225,7 +258,8 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
   if(manifest.format!==FORMAT||manifest.formatVersion!==FORMAT_VERSION||!Array.isArray(manifest.owners)||!manifest.tableCounts)
     throw new Error('Backup format is unsupported or incomplete.');
   const expectedMac=manifestMac(manifest,backupKey);
-  if(typeof manifest.hmac!=='string'||!timingSafeEqual(Buffer.from(manifest.hmac,'hex'),Buffer.from(expectedMac,'hex')))
+  if(typeof manifest.hmac!=='string'||! /^[a-f0-9]{64}$/i.test(manifest.hmac)||
+      !timingSafeEqual(Buffer.from(manifest.hmac,'hex'),Buffer.from(expectedMac,'hex')))
     throw new Error('Backup manifest authentication failed.');
   if(databaseFingerprint(databaseUrl)===manifest.sourceDatabaseFingerprint)
     throw new Error('Restore target resolves to the source database. A separate database is required.');
