@@ -104,6 +104,7 @@ export function quotePrice(pricing, unit, quantity) {
   const unitPrice = config.unitPrices[unit];
   if (unitPrice == null) throw new Error('No price is configured for ' + unit + '.');
   const grossCentsBig = (BigInt(cents(unitPrice)) * numerator * 2n + denominator) / (2n * denominator);
+  if (grossCentsBig > 99_999_999_999n) throw new Error('Quoted sale exceeds Builda’s supported transaction amount.');
   const applicable = config.quantityDiscounts
     .filter((rule) => rule.unit === unit && count >= rule.minQuantity)
     .sort((a, b) => b.percent - a.percent)[0];
