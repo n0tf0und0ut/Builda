@@ -118,6 +118,31 @@ test('Telegram update handler rejects non-owner and non-private contexts', async
   assert.equal(sent, 1);
 });
 
+test('inline catalog callbacks are acknowledged before database reads and edit the same message', async () => {
+  const order = [];
+  const api = {
+    answerCallback: async () => { order.push('ack'); },
+    editMessage: async () => { order.push('edit'); },
+    sendMessage: async () => { order.push('send'); },
+  };
+  const store = {
+    state: async () => { order.push('state'); return { state: { products: [] } }; },
+    getCatalog: async () => { order.push('catalog'); return { categories: [], products: [] }; },
+  };
+  await handleUpdate({
+    update_id: 77,
+    callback_query: {
+      id: 'callback-1',
+      data: 'catalog',
+      from: { id: 42 },
+      message: { message_id: 9, chat: { id: 42, type: 'private' } },
+    },
+  }, { api, store, ownerId: '42' });
+  assert.equal(order[0], 'ack');
+  assert.ok(order.indexOf('ack') < order.indexOf('state'));
+  assert.equal(order.at(-1), 'edit');
+});
+
 test('30-day age is evaluated privately and is not emitted as a legacy stock alert', () => {
   const state = replay([
     { seq: 1, id: 'p', event: { kind: 'product', date: '2026-10-01', name: 'Aged stock' } },
