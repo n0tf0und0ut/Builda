@@ -47,7 +47,7 @@ export function weight(value, unit) {
   check(unit === 'g' || unit === 'oz', 'Choose grams or ounces.');
   const [a, b = ''] = value.split('.');
   const nanograms = BigInt(a) * 1000000000n + BigInt(b.padEnd(9, '0'));
-  const n = unit === 'g' ? nanograms : rounded(nanograms * 28349523125n, 1000000000n);
+  const n = unit === 'g' ? nanograms : (nanograms * 28349523125n + 500000000n) / 1000000000n;
   check(n > 0n && n <= BigInt(Number.MAX_SAFE_INTEGER), 'Weight outside supported range.');
   return Number(n);
 }
