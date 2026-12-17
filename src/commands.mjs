@@ -6,6 +6,11 @@ import { rewardReview } from '../builda-loyalty.mjs';
 
 const parse = (raw) => raw.split('|').map((x) => x.trim());
 const amount = (value) => /^\d{1,9}(\.\d{1,2})?$/.test(value);
+const moneyCents = (value) => {
+  const [whole, fraction = ''] = String(value).split('.');
+  return Number(whole) * 100 + Number((fraction + '00').slice(0, 2));
+};
+const formatCents = (value) => Math.floor(value / 100) + '.' + String(value % 100).padStart(2, '0');
 const qty = (value) => /^\d{1,6}(\.\d{1,6})?$/.test(value);
 const dollars = (cents) => '$' + (cents / 100).toFixed(2);
 const grams = (nanograms) => (nanograms / 1e9).toFixed(2) + ' g';
@@ -273,12 +278,15 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
           discountCents: quote.discountCents, discountPercent: quote.discountPercent, totalCents: quote.totalCents };
       }
       const creditApplied = values[9] || '0';
-      if (!amount(creditApplied) || Math.round(Number(saleAmount) * 100) !== Math.round(((values[4].toLowerCase() === 'auto' ? Number(saleAmount) - Number(creditApplied) : Number(values[4])) + Number(creditApplied)) * 100))
+      if (!amount(creditApplied)) throw new BuildaError('Enter a valid customer-credit amount.');
+      const saleCents = moneyCents(saleAmount);
+      const creditCents = moneyCents(creditApplied);
+      const receivedCents = values[4].toLowerCase() === 'auto' ? saleCents - creditCents : moneyCents(values[4]);
+      if (receivedCents < 0 || saleCents !== receivedCents + creditCents)
         throw new BuildaError('Every new customer sale must be fully settled by cash and/or one customer credit. Partial payments are not accepted.');
-      if (values[8] && Number(creditApplied) <= 0) throw new BuildaError('Enter a positive credit amount when supplying a credit ID.');
-      if (!values[8] && Number(creditApplied) > 0) throw new BuildaError('A customer credit ID is required.');
-      const receivedAmount = values[4].toLowerCase() === 'auto' ? (Number(saleAmount) - Number(creditApplied)).toFixed(2) : values[4];
-      if (!amount(receivedAmount)) throw new BuildaError('Enter a valid cash received amount.');
+      if (values[8] && creditCents <= 0) throw new BuildaError('Enter a positive credit amount when supplying a credit ID.');
+      if (!values[8] && creditCents > 0) throw new BuildaError('A customer credit ID is required.');
+      const receivedAmount = formatCents(receivedCents);
       let customer = values[7] ?? '', customerId = '';
       if (customer) {
         const { state } = await stateResult();
