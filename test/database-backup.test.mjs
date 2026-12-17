@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
 import { OrderService } from '../src/order-service.mjs';
-import { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile } from '../scripts/database-backup.mjs';
+import { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, manifestMac } from '../scripts/database-backup.mjs';
 import { dayAt } from '../builda-engine.mjs';
 
 const enabled=Boolean(process.env.TEST_DATABASE_URL);
@@ -79,6 +79,16 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     const backup=await createDatabaseBackup({databaseUrl:sourceUrl,outputPath:backupPath,backupKey,ledgerKey});
     assert.equal(backup.owners,1);
     assert.ok(backup.tableCounts.builda_orders>=1);
+    const manifestPath=backupPath+'.manifest.json';
+    const incompatibleManifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    incompatibleManifest.schemaVersions.ledger=[99];
+    incompatibleManifest.hmac=manifestMac(incompatibleManifest,backupKey);
+    const incompatiblePath=path.join(directory,'incompatible.manifest.json');
+    await writeFile(incompatiblePath,JSON.stringify(incompatibleManifest));
+    await assert.rejects(
+      restoreDatabaseBackup({databaseUrl:targetUrl,backupPath,manifestPath:incompatiblePath,backupKey,ledgerKey}),
+      /schema migration versions are unsupported/,
+    );
     await sourcePool.end();
     sourcePool=null;
 
