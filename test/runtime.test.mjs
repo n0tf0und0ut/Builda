@@ -128,6 +128,30 @@ test('customer-credit commands resolve immutable identities and reject unsupport
 });
 
 
+test('owner notification screen exposes permanent failures and safe retry controls', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  let retried = null;
+  const orders = {
+    failedNotifications: async ownerId => {
+      assert.equal(ownerId, '42');
+      return [{ id, order_id: '22222222-2222-4222-8222-222222222222',
+        recipient_role: 'customer', attempts: 8, max_attempts: 8, failure_code: 'TELEGRAM_HTTP_400' }];
+    },
+    retryFailedNotification: async (ownerId, notificationId) => {
+      retried = [ownerId, notificationId];
+      return true;
+    },
+  };
+  const ctx = { store: {}, orders, ownerId: '42', updateId: 4, today: '2026-12-17' };
+  const page = await executeText('/notifications', ctx);
+  assert.match(page.text, /FAILED NOTIFICATIONS/);
+  assert.match(page.text, /TELEGRAM_HTTP_400/);
+  assert.ok(page.keyboard.inline_keyboard.flat().some(button => button.callback_data === 'notificationretry ' + id));
+  const result = await executeText('/notificationretry ' + id, ctx);
+  assert.match(result.text, /returned to the retry queue/);
+  assert.deepEqual(retried, ['42', id]);
+});
+
 test('financial summary distinguishes recorded operating profit from business cash flow', async () => {
   const state = {
     summary: {
