@@ -18,6 +18,8 @@ test('retail selling units convert exactly to the gram-based inventory ledger', 
   assert.equal(quantityInNanograms('2', 'eighth'), '7000000000');
   assert.equal(quantityInNanograms('0.5', 'quarter'), '3500000000');
   assert.equal(quantityInNanograms('0.000001', 'eighth'), '3500');
+  assert.equal(quantityInNanograms('0.000000001', 'g'), '1');
+  assert.throws(() => quantityInNanograms('0.000000001', 'eighth'), /represented exactly/);
   assert.equal(weight('0.0000035', 'g'), 3500);
   assert.equal(weight('1', 'oz'), 28_349_523_125, 'historical physical-ounce conversion must remain unchanged');
   assert.equal(quantityInNanograms('1', 'oz'), 28_000_000_000, 'new retail ounce remains exactly 28g');
@@ -40,6 +42,8 @@ test('category fields are customizable, normalized, and required only when confi
   assert.throws(() => validateProductAttributes(fields, { Brand: 'A', brand: 'B', Strain: 'Blue Dream' }), /more than once/);
   assert.throws(() => parseCategoryFields('Brand, brand'), /unique category fields/);
   assert.throws(() => parseCategoryFields('__proto__'), /reserved/);
+  assert.throws(() => parseCategoryFields('Brand, Product|Size'), /cannot contain/);
+  assert.throws(() => parseCategoryFields('Brand=Name'), /cannot contain/);
   assert.deepEqual(validateProductAttributes([], {}), {});
   const optional = parseCategoryFields('Brand, Flavor?');
   assert.deepEqual(validateProductAttributes(optional, { Brand: 'Brand A' }), { Brand: 'Brand A' });
