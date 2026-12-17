@@ -221,3 +221,38 @@ test('legacy product classification cannot create a normalized duplicate identit
     product: 'blue dream', categoryId: 'flower', attributes: {},
   }, 4)], date), /normalized name already exists/);
 });
+
+test('inventory and sale history preserve the product classification that existed at transaction time', () => {
+  const original = {
+    productId: 'blue-id', name: 'Blue Dream', categoryId: 'flower', categoryName: 'Flower',
+    attributes: { Brand: 'Brand A', Strain: 'Blue Dream' },
+  };
+  const current = {
+    ...original, categoryName: 'Flower & Botanicals',
+    attributes: { Brand: 'Brand B', Strain: 'Blue Dream' },
+  };
+  const rows = [
+    row('account', { name: 'Cash', domain: 'business', amount: '1000.00' }, 1),
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: parseCategoryFields('Brand, Strain') }, 2),
+    row('product', { productId: 'blue-id', name: 'Blue Dream', categoryId: 'flower',
+      attributes: original.attributes }, 3),
+    row('openingStock', { product: 'Blue Dream', productId: 'blue-id', productSnapshot: original,
+      quantity: '10', unit: 'g', enteredQuantity: '10', enteredUnit: 'g', amount: '100.00' }, 4),
+    row('categoryRename', { categoryId: 'flower', name: 'Flower & Botanicals' }, 5),
+    row('productUpdate', { product: 'Blue Dream', categoryId: 'flower', attributes: current.attributes }, 6),
+    row('purchase', { product: 'Blue Dream', productId: 'blue-id', productSnapshot: current,
+      quantity: '2', unit: 'g', enteredQuantity: '2', enteredUnit: 'g', amount: '20.00',
+      paid: '20.00', account: 'Cash', supplier: 'Supplier' }, 7),
+    row('sale', { product: 'Blue Dream', productId: 'blue-id', productSnapshot: current,
+      quantity: '2', unit: 'g', enteredQuantity: '2', enteredUnit: 'g',
+      amount: '40.00', received: '40.00', method: 'pickup', account: 'Cash' }, 8),
+  ];
+  const state = replay(rows, date);
+  assert.equal(state.batches[0].productSnapshot.categoryName, 'Flower');
+  assert.equal(state.batches[0].productSnapshot.attributes.Brand, 'Brand A');
+  assert.equal(state.batches[1].productSnapshot.categoryName, 'Flower & Botanicals');
+  assert.equal(state.batches[1].productSnapshot.attributes.Brand, 'Brand B');
+  assert.equal(state.sales[0].productId, 'blue-id');
+  assert.equal(state.sales[0].productSnapshot.attributes.Brand, 'Brand B');
+  assert.deepEqual(state.sales.map((sale) => sale.seq), [8]);
+});
