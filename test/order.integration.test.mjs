@@ -111,6 +111,26 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(final.state.customerCredits.find(x=>x.id===customerCredit.id).remaining,0);
     assert.equal(final.state.summary.businessCash,110000);
 
+    await orders.add(owner,'customer-606',productId,'1','g');
+    await orders.add(owner,'customer-606',product2Id,'1','g');
+    const multi=await orders.submit(owner,'customer-606','Customer Six','submit-606');
+    assert.equal(multi.totalCents,10900);
+    await orders.transition(owner,multi.id,'accepted','accept-606');
+    await orders.transition(owner,multi.id,'processing','processing-606');
+    await orders.transition(owner,multi.id,'ready','ready-606');
+    const multiFulfilled=await orders.fulfill(owner,multi.id,{account:'Business Cash',method:'pickup',cashReceived:'109.00',requestKey:'fulfill-606'});
+    assert.equal(multiFulfilled.sales.length,2);
+    const multiDetail=await orders.detail(owner,multi.id);
+    assert.equal(multiDetail.order.status,'completed');
+    assert.equal(multiDetail.order.payment_status,'paid');
+    const consumed=await pool.query("SELECT COUNT(*)::int AS count FROM builda_inventory_reservations WHERE order_id=$1 AND status='consumed'",[multi.id]);
+    assert.equal(consumed.rows[0].count,2);
+    const afterMulti=await store.state(owner,date);
+    assert.equal(afterMulti.state.products.find(p=>p.id===productId).weight,3_000_000_000);
+    assert.equal(afterMulti.state.products.find(p=>p.id===product2Id).weight,3_000_000_000);
+    assert.equal(afterMulti.state.sales.length,4);
+    assert.equal(afterMulti.state.summary.businessCash,120900);
+
     await orders.add(owner,'customer-404',productId,'1','g');
     const cancelled=await orders.submit(owner,'customer-404','Customer Four','submit-404');
     await orders.cancelCustomer(owner,cancelled.id,'customer-404','cancel-404');
