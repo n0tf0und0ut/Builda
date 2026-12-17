@@ -136,6 +136,28 @@ export class OrderService {
       return this.cart(ownerId,customerId);
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
+  async decrease(ownerId,customerId,productId,updateKey=randomUUID()) {
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await this.#lockedState(ownerId,client);
+      const prior=await client.query('SELECT 1 FROM builda_cart_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
+      if(prior.rowCount){await client.query('COMMIT');return this.cart(ownerId,customerId);}
+      const line=await client.query('SELECT quantity::text FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3 FOR UPDATE',[String(ownerId),String(customerId),productId]);
+      if(line.rowCount) {
+        if(BigInt(line.rows[0].quantity.split('.')[0])<=1n && !line.rows[0].quantity.includes('.')) {
+          await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
+        } else {
+          const next=(Number(line.rows[0].quantity)-1);
+          if(next<=0) await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
+          else await client.query('UPDATE builda_cart_lines SET quantity=$4 WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId,String(next)]);
+        }
+      }
+      await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'decrease']);
+      await client.query('COMMIT');
+      return this.cart(ownerId,customerId);
+    } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
+  }
   async remove(ownerId,customerId,productId,updateKey=randomUUID()) {
     const client=await this.pool.connect();
     try {
