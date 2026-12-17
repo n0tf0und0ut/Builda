@@ -19,6 +19,8 @@ test('retail selling units convert exactly to the gram-based inventory ledger', 
   assert.equal(quantityInGrams('0.5', 'quarter'), '3500000000');
   assert.equal(quantityInGrams('0.000001', 'eighth'), '3500');
   assert.equal(weight('0.0000035', 'g'), 3500);
+  assert.equal(weight('1', 'oz'), 28_349_523_125, 'historical physical-ounce conversion must remain unchanged');
+  assert.equal(quantityInGrams('1', 'oz'), 28_000_000_000, 'new retail ounce remains exactly 28g');
   assert.deepEqual(Object.keys(RETAIL_UNITS), Object.keys(expected));
   assert.throws(() => quantityInGrams('0', 'g'), /outside the supported range/);
   assert.throws(() => quantityInGrams('1', 'case'), /Choose g/);
@@ -173,4 +175,14 @@ test('automatic sale snapshots are replay-verified against the product price in 
     pricingSnapshot: { ...pricingSnapshot, totalCents: 30000 },
   }, 6);
   assert.throws(() => replay([...base, tampered], date), /snapshot does not match/);
+});
+
+test('projected revenue dynamically applies configured package discounts', () => {
+  const product = {
+    weight: 112_000_000_000,
+    pricing: { unitPrices: { oz: '180.00' }, quantityDiscounts: [{ unit: 'oz', minQuantity: 2, percent: 10 }] },
+  };
+  assert.deepEqual(projectedRevenueByUnit(product).map((row) => [row.capacity, row.revenue]), [[4, '648.00']]);
+  product.pricing = { unitPrices: { oz: '200.00' }, quantityDiscounts: [] };
+  assert.deepEqual(projectedRevenueByUnit(product).map((row) => [row.capacity, row.revenue]), [[4, '800.00']]);
 });
