@@ -116,7 +116,7 @@ No automatic market-based repricing or promotional schedule is introduced in thi
 
 Inventory views show:
 - Product category and configured attributes.
-- Amount on hand in grams.
+- Amount on hand in grams, plus equivalent package counts for every supported unit. These package counts are alternative ways to divide the same stock, not separate inventory balances.
 - Existing weighted-average carrying cost.
 - Revenue capacity for each configured selling unit with a price.
 
