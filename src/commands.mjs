@@ -13,7 +13,7 @@ const moneyCents = (value) => {
 const formatCents = (value) => Math.floor(value / 100) + '.' + String(value % 100).padStart(2, '0');
 const qty = (value) => /^\d{1,6}(\.\d{1,6})?$/.test(value);
 const dollars = (cents) => '$' + (cents / 100).toFixed(2);
-const grams = (nanograms) => (nanograms / 1e9).toFixed(2) + ' g';
+const grams = (nanograms) => gramsStringFromNanograms(nanograms) + ' g';
 const safe = (x) => String(x ?? '').replace(/[<>&]/g, '');
 const customerKey = (x) => String(x ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 const findCustomer = (state, value) => state.customers.find((x) => customerKey(x.name) === customerKey(value));
