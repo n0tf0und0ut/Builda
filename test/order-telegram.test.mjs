@@ -142,3 +142,23 @@ test('product details return to the exact catalog page the customer came from', 
   assert.equal(buttons[0][0].callback_data, 'cadd:product-31:g');
   assert.equal(buttons[1][0].callback_data, 'cshop:c:category-01:2:2');
 });
+
+test('customer cart displays quantity discounts and the correctly quoted total', async () => {
+  const h = harness([{
+    id: 'product-flower',
+    name: 'Flower',
+    categoryId: 'category-01',
+    category: 'Flower',
+    unit: 'g',
+    price: '10.00',
+    pricing: {
+      unitPrices: { g: '10.00' },
+      quantityDiscounts: [{ unit: 'g', minQuantity: 2, percent: 10 }],
+    },
+  }], 'ccart');
+  h.orders.cart = async () => [{ product_id: 'product-flower', quantity: '2', unit: 'g' }];
+  await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
+  assert.match(h.sent[0][1], /Flower — 2 g — \$18\.00 \(10% quantity discount\)/);
+  assert.match(h.sent[0][1], /Estimated total: \$18\.00/);
+  assert.match(h.sent[0][1], /revalidated at checkout/);
+});
