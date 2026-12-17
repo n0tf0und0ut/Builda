@@ -227,6 +227,12 @@ export function replenishmentAssessment(state, today = new Date().toISOString().
     const latestBatch = (state.batches ?? []).filter((batch) => batch.productId === product.id && batch.supplier).sort((a,b)=>b.seq-a.seq)[0];
     const supplier = latestBatch ? (state.suppliers ?? []).find((item) => item.name === latestBatch.supplier) : null;
     const minimumOrder = supplier?.minimumOrderQuantity != null ? `${supplier.minimumOrderQuantity} ${supplier.minimumOrderUnit}` : null;
+    const stockAccumulating = recentSold > 0 && product.weight > recentSold;
+    const recommendation = recentDailyGrams <= 0 ? 'DO NOT REORDER: no recent demand is recorded' :
+      stockAccumulating ? 'DO NOT REORDER: current on-hand stock exceeds the last 60 days of recorded sales' :
+      supplier?.leadTimeDays != null && estimatedDaysOfStock > supplier.leadTimeDays
+        ? 'HOLD REORDER: recorded stock coverage exceeds the known supplier lead time'
+        : 'REVIEW REORDER: recorded stock coverage is at or below known demand needs; verify incoming stock, MOQ, lead time, and cash';
     return {
       product: product.name, unit: product.inventoryUnit ?? 'g', currentStock: round(stockGrams, 3), currentStockGrams: (product.inventoryUnit ?? 'g') === 'unit' ? null : round(stockGrams, 3),
       recordedLifetimeSales: round(grams(lifetimeSold), 3), recordedLifetimeSalesGrams: (product.inventoryUnit ?? 'g') === 'unit' ? null : round(grams(lifetimeSold), 3),
@@ -234,11 +240,10 @@ export function replenishmentAssessment(state, today = new Date().toISOString().
       recentDailySales: recentSold > 0 ? round(recentDailyGrams, 3) : null,
       recentDailySalesGrams: (product.inventoryUnit ?? 'g') === 'unit' ? null : (recentSold > 0 ? round(recentDailyGrams, 3) : null),
       estimatedDaysOfStock,
-      recommendation: recentDailyGrams <= 0 ? 'DO NOT REORDER: no recent demand is recorded' :
-        'PLAN REORDER USING RECORDED SALES AND STOCK; VERIFY DELIVERY TIMING IF POSSIBLE',
+      recommendation, stockAccumulating,
       supplier: supplier?.name ?? latestBatch?.supplier ?? null, leadTimeDays: supplier?.leadTimeDays ?? null, minimumOrder,
       missingInputs: [...(supplier?.leadTimeDays == null ? ['supplier-specific lead time'] : []), ...(supplier?.minimumOrderQuantity == null ? ['supplier-specific minimum order quantity (MOQ)'] : []), 'confirmed incoming quantity', 'owner-approved cash allocation'],
-      reason: `The 60-day sales pace is descriptive, not a demand forecast. Supplier lead time and MOQ are applied only when recorded for the latest known supplier. Missing terms remain unknown; no universal supplier term is assumed. A purchase quantity remains withheld until incoming stock and available cash are confirmed.`,
+      reason: `The 60-day sales pace is descriptive, not a demand forecast. ${stockAccumulating ? 'Current on-hand stock exceeds all recorded sales in the last 60 days, so replenishment is withheld unless the owner records a specific supply or demand reason. ' : ''}${supplier?.leadTimeDays != null ? 'Current stock coverage is compared with the recorded supplier lead time. ' : ''}Supplier lead time and MOQ are applied only when recorded for the latest known supplier. Missing terms remain unknown; no universal supplier term is assumed. A purchase quantity remains withheld until incoming stock and available cash are confirmed.`,
       confidence: recentSold > 0 ? (supplier?.leadTimeDays != null && supplier?.minimumOrderQuantity != null ? 'moderate: recorded demand and supplier terms' : 'low to moderate: supplier terms incomplete') : 'low: no recent sales signal',
       automaticAction: false,
     };
