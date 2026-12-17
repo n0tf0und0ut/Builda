@@ -796,11 +796,11 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
     }
     case 'simulate': {
       if (!raw.trim()) return {
-        text: 'CASH SCENARIO INPUT\\nUse: /simulate months | monthly surplus | debt repayment | reinvestment | reserve allocation | personal draw | monthly cash shock | one-time cash shock\\nAll money values are USD. The scenario is read-only and does not post transactions.',
+        text: 'CASH SCENARIO INPUT\nUse: /simulate months | monthly surplus | debt repayment | reinvestment | reserve allocation | personal draw | monthly cash shock | one-time cash shock\nAll money values are USD. The scenario is read-only and does not post transactions.',
         keyboard: mainMenu,
       };
       const values = parse(raw);
-      if (values.length !== 8 || !/^\\d+$/.test(values[0]))
+      if (values.length !== 8 || !/^\d+$/.test(values[0]))
         throw new BuildaError('Syntax: /simulate months | monthly surplus | repayment | reinvestment | reserves | personal income | monthly shock | one-time shock');
       const { state } = await stateResult();
       const result = simulate(state, {
@@ -828,7 +828,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
         'Cash committed: ' + dollars(result.alternatives.cashCommitted),
         'Personal cash after draw: ' + dollars(result.alternatives.personalCashAfterDraw),
         result.note,
-      ].join('\\n'), keyboard: mainMenu };
+      ].join('\n'), keyboard: mainMenu };
     }
     case 'rewardreview': {
       const { state } = await stateResult();
