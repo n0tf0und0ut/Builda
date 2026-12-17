@@ -74,6 +74,11 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       store.append(owner, { kind: 'product', date: '2026-12-16', name: 'Uncategorized new product' }, { requestKey: 'uncategorized-product' }),
       /require a category and immutable product ID/,
     );
+    await assert.rejects(
+      store.append(owner, { kind: 'categoryCreate', date: '2026-12-16', categoryId: randomUUID(), name: 'Bad|Category', fields: [] }, { requestKey: 'invalid-category-name' }),
+      /cannot contain pipes or line breaks/,
+    );
+
 
     await assert.rejects(
       store.append(owner, { kind: 'rewardValueApproved', date: dayAt(Date.now()), amount: '5.00', note: 'Bypass attempt' }, { requestKey: 'unqualified-reward-value' }),
