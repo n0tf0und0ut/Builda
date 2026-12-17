@@ -29,7 +29,7 @@ export function quantityInGrams(quantity, unit) {
   const exactNanograms = numerator * BigInt(factorNanograms);
   if (exactNanograms % denominator !== 0n) throw new Error('That quantity cannot be represented exactly in the inventory unit.');
   const nanograms = exactNanograms / denominator;
-  if (nanograms <= 0n || nanograms > 9_000_000_000_000_000n) throw new Error('Quantity is outside the supported range.');
+  if (nanograms <= 0n || nanograms > 999_999_000_000_000n) throw new Error('Quantity is outside the supported range.');
   return nanograms.toString();
 }
 export function gramsStringFromNanograms(nanograms) {
