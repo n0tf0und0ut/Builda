@@ -11,7 +11,7 @@ const moneyCents = (value) => {
   return Number(whole) * 100 + Number((fraction + '00').slice(0, 2));
 };
 const formatCents = (value) => Math.floor(value / 100) + '.' + String(value % 100).padStart(2, '0');
-const qty = (value) => /^\d{1,6}(\.\d{1,6})?$/.test(value);
+const qty = (value) => /^\d{1,6}(\.\d{1,9})?$/.test(value);
 const dollars = (cents) => '$' + (cents / 100).toFixed(2);
 const grams = (nanograms) => gramsStringFromNanograms(nanograms) + ' g';
 const safe = (x) => String(x ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ');
