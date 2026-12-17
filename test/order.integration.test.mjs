@@ -125,6 +125,20 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal((await orders.detail(owner,expiring.id)).order.status,'expired');
     const expiredReservation=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[expiring.id]);
     assert.equal(expiredReservation.rows[0].status,'released');
+
+    await orders.add(owner,'archived-category-customer',productId,'1','g');
+    await store.append(owner,{kind:'categoryArchive',date,categoryId},{requestKey:'archive-category'});
+    await assert.rejects(
+      orders.submit(owner,'archived-category-customer','Archived Category Customer','submit-archived-category'),
+      /no longer published/,
+    );
+    await store.append(owner,{kind:'categoryRestore',date,categoryId},{requestKey:'restore-category'});
+    await orders.add(owner,'archived-product-customer',product3Id,'1','eighth');
+    await store.append(owner,{kind:'productArchive',date,product:'Concurrent Test'},{requestKey:'archive-product'});
+    await assert.rejects(
+      orders.submit(owner,'archived-product-customer','Archived Product Customer','submit-archived-product'),
+      /no longer published/,
+    );
   } finally {
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});
