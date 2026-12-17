@@ -18,7 +18,7 @@ There are no subcategories in this design. If a different category needs differe
 
 - Category names are owner-customizable and unique after Unicode/case/whitespace normalization.
 - Every newly created product must belong to one active category.
-- Each category can define up to 12 unique fields; configured required fields must be supplied when creating or reclassifying a product.
+- Each category can define up to 12 unique fields; configured required fields must be supplied when creating or reclassifying a product. Add a trailing `?` to a field name to make it optional (for example `Brand, Strain, Flavor?`).
 - Category fields are customizable. Existing product values are retained when the field list changes; new products must satisfy the current required fields.
 - Category IDs are stable. Renaming a category does not detach products.
 - Archiving a category does not delete it or alter product assignments. Archived categories cannot receive new products until restored.
