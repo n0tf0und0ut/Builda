@@ -132,9 +132,34 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'categoryaddhelp':
       return { text: 'ADD A CATEGORY\nSend: /categoryadd Category name | Field 1, Field 2\nExample: /categoryadd Flower | Brand, Strain\nAdd ? after a field name to make it optional.',
         keyboard: { inline_keyboard: [[{ text: 'Back to catalog', callback_data: 'catalog' }]] } };
-    case 'productaddhelp':
-      return { text: 'ADD A PRODUCT\nSend: /product Product name | Category | Field=Value | Field=Value\nExample: /product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream\nEvery new product needs one active category and all required category fields.',
-        keyboard: { inline_keyboard: [[{ text: 'Back to catalog', callback_data: 'catalog' }]] } };
+    case 'productaddhelp': {
+      const { state } = await stateResult();
+      const categories = state.categories.filter((category) => !category.archived);
+      if (!categories.length) return { text: 'CREATE A CATEGORY FIRST\nUse /categoryadd Category | Field 1, Field 2. Add ? after a field to make it optional.',
+        keyboard: { inline_keyboard: [[{ text: 'Add category', callback_data: 'categoryaddhelp' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
+      return { text: 'ADD A PRODUCT\nChoose its category first. Builda will show the exact fields required for that category.',
+        keyboard: { inline_keyboard: [
+          ...categories.slice(0, 20).map((category) => [{ text: category.name.slice(0, 45),
+            callback_data: 'productcategory ' + category.id }]),
+          [{ text: 'Back to catalog', callback_data: 'catalog' }],
+        ] } };
+    }
+    case 'productcategory': {
+      requireFields(1, '/productcategory Category-ID');
+      const { state } = await stateResult();
+      const category = state.categories.find((item) => item.id === values[0] && !item.archived);
+      if (!category) throw new BuildaError('Active category not found.');
+      const required = category.fields.filter((field) => field.required);
+      const optional = category.fields.filter((field) => !field.required);
+      const example = '/product Product name | ' + category.name +
+        required.map((field) => ' | ' + field.name + '=value').join('') +
+        optional.map((field) => ' | ' + field.name + '=value').join('');
+      return { text: 'NEW PRODUCT — ' + safe(category.name) + '\nRequired fields: ' +
+        (required.map((field) => field.name).join(', ') || 'None') +
+        '\nOptional fields: ' + (optional.map((field) => field.name).join(', ') || 'None') +
+        '\nSend a command in this format:\n' + example,
+        keyboard: { inline_keyboard: [[{ text: 'Back to categories', callback_data: 'categories' }, { text: 'Back to catalog', callback_data: 'catalog' }]] } };
+    }
     case 'categoryadd': {
       requireFields(1, '/categoryadd Category name | Field 1, Field 2 (optional)');
       const { state } = await stateResult();
@@ -327,6 +352,18 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (!archive && product.active !== false) throw new BuildaError('Product is already active.');
       return append({ kind: archive ? 'productArchive' : 'productRestore', date: today, product: product.name });
     }
+    case 'pricehelp':
+    case 'discounthelp': {
+      requireFields(1, '/' + command + ' Product-ID');
+      const { state } = await stateResult();
+      const product = state.products.find((item) => item.id === values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      const isPrice = command === 'pricehelp';
+      return { text: (isPrice ? 'SET A UNIT PRICE\n' : 'SET A QUANTITY DISCOUNT\n') +
+        (isPrice ? '/price ' + safe(product.name) + ' | unit | amount\nUnits: g, eighth, quarter, half, oz, qp, hp, p. Use off to disable a unit.' :
+          '/discount ' + safe(product.name) + ' | package unit | minimum quantity | percent\nDiscounts apply to one package unit and do not stack.'),
+        keyboard: { inline_keyboard: [[{ text: 'Back to pricing', callback_data: 'productpricing ' + product.id }]] } };
+    }
     case 'price': {
       requireFields(3, '/price Product | unit | price (or off)');
       const unit = values[1].toLowerCase();
@@ -375,7 +412,10 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         '\nQuantity discounts: ' + (discounts.join(' · ') || 'None') +
         '\nProjected sell-through (one package size at a time):\n' + (projections.join('\n') || 'Not established — configure prices and record stock.') +
         '\nProjected figures are alternatives, not additive.',
-        keyboard: { inline_keyboard: [[{ text: 'Back to product', callback_data: 'productview ' + product.id }, { text: 'All products', callback_data: 'products' }]] } };
+        keyboard: { inline_keyboard: [
+          [{ text: 'Set price', callback_data: 'pricehelp ' + product.id }, { text: 'Set discount', callback_data: 'discounthelp ' + product.id }],
+          [{ text: 'Back to product', callback_data: 'productview ' + product.id }, { text: 'All products', callback_data: 'products' }],
+        ] } };
     }
 
     case 'newcustomer':
