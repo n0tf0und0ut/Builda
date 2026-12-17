@@ -91,6 +91,8 @@ export async function runBot({ api, store, orders, ownerId, signal }) {
   await api.setCommands(ownerId);
   let offset = 0;
   while (!signal?.aborted) {
+    await orders.expire(ownerId).catch(() => []);
+    await orders.deliverNotifications(api, ownerId).catch(() => {});
     let updates;
     try {
       updates = await api.getUpdates(offset, 25);
@@ -98,8 +100,6 @@ export async function runBot({ api, store, orders, ownerId, signal }) {
       await waitForRetry(3000, signal);
       continue;
     }
-    await orders.expire(ownerId).catch(() => []);
-    await orders.deliverNotifications(api, ownerId).catch(() => {});
     for (const update of updates) {
       if (signal?.aborted) break;
       offset = Math.max(offset, update.update_id + 1);
