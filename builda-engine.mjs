@@ -505,8 +505,6 @@ export function applyRow(books, { event: e, id, seq }, today) {
         q = weight(e.quantity, e.unit),
         c = money(e.amount, true);
       check(p.active !== false, 'Restore this product before adding stock.');
-      const category = p.categoryId ? books.categories.get(p.categoryId) : null;
-      check(!category?.archived, 'Restore this product category before adding stock.');
       p.weight = add(p.weight, q);
       p.cost = add(p.cost, c);
       p.bought = add(p.bought, q);
