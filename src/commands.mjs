@@ -283,6 +283,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'categoryfields': {
       requireFields(2, '/categoryfields Category | Field 1, Field 2');
       const { state } = await stateResult();
+      if (values.length !== 2) throw new BuildaError('Category fields cannot contain pipes or line breaks.');
       const category = findCategory(state, values[0]);
       if (!category) throw new BuildaError('Category not found.');
       const fields = values[1].toLowerCase() === 'none' ? [] : parseCategoryFields(values[1].split(','));
