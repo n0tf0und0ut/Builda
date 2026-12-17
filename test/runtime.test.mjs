@@ -134,7 +134,16 @@ test('owner help is button-driven and exposes no slash-command instructions', as
   assert.match(home.text, /^BUILDA/);
   assert.ok(home.text.length < 200);
   const callbacks = home.keyboard.inline_keyboard.flat().map((button) => button.callback_data);
-  assert.deepEqual(callbacks, ['helpcatalog', 'helpinventory', 'helporders', 'helpfinance', 'helpsystem', 'menu']);
+  assert.deepEqual(callbacks, [
+    'report', 'stock', 'recommend', 'replenish', 'customers', 'orders', 'history',
+    'helpcatalog', 'helpinventory', 'helporders', 'helpfinance', 'helpsystem', 'menu',
+  ]);
+  assert.ok(home.keyboard.inline_keyboard.flat().every((button) =>
+    button.text && button.callback_data && !button.text.startsWith('/')),
+  'Help home must expose actions as buttons, never slash-command text');
+  for (const callback of ['report', 'stock', 'recommend', 'replenish', 'customers', 'history']) {
+    assert.doesNotReject(() => executeText('/' + callback, ctx), callback + ' must resolve to a command handler');
+  }
 
   const expected = {
     helpcatalog: ['catalog', 'categories', 'products'],
