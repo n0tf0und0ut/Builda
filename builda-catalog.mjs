@@ -1,14 +1,14 @@
 // Builda product catalog primitives. The ledger stores all stock in nanograms;
 // retail package sizes are normalized to grams before they reach accounting.
 export const RETAIL_UNITS = Object.freeze({
-  g: 1,
-  eighth: 3.5,
-  quarter: 7,
-  half: 14,
-  oz: 28,
-  qp: 112,
-  hp: 224,
-  p: 448,
+  g: 1_000_000_000,
+  eighth: 3_500_000_000,
+  quarter: 7_000_000_000,
+  half: 14_000_000_000,
+  oz: 28_000_000_000,
+  qp: 112_000_000_000,
+  hp: 224_000_000_000,
+  p: 448_000_000_000,
 });
 export const RETAIL_UNIT_LABELS = Object.freeze({
   g: 'gram', eighth: 'eighth', quarter: 'quarter', half: 'half',
@@ -22,11 +22,12 @@ const decimal = (value, maxPlaces = 6) => {
   return { numerator: BigInt(whole + fraction), denominator: 10n ** BigInt(fraction.length) };
 };
 export function quantityInGrams(quantity, unit) {
-  const factor = RETAIL_UNITS[String(unit ?? '').toLowerCase()];
-  if (!factor) throw new Error('Choose g, eighth, quarter, half, oz, qp, hp or p.');
+  const factorNanograms = RETAIL_UNITS[String(unit ?? '').toLowerCase()];
+  if (!factorNanograms) throw new Error('Choose g, eighth, quarter, half, oz, qp, hp or p.');
   const { numerator, denominator } = decimal(quantity);
-  const scaledFactor = BigInt(Math.round(factor * 1_000_000));
-  const nanograms = numerator * scaledFactor * 1_000n / denominator;
+  const exactNanograms = numerator * BigInt(factorNanograms);
+  if (exactNanograms % denominator !== 0n) throw new Error('That quantity cannot be represented exactly in the inventory unit.');
+  const nanograms = exactNanograms / denominator;
   if (nanograms <= 0n || nanograms > 9_000_000_000_000_000n) throw new Error('Quantity is outside the supported range.');
   return nanograms.toString();
 }
@@ -95,30 +96,36 @@ export function validatePricing(pricing = {}) {
 export function quotePrice(pricing, unit, quantity) {
   const config = validatePricing(pricing);
   if (!(unit in RETAIL_UNITS)) throw new Error('Unsupported selling unit.');
-  const count = Number(quantity);
-  if (!Number.isFinite(count) || count <= 0 || count > 10000) throw new Error('Enter a valid sale quantity.');
+  const { numerator, denominator } = decimal(quantity);
+  if (numerator <= 0n || numerator > 10000n * denominator) throw new Error('Enter a valid sale quantity.');
+  const count = Number(numerator) / Number(denominator);
   const unitPrice = config.unitPrices[unit];
   if (unitPrice == null) throw new Error('No price is configured for ' + unit + '.');
-  const grossCents = cents(unitPrice) * count;
+  const grossCentsBig = (BigInt(cents(unitPrice)) * numerator * 2n + denominator) / (2n * denominator);
   const applicable = config.quantityDiscounts
     .filter((rule) => rule.unit === unit && count >= rule.minQuantity)
     .sort((a, b) => b.percent - a.percent)[0];
-  const discountCents = applicable ? Math.round(grossCents * applicable.percent / 100) : 0;
+  const discountBasisPoints = BigInt(Math.round((applicable?.percent ?? 0) * 100));
+  const discountCentsBig = (grossCentsBig * discountBasisPoints + 5000n) / 10000n;
+  const totalCentsBig = grossCentsBig - discountCentsBig;
+  const grossCents = Number(grossCentsBig);
+  const discountCents = Number(discountCentsBig);
+  const totalCents = Number(totalCentsBig);
   return {
-    unit, quantity: count, unitPrice, grossCents: Math.round(grossCents),
-    discountCents, totalCents: Math.max(0, Math.round(grossCents) - discountCents),
+    unit, quantity: count, unitPrice, grossCents,
+    discountCents, totalCents,
     discountPercent: applicable?.percent ?? 0,
-    total: (Math.max(0, Math.round(grossCents) - discountCents) / 100).toFixed(2),
+    total: (totalCents / 100).toFixed(2),
   };
 }
 export function projectedRevenueByUnit(product) {
   const rows = [];
-  for (const [unit, price] of Object.entries(product.pricing?.unitPrices ?? {})) {
-    const gramsPerUnit = RETAIL_UNITS[unit];
-    const availableGrams = Number(product.weight) / 1e9;
-    const capacity = Math.floor((availableGrams + 1e-9) / gramsPerUnit);
-    if (capacity < 1) continue;
-    const quote = quotePrice(product.pricing, unit, capacity);
+  const availableNanograms = BigInt(product.weight ?? 0);
+  for (const [unit] of Object.entries(product.pricing?.unitPrices ?? {})) {
+    const capacityBig = availableNanograms / BigInt(RETAIL_UNITS[unit]);
+    if (capacityBig < 1n) continue;
+    const capacity = Number(capacityBig);
+    const quote = quotePrice(product.pricing, unit, capacityBig.toString());
     rows.push({ unit, capacity, revenueCents: quote.totalCents, revenue: quote.total });
   }
   return rows;
