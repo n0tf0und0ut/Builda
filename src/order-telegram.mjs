@@ -16,7 +16,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         const [,productId,unit]=data.split(':');
         const catalog=await orders.catalog(ownerId), item=catalog.find(x=>x.id===productId&&x.unit===unit);
         if(!item) throw new BuildaError('This product or price is no longer available.');
-        await orders.add(ownerId,customerId,productId,'1',unit);
+        await orders.add(ownerId,customerId,productId,'1',unit,String(update.update_id));
         await api.answerCallback(callback.id,'Added to cart.');
         await api.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'. Use /cart to review.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
       } else if(data==='cshop'){
@@ -31,7 +31,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         await api.sendMessage(chat.id,'Order '+result.id+' submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for 30 minutes while the business reviews the order. Use /myorders to check status.');
         await api.sendMessage(ownerId,'NEW CUSTOMER ORDER\n'+result.id+'\nCustomer: '+clean(name)+'\nTotal: '+dollars(result.totalCents??0),kb([[{text:'Review order',callback_data:'o:'+result.id}]]));
       } else if(data.startsWith('cremove:')){
-        await orders.remove(ownerId,customerId,data.slice(8));
+        await orders.remove(ownerId,customerId,data.slice(8),String(update.update_id));
         await api.answerCallback(callback.id,'Removed.');
         await showCart(api,chat.id,orders,ownerId,customerId);
       } else {
