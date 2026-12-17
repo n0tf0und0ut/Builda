@@ -1,5 +1,28 @@
-import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+const INITIAL_SCHEMA = `
+CREATE TABLE IF NOT EXISTS builda_ledger_heads (
+  owner_id TEXT PRIMARY KEY,
+  revision BIGINT NOT NULL DEFAULT 0 CHECK (revision >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS builda_events (
+  owner_id TEXT NOT NULL,
+  seq BIGINT NOT NULL CHECK (seq > 0),
+  id UUID NOT NULL,
+  created BIGINT NOT NULL,
+  request_key TEXT,
+  event TEXT NOT NULL,
+  PRIMARY KEY (owner_id, seq),
+  UNIQUE (owner_id, id),
+  UNIQUE (owner_id, request_key),
+  FOREIGN KEY (owner_id) REFERENCES builda_ledger_heads(owner_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS builda_events_owner_date ON builda_events(owner_id, seq DESC);
+CREATE TABLE IF NOT EXISTS builda_schema_migrations (
+  version INTEGER PRIMARY KEY,
+  applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO builda_schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
+`;
 import { ledgerKey, seal, unseal } from '../../builda-crypto.mjs';
 import { replay, dayAt, BuildaError, correctionEdits } from '../../builda-engine.mjs';
 import { rewardReview } from '../../builda-loyalty.mjs';
@@ -52,8 +75,7 @@ export class PostgresStore {
   }
 
   async migrate() {
-    const sql = await readFile(new URL('../../migrations/001_initial.sql', import.meta.url), 'utf8');
-    await this.pool.query(sql);
+    await this.pool.query(INITIAL_SCHEMA);
   }
 
   async events(ownerId, client = this.pool) {
@@ -79,7 +101,7 @@ export class PostgresStore {
     return { version: revision, state, rows };
   }
 
-  async append(ownerId, event, { requestKey = randomUUID(), id = randomUUID(), created = Date.now() } = {}) {
+  async append(ownerId, event, { requestKey = crypto.randomUUID(), id = crypto.randomUUID(), created = Date.now() } = {}) {
     const owner = String(ownerId);
     const client = await this.pool.connect();
     try {
