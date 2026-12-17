@@ -39,7 +39,9 @@ export function gramsStringFromNanograms(nanograms) {
 export function parseCategoryFields(input) {
   const values = Array.isArray(input) ? input : String(input ?? '').split(',');
   const fields = values.map((value) => {
-    const field = typeof value === 'string' ? { name: value, required: true } : value;
+    const rawName = typeof value === 'string' ? value.trim() : String(value?.name ?? '');
+    const optionalField = typeof value === 'string' && rawName.endsWith('?');
+    const field = typeof value === 'string' ? { name: optionalField ? rawName.slice(0, -1) : rawName, required: !optionalField } : value;
     const name = String(field?.name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     if (!name || name.length > 40) throw new Error('Category fields must have names between 1 and 40 characters.');
     return { name, required: field.required !== false };
