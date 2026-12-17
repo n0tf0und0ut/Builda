@@ -5,6 +5,7 @@ Builda's Cloudflare runtime uses Telegram webhooks and keeps the existing Postgr
 ## Architecture
 
 - Cloudflare Worker receives Telegram updates at `POST /telegram`.
+- A Cloudflare Cron Trigger runs every minute to expire pending orders and notify the customer and owner; the database lock makes overlapping expiry checks safe.
 - Telegram's `X-Telegram-Bot-Api-Secret-Token` header authenticates webhook requests.
 - The Worker reuses the existing `handleUpdate`, command handlers, ledger reducer, encryption and PostgreSQL store.
 - Cloudflare Hyperdrive connects the Worker to Neon PostgreSQL.
