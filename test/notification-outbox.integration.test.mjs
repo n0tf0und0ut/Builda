@@ -38,6 +38,9 @@ test('durable notification outbox survives retries, deduplicates expiry, and ser
   const orderId=randomUUID();
   try {
     await store.migrate();
+    await store.migrate();
+    const ledgerVersions=await pool.query('SELECT version FROM builda_schema_migrations ORDER BY version');
+    assert.deepEqual(ledgerVersions.rows.map(row=>Number(row.version)),[1]);
     await orders.migrate();
     await pool.query(`ALTER TABLE builda_notification_outbox
       DROP CONSTRAINT builda_notification_outbox_status_check;
