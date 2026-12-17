@@ -33,3 +33,15 @@ export class WorkerPostgresStore extends PostgresStore {
     await this.pool.query(INITIAL_SCHEMA);
   }
 }
+
+export async function createWorkerPool(connectionString) {
+  const { Pool } = await import('pg');
+  // Hyperdrive owns the cross-request connection pool. Keep this Worker-local
+  // pool to one short-lived connection and close it after each webhook update.
+  return new Pool({
+    connectionString,
+    max: 1,
+    idleTimeoutMillis: 0,
+    connectionTimeoutMillis: 10000,
+  });
+}
