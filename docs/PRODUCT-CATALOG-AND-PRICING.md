@@ -190,3 +190,7 @@ Nested category trees, multiple warehouses, SKU/variant matrices, barcode scanni
 Use `/productunit Product | unit` before recording stock when a product is counted by item rather than weighed. Use `/productunit Product | g` for weight inventory. The dimension is immutable after the first stock movement or sale. Count quantities must be whole numbers; weight products continue to use g, eighth, quarter, half, oz, qp, hp or p. Count-based products can be priced per `unit` and ordered through the same Telegram cart and reservation workflow.
 
 Each opening-stock and purchase record creates an auditable lot with received date, supplier, original acquisition cost and remaining quantity/cost. Sales and stock losses deplete lots FIFO for aging and provenance. This does not change Builda's weighted-average COGS or inventory valuation.
+
+## Countable inventory and ordering scope
+
+Use `/productunit Product | unit` before recording stock when a product is counted by item rather than weighed. Use `/productunit Product | g` for weight inventory. The dimension is immutable after the first stock movement or sale. Count quantities must be whole numbers; weight products continue to use g, eighth, quarter, half, oz, qp, hp or p. Count-based products can be priced per `unit` and ordered through the same Telegram cart and reservation workflow. Customer checkout is included in [Customer Order Workflow](CUSTOMER-ORDER-WORKFLOW.md); it is no longer out of scope.
