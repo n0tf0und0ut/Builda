@@ -79,3 +79,16 @@ test('category archive does not erase products and archived categories cannot re
   await assert.rejects(executeText('/product New Product | Flower | Brand=Brand A | Strain=New', ctx), /Restore this category/);
   assert.equal(calls.length, 0);
 });
+
+test('opening stock and purchases normalize retail package sizes to grams', async () => {
+  const calls = [];
+  const ctx = context({ categories: [category], products: [product] }, calls);
+  await executeText('/opening Blue Dream | 1 | qp | 100.00', ctx);
+  await executeText('/purchase Blue Dream | 2 | eighth | 30.00 | 30.00 | Cash | Supplier', ctx);
+  assert.equal(calls[0].event.quantity, '112');
+  assert.equal(calls[0].event.unit, 'g');
+  assert.equal(calls[0].event.enteredUnit, 'qp');
+  assert.equal(calls[1].event.quantity, '7');
+  assert.equal(calls[1].event.unit, 'g');
+  assert.equal(calls[1].event.enteredUnit, 'eighth');
+});
