@@ -1,0 +1,132 @@
+import { BuildaError } from '../builda-engine.mjs';
+
+const dollars = (c) => '$' + (Number(c) / 100).toFixed(2);
+const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,100);
+const kb = (rows) => ({inline_keyboard:rows});
+
+export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
+  const message=update.message, callback=update.callback_query;
+  const actor=message?.from??callback?.from, chat=message?.chat??callback?.message?.chat;
+  if(!actor||!chat||chat.type!=='private'||String(chat.id)!==String(actor.id)||String(actor.id)===String(ownerId)) return false;
+  const customerId=String(actor.id), name=[actor.first_name,actor.last_name].filter(Boolean).join(' ')||'Telegram customer';
+  try {
+    if(callback){
+      const data=String(callback.data??'');
+      if(data.startsWith('cadd:')){
+        const [,productId,unit]=data.split(':');
+        const catalog=await orders.catalog(ownerId), item=catalog.find(x=>x.id===productId&&x.unit===unit);
+        if(!item) throw new BuildaError('This product or price is no longer available.');
+        await orders.add(ownerId,customerId,productId,'1',unit);
+        await api.answerCallback(callback.id,'Added to cart.');
+        await api.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'. Use /cart to review.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
+      } else if(data==='cshop'){
+        await api.answerCallback(callback.id);
+        await showShop(api,chat.id,orders,ownerId);
+      } else if(data==='ccart'){
+        await api.answerCallback(callback.id);
+        await showCart(api,chat.id,orders,ownerId,customerId);
+      } else if(data==='ccheckout'){
+        const result=await orders.submit(ownerId,customerId,name,String(update.update_id));
+        await api.answerCallback(callback.id,result.duplicate?'Already submitted.':'Order submitted.');
+        await api.sendMessage(chat.id,'Order '+result.id+' submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for 30 minutes while the business reviews the order. Use /myorders to check status.');
+        await api.sendMessage(ownerId,'NEW CUSTOMER ORDER\n'+result.id+'\nCustomer: '+clean(name)+'\nTotal: '+dollars(result.totalCents??0),kb([[{text:'Review order',callback_data:'o:'+result.id}]]));
+      } else if(data.startsWith('cremove:')){
+        await orders.remove(ownerId,customerId,data.slice(8));
+        await api.answerCallback(callback.id,'Removed.');
+        await showCart(api,chat.id,orders,ownerId,customerId);
+      } else {
+        await api.answerCallback(callback.id,'Unknown action.');
+      }
+      return true;
+    }
+    const text=String(message?.text??'').trim();
+    if(!text) return true;
+    const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
+    if(command==='/start'||command==='/shop'||command==='/menu'){
+      await api.sendMessage(chat.id,'Welcome. Browse the current catalog, add products to your cart, then submit your order for owner approval.',kb([[{text:'Browse products',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
+    } else if(command==='/cart') await showCart(api,chat.id,orders,ownerId,customerId);
+    else if(command==='/myorders'){
+      const rows=await orders.list(ownerId,customerId);
+      await api.sendMessage(chat.id,rows.length?('YOUR ORDERS\n'+rows.map(x=>x.id+' — '+x.status+' — '+dollars(x.total_cents)).join('\n')):'No orders yet.');
+    } else if(command==='/help'){
+      await api.sendMessage(chat.id,'/shop — browse products\n/cart — review your cart\n/myorders — check order status');
+    } else {
+      await api.sendMessage(chat.id,'Use /shop to browse, /cart to review your cart, or /myorders to check order status.');
+    }
+    return true;
+  } catch(error) {
+    if(callback) await api.answerCallback(callback.id,'Unable to complete.').catch(()=>{});
+    await api.sendMessage(chat.id,error instanceof Error?error.message:'Unable to process that request.').catch(()=>{});
+    return true;
+  }
+}
+
+async function showShop(api,chatId,orders,ownerId){
+  const items=await orders.catalog(ownerId);
+  const rows=items.slice(0,45).map(x=>[{text:(clean(x.name)+' · '+x.unit+' · $'+x.price).slice(0,60),callback_data:'cadd:'+x.id+':'+x.unit}]);
+  await api.sendMessage(chatId,items.length?'AVAILABLE PRODUCTS\nSelect an item to add one unit to your cart.\nAvailability is rechecked at checkout.':'No products are currently published for ordering.',kb([...rows,[{text:'View cart',callback_data:'ccart'}]]));
+}
+async function showCart(api,chatId,orders,ownerId,customerId){
+  const cart=await orders.cart(ownerId,customerId);
+  if(!cart.length){await api.sendMessage(chatId,'Your cart is empty.',kb([[{text:'Browse products',callback_data:'cshop'}]]));return;}
+  const catalog=await orders.catalog(ownerId);
+  const lines=cart.map(x=>{
+    const p=catalog.find(y=>y.id===x.product_id&&y.unit===x.unit);
+    return {x,p};
+  });
+  const text='YOUR CART\n'+lines.map(({x,p})=>clean(p?.name??'Unavailable product')+' — '+x.quantity+' '+x.unit+(p?' — $'+p.price+' each':' — unavailable')).join('\n')+'\n\nPrices and availability are revalidated when you submit.';
+  const rows=lines.map(({x,p})=>[{text:'Remove '+clean(p?.name??x.product_id).slice(0,35),callback_data:'cremove:'+x.product_id}]);
+  rows.push([{text:'Submit order',callback_data:'ccheckout'}],[{text:'Continue shopping',callback_data:'cshop'}]);
+  await api.sendMessage(chatId,text,kb(rows));
+}
+
+export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
+  const message=update.message,callback=update.callback_query;
+  if(callback){
+    const data=String(callback.data??'');
+    if(data==='orders'){
+      await api.answerCallback(callback.id);
+      await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
+    }
+    if(data.startsWith('o:')){
+      const id=data.slice(2),detail=await orders.detail(ownerId,id),o=detail.order;
+      const text='ORDER '+o.id+'\nCustomer: '+clean(o.customer_name)+'\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n'+detail.lines.map(x=>x.product_name+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
+      const rows=[];
+      if(o.status==='pending') rows.push([{text:'Accept',callback_data:'oa:'+id+':accepted'},{text:'Decline',callback_data:'oa:'+id+':declined'}]);
+      if(o.status==='accepted') rows.push([{text:'Start processing',callback_data:'oa:'+id+':processing'}]);
+      if(o.status==='processing') rows.push([{text:'Mark ready',callback_data:'oa:'+id+':ready'}]);
+      if(o.status==='ready') rows.push([{text:'Complete fulfillment',callback_data:'of:'+id}]);
+      rows.push([{text:'Back to orders',callback_data:'orders'}]);
+      await api.answerCallback(callback.id);
+      await api.sendMessage(callback.message.chat.id,text,kb(rows));return true;
+    }
+    if(data.startsWith('oa:')){
+      const [,id,next]=data.split(':');
+      const result=await orders.transition(ownerId,id,next,String(update.update_id));
+      await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+next);
+      const detail=await orders.detail(ownerId,id);
+      await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.');
+      await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
+    }
+    if(data.startsWith('of:')){
+      await api.answerCallback(callback.id,'Fulfillment must be settled through the existing sale workflow.');
+      await api.sendMessage(callback.message.chat.id,'To complete this order, record each line through the existing /sale command with full settlement. This order remains reserved until an atomic fulfillment workflow is installed.');
+      return true;
+    }
+  }
+  if(message?.text&&String(message.from?.id)===String(ownerId)){
+    const command=message.text.trim().split(/\s+/)[0].split('@')[0].toLowerCase();
+    if(command==='/orders'){
+      await orders.expire(ownerId);
+      await showOwnerOrders(api,message.chat.id,orders,ownerId);return true;
+    }
+  }
+  return false;
+}
+async function showOwnerOrders(api,chatId,orders,ownerId){
+  await orders.expire(ownerId);
+  const rows=await orders.list(ownerId);
+  const active=rows.filter(x=>['pending','accepted','processing','ready'].includes(x.status));
+  const buttons=active.slice(0,30).map(x=>[{text:x.customer_name+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
+  await api.sendMessage(chatId,active.length?'ORDER INBOX\n'+active.length+' active order(s). Select one to review.':'No active orders.',kb([...buttons,[{text:'Refresh',callback_data:'orders'}]]));
+}
