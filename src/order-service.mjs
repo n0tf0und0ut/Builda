@@ -39,7 +39,6 @@ export class OrderService {
         idempotency_key TEXT NOT NULL, sale_event_ids UUID[] NOT NULL DEFAULT '{}',
         UNIQUE(owner_id,customer_id,idempotency_key)
       );
-      ALTER TABLE builda_order_lines ADD COLUMN IF NOT EXISTS category_id TEXT;
       CREATE INDEX IF NOT EXISTS builda_orders_owner_status ON builda_orders(owner_id,status,created_at DESC);
       CREATE INDEX IF NOT EXISTS builda_orders_customer ON builda_orders(owner_id,customer_id,created_at DESC);
       CREATE TABLE IF NOT EXISTS builda_order_lines (
@@ -52,6 +51,7 @@ export class OrderService {
         line_total_cents BIGINT NOT NULL CHECK(line_total_cents >= 0),
         pricing_snapshot JSONB NOT NULL, PRIMARY KEY(order_id,line_no)
       );
+      ALTER TABLE builda_order_lines ADD COLUMN IF NOT EXISTS category_id TEXT;
       CREATE TABLE IF NOT EXISTS builda_inventory_reservations (
         owner_id TEXT NOT NULL, order_id UUID NOT NULL REFERENCES builda_orders(id) ON DELETE CASCADE,
         product_id TEXT NOT NULL, quantity_nanograms NUMERIC(30,0) NOT NULL CHECK(quantity_nanograms > 0),
