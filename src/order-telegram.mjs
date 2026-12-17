@@ -110,7 +110,7 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
     }
     if(data.startsWith('of:')){
       await api.answerCallback(callback.id);
-      await api.sendMessage(callback.message.chat.id,'To post this order as a fully settled sale, send:\n/orderfulfill '+data.slice(3)+' | Business cash account | pickup\nUse delivery instead of pickup when applicable. This posts each line through the existing sale engine in one database transaction.');
+      await api.sendMessage(callback.message.chat.id,'To post this order as a fully settled sale, send:\n/orderfulfill '+data.slice(3)+' | Business cash account | pickup\nUse delivery instead of pickup when applicable. Optional customer credit: add | Credit-ID | amount after the method. Cash plus credit must equal the order total.');
       return true;
     }
   }
@@ -122,9 +122,9 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
     }
     if(command==='/orderfulfill'){
       const args=message.text.trim().slice('/orderfulfill'.length).trim().split('|').map(x=>x.trim());
-      if(args.length!==3||args.some(x=>!x)) throw new BuildaError('Syntax: /orderfulfill Order-ID | business cash account | pickup or delivery');
+      if(![3,5].includes(args.length)||args.slice(0,3).some(x=>!x)||(args.length===5&&(!args[3]||!args[4]))) throw new BuildaError('Syntax: /orderfulfill Order-ID | business cash account | pickup or delivery | Credit-ID (optional) | credit amount (optional)');
       if(!['pickup','delivery'].includes(args[2].toLowerCase())) throw new BuildaError('Choose pickup or delivery.');
-      const result=await orders.fulfill(ownerId,args[0],{account:args[1],method:args[2].toLowerCase(),requestKey:'fulfill:'+args[0]});
+      const result=await orders.fulfill(ownerId,args[0],{account:args[1],method:args[2].toLowerCase(),creditId:args[3]==='none'?'':(args[3]??''),creditApplied:args[4]??'0',requestKey:'fulfill:'+args[0]});
       const detail=await orders.detail(ownerId,args[0]);
       await api.sendMessage(message.chat.id,result.duplicate?'This order was already fulfilled.':'Order fulfilled. '+result.sales.length+' sale line(s) recorded and fully settled.');
       await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.').catch(()=>{});
