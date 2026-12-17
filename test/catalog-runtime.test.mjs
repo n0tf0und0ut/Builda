@@ -162,3 +162,20 @@ test('category fields can be cleared explicitly only when assigned products rema
   await executeText('/categoryfields Flower | none', ctx);
   assert.deepEqual(calls[0].event.fields, []);
 });
+
+test('new product creation dynamically follows category fields and links from category detail', async () => {
+  const ctx = context({ categories: [category], products: [] });
+  const add = await executeText('/productaddhelp', ctx);
+  assert.ok(add.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productcategory ' + category.id));
+  const detail = await executeCallback('productcategory ' + category.id, ctx);
+  assert.match(detail.text, /Required fields: Brand, Strain/);
+  assert.match(detail.text, /\/product Product name \| Flower \| Brand=value \| Strain=value/);
+});
+
+test('pricing actions generate product-specific command instructions', async () => {
+  const ctx = context({ categories: [category], products: [product] });
+  const price = await executeCallback('pricehelp ' + product.id, ctx);
+  assert.match(price.text, /\/price Blue Dream \| unit \| amount/);
+  const discount = await executeCallback('discounthelp ' + product.id, ctx);
+  assert.match(discount.text, /\/discount Blue Dream \| package unit/);
+});
