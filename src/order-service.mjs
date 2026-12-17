@@ -193,16 +193,18 @@ export class OrderService {
       const reserved=await this.#reserved(ownerId,productId,client);
       if(ng+reserved>BigInt(p.weight)) throw new BuildaError('That quantity is no longer available.');
       const existing=await client.query('SELECT quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
-      let total=ng;
+      let totalNanograms=ng;
+      let totalQuantity=decimalUnits(String(quantity));
       if(existing.rowCount) {
         if(existing.rows[0].unit!==unit) throw new BuildaError('Remove this item before changing its unit.');
-        total+=quantityInNanograms(existing.rows[0].quantity,unit) ? BigInt(quantityInNanograms(existing.rows[0].quantity,unit)) : 0n;
+        totalNanograms+=BigInt(quantityInNanograms(existing.rows[0].quantity,unit));
+        totalQuantity+=decimalUnits(existing.rows[0].quantity);
       }
-      if(total+reserved>BigInt(p.weight)) throw new BuildaError('Your cart quantity exceeds current availability.');
+      if(totalNanograms+reserved>BigInt(p.weight)) throw new BuildaError('Your cart quantity exceeds current availability.');
       await client.query('INSERT INTO builda_carts(owner_id,customer_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[String(ownerId),String(customerId)]);
       await client.query(`INSERT INTO builda_cart_lines(owner_id,customer_id,product_id,quantity,unit) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT(owner_id,customer_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity,unit=EXCLUDED.unit`,
-        [String(ownerId),String(customerId),productId,decimalString(total),unit]);
+        [String(ownerId),String(customerId),productId,decimalString(totalQuantity),unit]);
       await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'add']);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
