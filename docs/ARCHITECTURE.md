@@ -18,6 +18,14 @@ Corrections are new immutable `correct` events that point to the original event 
 
 Money remains integer USD cents inside the engine. Weight inventory uses integer nanograms; countable inventory uses whole item counts encoded at the same integer scale as nanounits, guarded by an explicit product dimension. The Telegram interface accepts decimal USD, weight units and whole `unit` quantities, preserving exact integer arithmetic.
 
+## Durable notification outbox
+
+Order-expiry notifications are inserted into PostgreSQL in the same transaction as order expiry and reservation release. A unique `(owner_id, notification_key)` prevents repeated expiry checks from duplicating outbox records. Workers claim due rows with `FOR UPDATE SKIP LOCKED`, a bounded lease, and retry state persisted in the database. Polling and webhook runtimes share the same implementation. Notification delivery never posts ledger events or changes order/stock state. The owner-only Notifications menu exposes permanent failures and a safe retry action. Telegram does not provide sendMessage idempotency keys, so the external delivery boundary is at-least-once if a process dies after Telegram accepts a send but before acknowledgement is persisted.
+
+## Backup and restore
+
+The Telegram JSON export is ledger-only. Full application recovery uses a PostgreSQL-native custom-format dump encrypted with AES-256-GCM and an authenticated manifest. Backup and restore compare schema versions, ledger revision, inventory and lot state, reservations, orders and immutable line snapshots, carts, idempotency records, notifications, customer credit and loyalty liabilities, and financial summaries. Restore is restricted to a separate empty database of the same PostgreSQL major version. See [Backup and Restore](BACKUP-AND-RESTORE.md).
+
 ## Product catalog, inventory units and pricing
 
 The product catalog is replayed from the same encrypted event ledger as accounting. Categories are flat, customizable owner-managed records with stable IDs; each category defines its own product fields. For example, Flower can define Brand and Strain, while other categories can define their own descriptors. These are product attributes, not nested subcategories.
