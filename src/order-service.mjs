@@ -100,8 +100,8 @@ export class OrderService {
     try {
       await client.query('BEGIN');
       const state=await this.#lockedState(ownerId,client);
-      const p=[...state.products.values()].find(x=>x.id===productId&&!x.archived);
-      const category=p&&[...state.categories.values()].find(x=>x.id===p.categoryId&&!x.archived);
+      const p=state.products.find(x=>x.id===productId&&!x.archived);
+      const category=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
       if(!p||!category) throw new BuildaError('That product is no longer available.');
       const q=quantityInNanograms(String(quantity),unit), ng=BigInt(q);
       const reserved=await this.#reserved(ownerId,productId,client);
@@ -137,8 +137,8 @@ export class OrderService {
       if(!cart.rowCount) throw new BuildaError('Your cart is empty.');
       const lines=[];let total=0;
       for(const line of cart.rows){
-        const p=[...state.products.values()].find(x=>x.id===line.product_id&&!x.archived);
-        const c=p&&[...state.categories.values()].find(x=>x.id===p.categoryId&&!x.archived);
+        const p=state.products.find(x=>x.id===line.product_id&&!x.archived);
+        const c=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
         if(!p||!c) throw new BuildaError('A product in your cart is no longer published.');
         const ng=BigInt(quantityInNanograms(line.quantity,line.unit));
         const reserved=await this.#reserved(owner,p.id,client);
