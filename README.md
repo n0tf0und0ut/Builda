@@ -44,7 +44,7 @@ Key decisions:
 
 ## Product catalog
 
-The approved product catalog, customizable category hierarchy, weight-based inventory units, configurable pricing, quantity discounts and projected-revenue requirements are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). This is a target specification; do not interpret it as a claim that those capabilities are already implemented.
+The category-first catalog, configurable product fields, retail inventory units, per-product pricing, quantity discounts and revenue projections are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). The implementation is under review in PR #1; merge and staging acceptance remain pending.
 
 ## Product boundaries
 
