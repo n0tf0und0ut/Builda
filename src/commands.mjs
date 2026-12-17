@@ -1,4 +1,4 @@
-import { quantityInGrams, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
+import { quantityInNanograms, inventoryUnitsAvailable, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
 import { randomUUID } from 'node:crypto';
 import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { businessRecommendations, replenishmentAssessment } from './recommendations.mjs';
@@ -33,7 +33,7 @@ const parseAttributes = (items) => {
   return attributes;
 };
 const unitLabel = (unit) => RETAIL_UNIT_LABELS[unit] ?? unit;
-const retailQuantity = (quantity, unit) => gramsStringFromNanograms(quantityInGrams(quantity, unit));
+const retailQuantity = (quantity, unit) => gramsStringFromNanograms(quantityInNanograms(quantity, unit));
 
 
 const menu = [
@@ -312,6 +312,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       const projections = projectedRevenueByUnit(product).map((row) => row.capacity + ' × ' + unitLabel(row.unit) + ': $' + row.revenue).join('\n');
       const fields = Object.entries(product.attributes ?? {}).map(([key, value]) => key + ': ' + safe(value)).join('\n') || 'None';
       const prices = Object.entries(product.pricing?.unitPrices ?? {}).map(([unit, price]) => unit + ': $' + price).join(' · ') || 'Not configured';
+      const equivalents = inventoryUnitsAvailable(product.weight).map((row) => row.quantity + ' ' + unitLabel(row.unit)).join(', ') || 'None';
       return { text: 'PRODUCT: ' + safe(product.name) + '\nStatus: ' + (product.active === false ? 'Archived' : 'Active') +
         '\nCategory: ' + safe(category?.name ?? 'Legacy / uncategorized') + '\nAttributes:\n' + fields +
         '\nOn hand: ' + grams(product.weight) + '\nInventory cost: ' + dollars(product.cost) +
