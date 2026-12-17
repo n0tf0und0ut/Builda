@@ -18,6 +18,12 @@ const safe = (x) => String(x ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ');
 const customerKey = (x) => String(x ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
 const findCustomer = (state, value) => state.customers.find((x) => customerKey(x.name) === customerKey(value));
 const catalogKey = (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
+const catalogLabel = (value, kind) => {
+  const label = String(value ?? '').trim();
+  if (!label || label.length > 100 || /[|\u0000-\u001F\u007F]/.test(label))
+    throw new BuildaError(kind + ' must be 1–100 characters and cannot contain pipes or line breaks.');
+  return label;
+};
 const findProduct = (state, value) => state.products.find((x) => catalogKey(x.name) === catalogKey(value));
 const findCategory = (state, value) => state.categories.find((x) => catalogKey(x.name) === catalogKey(value));
 const catalogLabel = (value, kind) => {
@@ -186,9 +192,11 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'categoryadd': {
       requireFields(1, '/categoryadd Category name | Field 1, Field 2 (add ? after a field name to make it optional)');
       const { state } = await stateResult();
-      if (findCategory(state, values[0])) throw new BuildaError('That category already exists.');
+      const categoryName = catalogLabel(values[0], 'Category name');
+      if (values.length > 2) throw new BuildaError('Category names and fields cannot contain pipes or line breaks.');
+      if (findCategory(state, categoryName)) throw new BuildaError('That category already exists.');
       const fields = parseCategoryFields(values[1] ? values[1].split(',') : []);
-      return append({ kind: 'categoryCreate', date: today, categoryId: randomUUID(), name: values[0], fields });
+      return append({ kind: 'categoryCreate', date: today, categoryId: randomUUID(), name: categoryName, fields });
     }
     case 'categories': {
       const { state } = await stateResult();
@@ -315,6 +323,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
     case 'productedit': {
       requireFields(2, '/' + command + ' Product name | Category | Field=Value | Field=Value');
       const { state } = await stateResult();
+      const productName = command === 'product' ? catalogLabel(values[0], 'Product name') : values[0];
       const category = findCategory(state, values[1]);
       if (!category) throw new BuildaError('Category not found. Create or restore the category first.');
       if (category.archived) throw new BuildaError('Restore this category before assigning products to it.');
