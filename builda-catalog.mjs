@@ -21,7 +21,7 @@ const decimal = (value, maxPlaces = 6) => {
   const [whole, fraction = ''] = raw.split('.');
   return { numerator: BigInt(whole + fraction), denominator: 10n ** BigInt(fraction.length) };
 };
-export function quantityInGrams(quantity, unit) {
+export function quantityInNanograms(quantity, unit) {
   const unitKey = String(unit ?? '').toLowerCase();
   if (!Object.hasOwn(RETAIL_UNITS, unitKey)) throw new Error('Choose g, eighth, quarter, half, oz, qp, hp or p.');
   const factorNanograms = RETAIL_UNITS[unitKey];
@@ -31,6 +31,12 @@ export function quantityInGrams(quantity, unit) {
   const nanograms = exactNanograms / denominator;
   if (nanograms <= 0n || nanograms > 999_999_000_000_000n) throw new Error('Quantity is outside the supported range.');
   return nanograms.toString();
+}
+export function inventoryUnitsAvailable(nanograms) {
+  const available = BigInt(nanograms);
+  return Object.entries(RETAIL_UNITS)
+    .map(([unit, size]) => ({ unit, quantity: Number(available / BigInt(size)) }))
+    .filter((item) => item.quantity > 0);
 }
 export function gramsStringFromNanograms(nanograms) {
   const value = BigInt(nanograms);
