@@ -176,7 +176,20 @@ export class PostgresStore {
           throw new BuildaError('Reward value exceeds available evidence or the evidence-based financial ceiling. Run /rewardreview.');
       }
       const candidate = { seq, id, created, event: validatedEvent };
-      replay([...current, candidate], today);
+      const candidateState = replay([...current, candidate], today);
+      // Reservations are committed claims on stock. Every ledger write shares this
+      // owner-head lock, so a sale, loss, correction or adjustment cannot consume
+      // quantities already promised to active customer orders.
+      const reservations = await client.query(
+        "SELECT product_id, COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active' GROUP BY product_id",
+        [owner],
+      );
+      for (const reservation of reservations.rows) {
+        const product = candidateState.products.find((item) => item.id === reservation.product_id);
+        const remaining = BigInt(product?.weight ?? 0);
+        if (BigInt(reservation.quantity) > remaining)
+          throw new BuildaError('This ledger change would consume inventory reserved for customer orders. Review /orders first.');
+      }
       const key = await ledgerKey(this.secret);
       const encrypted = await seal(key, { admin: owner, id, created }, validatedEvent);
       await client.query(
