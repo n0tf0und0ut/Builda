@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { replay } from '../builda-engine.mjs';
+import { replay, weight } from '../builda-engine.mjs';
 import {
   RETAIL_UNITS, quantityInGrams, gramsStringFromNanograms, parseCategoryFields,
   validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit,
@@ -17,6 +17,8 @@ test('retail selling units convert exactly to the gram-based inventory ledger', 
   }
   assert.equal(quantityInGrams('2', 'eighth'), '7000000000');
   assert.equal(quantityInGrams('0.5', 'quarter'), '3500000000');
+  assert.equal(quantityInGrams('0.000001', 'eighth'), '3500');
+  assert.equal(weight('0.0000035', 'g'), 3500);
   assert.deepEqual(Object.keys(RETAIL_UNITS), Object.keys(expected));
   assert.throws(() => quantityInGrams('0', 'g'), /outside the supported range/);
   assert.throws(() => quantityInGrams('1', 'case'), /Choose g/);
@@ -30,6 +32,8 @@ test('category fields are customizable, normalized, and required only when confi
   assert.throws(() => validateProductAttributes(fields, { Brand: 'Brand A' }), /Strain/);
   assert.throws(() => parseCategoryFields('Brand, brand'), /unique category fields/);
   assert.deepEqual(validateProductAttributes([], {}), {});
+  const optional = parseCategoryFields('Brand, Flavor?');
+  assert.deepEqual(validateProductAttributes(optional, { Brand: 'Brand A' }), { Brand: 'Brand A' });
 });
 
 test('product pricing applies the strongest matching quantity tier without stacking discounts', () => {
