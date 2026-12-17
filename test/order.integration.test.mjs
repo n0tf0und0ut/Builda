@@ -63,6 +63,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal((await store.state(owner,date)).state.products.find(item=>item.id===product3Id).weight,8_000_000_000);
     await orders.cancelCustomer(owner,adjustmentOrder.id,'reservation-adjustment-customer','reservation-adjustment-cancel');
 
+    await assert.rejects(orders.add(owner,'cart-overstock',product2Id,'11','g','cart-overstock-add'),/available/i);
+    assert.equal((await orders.cart(owner,'cart-overstock')).length,0);
     await orders.add(owner,'cart-quantity-test',product2Id,'1','g','cart-add-1');
     await orders.add(owner,'cart-quantity-test',product2Id,'1','g','cart-add-2');
     assert.equal((await orders.cart(owner,'cart-quantity-test'))[0].quantity,'2');
