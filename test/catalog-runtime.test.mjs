@@ -95,7 +95,7 @@ test('opening stock and purchases normalize retail package sizes to grams', asyn
   assert.equal(calls[1].event.quantity, '7');
   assert.equal(calls[1].event.unit, 'g');
   assert.equal(calls[1].event.enteredUnit, 'eighth');
-  assert.equal(calls[1].event.productSnapshot.attributes.Str​​ain, 'Blue Dream');
+  assert.equal(calls[1].event.productSnapshot.attributes['Strain'], 'Blue Dream');
 });
 
 test('catalog navigation exposes category and product creation actions without a Mini App', async () => {
