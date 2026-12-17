@@ -63,6 +63,7 @@ export class TelegramApi {
       ...customerCommands,
       { command: 'menu', description: 'Open Builda owner menu' },
       { command: 'orders', description: 'Customer order inbox' },
+      { command: 'orderhistory', description: 'Prior customer orders' },
       { command: 'orderfulfill', description: 'Record settled order fulfillment' },
       { command: 'report', description: 'Financial summary' },
       { command: 'stock', description: 'Inventory on hand' },
