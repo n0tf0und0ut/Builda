@@ -1,0 +1,282 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { access, link, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { createPool, PostgresStore } from '../src/store/postgres.mjs';
+import { replay, dayAt } from '../builda-engine.mjs';
+
+const execFileAsync=promisify(execFile);
+const FORMAT='builda-full-postgres-v1';
+const FORMAT_VERSION=1;
+const AAD=Buffer.from(FORMAT);
+const REQUIRED_TABLES=[
+  'builda_ledger_heads','builda_events','builda_schema_migrations',
+  'builda_carts','builda_cart_lines','builda_orders','builda_order_lines',
+  'builda_inventory_reservations','builda_cart_actions','builda_order_actions',
+  'builda_notification_outbox','builda_application_schema_migrations',
+];
+
+function required(name) {
+  const value=process.env[name]?.trim();
+  if(!value) throw new Error('Missing required environment variable: '+name);
+  return value;
+}
+function keyFromEnv() {
+  const value=required('BUILDA_BACKUP_KEY');
+  if(!/^[a-f0-9]{64}$/i.test(value)) throw new Error('BUILDA_BACKUP_KEY must be 32 random bytes encoded as 64 hexadecimal characters.');
+  return Buffer.from(value,'hex');
+}
+function ledgerKeyFromEnv() {
+  const value=required('BUILDA_LEDGER_KEY');
+  if(!/^[a-f0-9]{64}$/i.test(value)) throw new Error('BUILDA_LEDGER_KEY must be 32 random bytes encoded as 64 hexadecimal characters.');
+  return value;
+}
+function parsedDatabaseUrl(value) {
+  const url=new URL(value);
+  if(!['postgres:','postgresql:'].includes(url.protocol)||!url.hostname||!url.pathname.slice(1))
+    throw new Error('A valid PostgreSQL DATABASE_URL is required.');
+  return url;
+}
+function connectionArgs(value) {
+  const url=parsedDatabaseUrl(value);
+  const args=['--host='+url.hostname,'--port='+(url.port||'5432')];
+  if(url.username) args.push('--username='+decodeURIComponent(url.username));
+  args.push('--dbname='+decodeURIComponent(url.pathname.slice(1)));
+  return {args,env:{
+    ...process.env,
+    ...(url.password?{PGPASSWORD:decodeURIComponent(url.password)}:{}),
+    ...(url.searchParams.get('sslmode')?{PGSSLMODE:url.searchParams.get('sslmode')}:{})
+  }};
+}
+function databaseFingerprint(value) {
+  const url=parsedDatabaseUrl(value);
+  return createHash('sha256').update([
+    url.hostname.toLowerCase(),url.port||'5432',decodeURIComponent(url.pathname.slice(1))
+  ].join('|')).digest('hex');
+}
+async function run(program,args,env) {
+  try { return await execFileAsync(program,args,{env,maxBuffer:8*1024*1024}); }
+  catch(error) {
+    const code=Number.isInteger(error.code)?error.code:'unknown';
+    throw new Error(program+' failed (exit '+code+'). Check PostgreSQL client compatibility and database connectivity.');
+  }
+}
+async function hashFile(file) {
+  const hash=createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+function manifestMac(manifest,key) {
+  const {hmac,...unsigned}=manifest;
+  const macKey=createHmac('sha256',key).update('builda-backup-manifest-v1').digest();
+  return createHmac('sha256',macKey).update(JSON.stringify(unsigned)).digest('hex');
+}
+async function encryptFile(source,destination,key) {
+  const iv=randomBytes(12);
+  const cipher=createCipheriv('aes-256-gcm',key,iv);
+  cipher.setAAD(AAD);
+  await pipeline(createReadStream(source),cipher,createWriteStream(destination,{flags:'wx',mode:0o600}));
+  return {iv:iv.toString('hex'),authTag:cipher.getAuthTag().toString('hex')};
+}
+async function decryptFile(source,destination,key,ivHex,tagHex) {
+  if(!/^[a-f0-9]{24}$/i.test(ivHex)||!/^[a-f0-9]{32}$/i.test(tagHex))
+    throw new Error('Backup encryption metadata is invalid.');
+  const decipher=createDecipheriv('aes-256-gcm',key,Buffer.from(ivHex,'hex'));
+  decipher.setAAD(AAD);
+  decipher.setAuthTag(Buffer.from(tagHex,'hex'));
+  await pipeline(createReadStream(source),decipher,createWriteStream(destination,{flags:'wx',mode:0o600}));
+}
+function stableHash(value) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+async function databaseSchema(client) {
+  const tables=await client.query(`SELECT c.relname FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relkind IN ('r','p')
+    ORDER BY c.relname`);
+  const names=tables.rows.map(row=>row.relname);
+  const missing=REQUIRED_TABLES.filter(name=>!names.includes(name));
+  if(missing.length) throw new Error('Full database backup requires completed Builda migrations. Missing tables: '+missing.join(', '));
+  const ledger=await client.query('SELECT version FROM builda_schema_migrations ORDER BY version');
+  const app=await client.query('SELECT version FROM builda_application_schema_migrations ORDER BY version');
+  const schemaVersions={
+    ledger:ledger.rows.map(row=>Number(row.version)),
+    application:app.rows.map(row=>Number(row.version)),
+  };
+  if(!schemaVersions.ledger.includes(1)||!schemaVersions.application.includes(1))
+    throw new Error('Database schema migration markers are missing or incomplete.');
+  return {names,schemaVersions};
+}
+async function captureSnapshot(client,store,asOfDate) {
+  const {names,schemaVersions}=await databaseSchema(client);
+  const tableCounts={};
+  for(const name of REQUIRED_TABLES) {
+    const count=await client.query('SELECT COUNT(*)::text AS count FROM '+name);
+    tableCounts[name]=Number(count.rows[0].count);
+  }
+  const owners=(await client.query('SELECT owner_id,revision FROM builda_ledger_heads ORDER BY owner_id')).rows;
+  const ownerSnapshots=[];
+  for(const owner of owners) {
+    const ownerId=owner.owner_id;
+    const rows=await store.events(ownerId,client);
+    const revision=Number(owner.revision);
+    if(rows.length!==revision) throw new Error('Ledger revision mismatch during backup for an owner.');
+    const state=replay(rows,asOfDate);
+    const orders=(await client.query(`SELECT status,COUNT(*)::text AS count FROM builda_orders
+      WHERE owner_id=$1 GROUP BY status ORDER BY status`,[ownerId])).rows;
+    const reservations=(await client.query(`SELECT product_id,quantity_nanograms::text AS quantity
+      FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active'
+      ORDER BY product_id`,[ownerId])).rows;
+    const inventory=(state.products??[]).map(p=>({
+      id:p.id,weight:p.weight,cost:p.cost,inventoryUnit:p.inventoryUnit??'g'
+    })).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    const customerBalances=(state.customers??[]).map(c=>({
+      id:c.id,creditBalance:c.creditBalance??null,stamps:c.stamps??null,
+      rewardsEarned:c.rewardsEarned??null,rewardsIssued:c.rewardsIssued??null
+    })).sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    ownerSnapshots.push({
+      ownerFingerprint:stableHash(ownerId),
+      revision,
+      productCount:inventory.length,
+      customerCount:customerBalances.length,
+      inventoryHash:stableHash(inventory),
+      customerBalancesHash:stableHash(customerBalances),
+      activeReservationsHash:stableHash(reservations),
+      orderStatesHash:stableHash(orders),
+      customerCreditLiability:state.summary?.customerCreditLiability??null,
+      loyaltyRewardPayable:state.summary?.loyaltyRewardPayable??null,
+      financialSummaryHash:stableHash(state.summary??null),
+    });
+  }
+  return {schemaVersions,tableCounts,owners:ownerSnapshots};
+}
+async function serverMajor(pool) {
+  const r=await pool.query("SELECT current_setting('server_version_num')::integer AS version");
+  return Math.floor(Number(r.rows[0].version)/10000);
+}
+async function ensureEmptyDatabase(pool) {
+  const result=await pool.query(`SELECT COUNT(*)::integer AS count FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+      AND c.relkind IN ('r','p','S','v','m','f')`);
+  if(result.rows[0].count!==0) throw new Error('Restore target is not empty. Restore only into a separate, empty PostgreSQL database.');
+}
+async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),outputPath,backupKey=keyFromEnv(),ledgerKey=ledgerKeyFromEnv()}={}) {
+  if(!outputPath) throw new Error('Specify an output path for the encrypted database backup.');
+  const absolute=path.resolve(outputPath);
+  const directory=path.dirname(absolute);
+  await mkdir(directory,{recursive:true});
+  try { await access(absolute); throw new Error('Backup output already exists; refusing to overwrite it.'); } catch(error) { if(error.code!=='ENOENT') throw error; }
+  const manifestPath=absolute+'.manifest.json';
+  try { await access(manifestPath); throw new Error('Backup manifest already exists; refusing to overwrite it.'); } catch(error) { if(error.code!=='ENOENT') throw error; }
+  const temporary=await mkdtemp(path.join(directory,'.builda-backup-'));
+  const dumpPath=path.join(temporary,'database.dump');
+  const encryptedPath=path.join(temporary,'database.dump.enc');
+  const pool=await createPool(databaseUrl);
+  let client;
+  let backupPublished=false;
+  try {
+    const major=await serverMajor(pool);
+    client=await pool.connect();
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const snapshot=(await client.query('SELECT pg_export_snapshot() AS id')).rows[0].id;
+    const {args,env}=connectionArgs(databaseUrl);
+    await run('pg_dump',[...args,'--format=custom','--no-owner','--no-acl','--lock-wait-timeout=30s','--snapshot='+snapshot,'--file='+dumpPath],env);
+    const asOfDate=dayAt(Date.now());
+    const store=new PostgresStore(pool,ledgerKey);
+    const snapshotData=await captureSnapshot(client,store,asOfDate);
+    await client.query('COMMIT');
+    const dumpStat=await stat(dumpPath);
+    if(dumpStat.size===0) throw new Error('PostgreSQL produced an empty backup archive.');
+    const encryption=await encryptFile(dumpPath,encryptedPath,backupKey);
+    const manifest={
+      format:FORMAT,formatVersion:FORMAT_VERSION,createdAt:new Date().toISOString(),
+      asOfDate,sourceDatabaseFingerprint:databaseFingerprint(databaseUrl),
+      postgresMajor:major,pgDumpVersion:(await run('pg_dump',['--version'],process.env)).stdout.trim(),
+      encryptedFile:path.basename(absolute),encryptedBytes:(await stat(encryptedPath)).size,
+      ciphertextSha256:await hashFile(encryptedPath),encryption,
+      ...snapshotData,
+    };
+    manifest.hmac=manifestMac(manifest,backupKey);
+    const manifestTemp=path.join(temporary,'manifest.json');
+    await writeFile(manifestTemp,JSON.stringify(manifest,null,2)+'\n',{mode:0o600,flag:'wx'});
+    await link(encryptedPath,absolute);
+    backupPublished=true;
+    try { await link(manifestTemp,manifestPath); }
+    catch(error) { await unlink(absolute).catch(()=>{}); backupPublished=false; throw error; }
+    return {backupPath:absolute,manifestPath,encryptedBytes:manifest.encryptedBytes,owners:manifest.owners.length,tableCounts:manifest.tableCounts};
+  } catch(error) {
+    if(client) await client.query('ROLLBACK').catch(()=>{});
+    if(backupPublished) await unlink(absolute).catch(()=>{});
+    throw error;
+  } finally {
+    client?.release();
+    await pool.end();
+    await rm(temporary,{recursive:true,force:true});
+  }
+}
+async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL'),backupPath,manifestPath=backupPath+'.manifest.json',backupKey=keyFromEnv(),ledgerKey=ledgerKeyFromEnv()}={}) {
+  if(!backupPath) throw new Error('Specify the encrypted backup file to restore.');
+  const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+  if(manifest.format!==FORMAT||manifest.formatVersion!==FORMAT_VERSION||!Array.isArray(manifest.owners)||!manifest.tableCounts)
+    throw new Error('Backup format is unsupported or incomplete.');
+  const expectedMac=manifestMac(manifest,backupKey);
+  if(typeof manifest.hmac!=='string'||!timingSafeEqual(Buffer.from(manifest.hmac,'hex'),Buffer.from(expectedMac,'hex')))
+    throw new Error('Backup manifest authentication failed.');
+  if(databaseFingerprint(databaseUrl)===manifest.sourceDatabaseFingerprint)
+    throw new Error('Restore target resolves to the source database. A separate database is required.');
+  if(await hashFile(backupPath)!==manifest.ciphertextSha256)
+    throw new Error('Backup integrity check failed: encrypted archive checksum mismatch.');
+  const pool=await createPool(databaseUrl);
+  const temporary=await mkdtemp(path.join(tmpdir(),'builda-restore-'));
+  const dumpPath=path.join(temporary,'database.dump');
+  try {
+    await ensureEmptyDatabase(pool);
+    const major=await serverMajor(pool);
+    if(major!==manifest.postgresMajor)
+      throw new Error('PostgreSQL major version mismatch. Restore requires PostgreSQL '+manifest.postgresMajor+'.');
+    await decryptFile(backupPath,dumpPath,backupKey,manifest.encryption?.iv,manifest.encryption?.authTag);
+    const {args,env}=connectionArgs(databaseUrl);
+    await run('pg_restore',['--list',dumpPath],env);
+    await run('pg_restore',[...args,'--exit-on-error','--single-transaction','--no-owner','--no-acl',dumpPath],env);
+    const store=new PostgresStore(pool,ledgerKey);
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const restored=await captureSnapshot(client,store,manifest.asOfDate);
+      await client.query('COMMIT');
+      if(JSON.stringify(restored.schemaVersions)!==JSON.stringify(manifest.schemaVersions))
+        throw new Error('Restored database schema versions do not match the backup manifest.');
+      if(JSON.stringify(restored.tableCounts)!==JSON.stringify(manifest.tableCounts))
+        throw new Error('Restored database table counts do not match the backup manifest.');
+      if(JSON.stringify(restored.owners)!==JSON.stringify(manifest.owners))
+        throw new Error('Restored ledger, inventory, reservation, order, customer-credit, loyalty, or financial integrity checks do not match the backup.');
+      return {restored:true,owners:restored.owners.length,tableCounts:restored.tableCounts};
+    } finally { client.release(); }
+  } catch(error) {
+    throw error;
+  } finally {
+    await pool.end();
+    await rm(temporary,{recursive:true,force:true});
+  }
+}
+export { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, databaseFingerprint, captureSnapshot };
+
+if(import.meta.url===new URL(process.argv[1]??'', 'file:').href) {
+  const [operation,...args]=process.argv.slice(2);
+  if(operation==='backup') {
+    const outputPath=args[0]??('builda-'+new Date().toISOString().replace(/[:.]/g,'-')+'.dump.enc');
+    const result=await createDatabaseBackup({outputPath});
+    process.stdout.write(JSON.stringify(result,null,2)+'\n');
+  } else if(operation==='restore') {
+    if(!args[0]) throw new Error('Usage: node scripts/database-backup.mjs restore <backup.dump.enc> [manifest.json]');
+    const result=await restoreDatabaseBackup({backupPath:args[0],manifestPath:args[1]});
+    process.stdout.write(JSON.stringify(result,null,2)+'\n');
+  } else {
+    throw new Error('Usage: node scripts/database-backup.mjs backup <output.dump.enc> | restore <backup.dump.enc> [manifest.json]');
+  }
+}
