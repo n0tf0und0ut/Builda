@@ -132,7 +132,7 @@ export class OrderService {
       const owner=String(ownerId),customer=String(customerId);
       const state=await this.#lockedState(owner,client);
       const prior=await client.query('SELECT id,status,total_cents FROM builda_orders WHERE owner_id=$1 AND customer_id=$2 AND idempotency_key=$3',[owner,customer,idempotencyKey]);
-      if(prior.rowCount){await client.query('COMMIT');return {id:prior.rows[0].id,duplicate:true};}
+      if(prior.rowCount){await client.query('COMMIT');return {id:prior.rows[0].id,duplicate:true,totalCents:Number(prior.rows[0].total_cents)};}
       const cart=await client.query('SELECT product_id,quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 ORDER BY product_id FOR UPDATE',[owner,customer]);
       if(!cart.rowCount) throw new BuildaError('Your cart is empty.');
       const lines=[];let total=0;
