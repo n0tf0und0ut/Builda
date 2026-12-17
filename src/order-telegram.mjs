@@ -103,8 +103,7 @@ async function showProduct(api,chatId,orders,ownerId,productId){
   const items=(await orders.catalog(ownerId)).filter(x=>x.id===productId);
   if(!items.length){await api.sendMessage(chatId,'This product is no longer available.');return;}
   const product=items[0];
-  const specs=Object.entries(product.attributes??{}).map(([key,value])=>clean(key)+': '+clean(value));
-  const text='PRODUCT\\n'+clean(product.name)+'\\nCategory: '+clean(product.category)+(specs.length?'\\n'+specs.join('\\n'):'\\nNo additional product details.')+'\\n\\nAvailable selling units:';
+  const text='PRODUCT\\n'+clean(product.name)+'\\nCategory: '+clean(product.category)+'\\n\\nAvailable selling units and prices:';
   const rows=items.map(x=>[{text:'Add 1 '+x.unit+' · 
   const cart=await orders.cart(ownerId,customerId);
   if(!cart.length){await api.sendMessage(chatId,'Your cart is empty.',kb([[{text:'Browse products',callback_data:'cshop'}]]));return;}
