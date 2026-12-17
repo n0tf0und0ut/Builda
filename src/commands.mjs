@@ -708,13 +708,19 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
     case 'report': {
       const { state } = await stateResult();
       const s = state.summary;
-      const latestPeriod = (state.monthly ?? []).at(-1);
+      const periods = state.monthly ?? [];
+      const latestPeriod = periods.at(-1);
+      const recentPeriods = periods.slice(-3);
       return { text: [
         'FINANCIAL SUMMARY',
         'Latest recorded period: ' + (latestPeriod?.month ?? 'Not established'),
         'Operating profit (recorded period): ' + (latestPeriod ? dollars(latestPeriod.netProfit) : 'Not established'),
         'Business cash flow (recorded period): ' + (latestPeriod ? dollars(latestPeriod.businessCashFlow) : 'Not established'),
         'Profit and cash flow are different measures; this period reflects recorded ledger activity only.',
+        'Recent recorded profitability and cash flow:',
+        ...(recentPeriods.length ? recentPeriods.map(period =>
+          `${period.month}: gross profit ${dollars(period.grossProfit)}; gross margin ${period.revenue > 0 ? (period.grossProfit / period.revenue * 100).toFixed(1) + '%' : 'not established'}; net profit ${dollars(period.netProfit)}; business cash flow ${dollars(period.businessCashFlow)}`
+        ) : ['No monthly ledger periods are established.']),
         `Business cash: ${dollars(s.businessCash)}`,
         `Personal cash: ${dollars(s.personalCash)}`,
         `Inventory at cost: ${dollars(s.inventory)}`,
