@@ -63,7 +63,7 @@ Quick views
 
 Record activity (use | between fields)
 /account Name | business or personal | opening balance
-/categoryadd Category name | Field 1, Field 2 (optional)
+/categoryadd Category name | Field 1, Field 2 (add ? to make a field optional)
 /catalog — Products & categories menu
 /categories — manage flat, customizable product categories
 /categoryrename Existing category | New name
