@@ -161,7 +161,7 @@ async function databaseSchema(client) {
     application:app.rows.map(row=>Number(row.version)),
   };
   if(JSON.stringify(schemaVersions.ledger)!==JSON.stringify([1])||
-      JSON.stringify(schemaVersions.application)!==JSON.stringify([1]))
+      JSON.stringify(schemaVersions.application)!==JSON.stringify([1,2]))
     throw new Error('Database schema migration versions are incomplete or unsupported by this application revision.');
   return {names,schemaVersions};
 }
@@ -330,7 +330,7 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
       !timingSafeEqual(Buffer.from(manifest.hmac,'hex'),Buffer.from(expectedMac,'hex')))
     throw new Error('Backup manifest authentication failed.');
   if(JSON.stringify(manifest.schemaVersions?.ledger)!==JSON.stringify([1])||
-      JSON.stringify(manifest.schemaVersions?.application)!==JSON.stringify([1]))
+      JSON.stringify(manifest.schemaVersions?.application)!==JSON.stringify([1,2]))
     throw new Error('Backup schema migration versions are unsupported by this application revision.');
   if(databaseFingerprint(databaseUrl)===manifest.sourceDatabaseFingerprint)
     throw new Error('Restore target resolves to the source database. A separate database is required.');
