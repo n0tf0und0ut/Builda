@@ -52,10 +52,15 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     assert.deepEqual(concurrent.map((x) => x.seq).sort((a,b) => a-b), [8, 9]);
 
     await assert.rejects(
-      store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '999', unit: 'g', amount: '1.00', received: '1.00', method: 'pickup', account: 'Business Cash' }, { requestKey: 'invalid-sale' }),
+      store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '999', unit: 'g',
+        productId, productSnapshot, amount: '1.00', received: '1.00', method: 'pickup', account: 'Business Cash' },
+        { requestKey: 'invalid-sale' }),
+      /Sale exceeds recorded inventory/,
     );
     await assert.rejects(
-      store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '1', unit: 'g', amount: '10.00', received: '9.99', method: 'pickup', account: 'Business Cash' }, { requestKey: 'partial-sale' }),
+      store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '1', unit: 'g',
+        productId, productSnapshot, amount: '10.00', received: '9.99', method: 'pickup', account: 'Business Cash' },
+        { requestKey: 'partial-sale' }),
       /fully settled/,
     );
     await assert.rejects(
@@ -73,6 +78,11 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     await assert.rejects(
       store.append(owner, { kind: 'product', date: '2026-12-16', name: 'Uncategorized new product' }, { requestKey: 'uncategorized-product' }),
       /require a category and immutable product ID/,
+    );
+    await assert.rejects(
+      store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower',
+        quantity: '1', unit: 'g', amount: '1.00' }, { requestKey: 'stock-without-product-snapshot' }),
+      /inventory transactions require an immutable product ID and matching classification snapshot/,
     );
     await assert.rejects(
       store.append(owner, { kind: 'correct', date: '2026-12-16', target: 'product-1',
