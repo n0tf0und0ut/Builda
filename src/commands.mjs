@@ -214,7 +214,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
       if (values[2].toLowerCase() === 'off') delete pricing.unitPrices[unit];
       else {
         if (!amount(values[2])) throw new BuildaError('Enter a valid USD price.');
-        pricing.unitPrices[unit] = Number(values[2]).toFixed(2);
+        pricing.unitPrices[unit] = formatCents(moneyCents(values[2]));
       }
       return append({ kind: 'productPricing', date: today, product: product.name, pricing });
     }
