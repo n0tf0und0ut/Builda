@@ -153,3 +153,13 @@ test('category and product lists paginate instead of silently hiding records', a
   assert.ok(productPage.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'productview product-20'));
   await assert.rejects(executeText('/products 3', ctx), /page does not exist/);
 });
+
+test('category fields can be cleared explicitly only when assigned products remain valid', async () => {
+  const calls = [];
+  const noFields = { ...category, fields: [] };
+  const ctx = context({ categories: [noFields], products: [{ ...product, attributes: {} }] }, calls);
+  await executeText('/categoryfields Flower | none', ctx);
+  assert.deepEqual(calls[0].event.fields, []);
+  const invalid = context({ categories: [category], products: [product] });
+  await assert.rejects(executeText('/categoryfields Flower | none', invalid), /Unknown product field/);
+});
