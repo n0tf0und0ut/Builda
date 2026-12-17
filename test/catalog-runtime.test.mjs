@@ -296,3 +296,9 @@ test('stock commands preserve one-nanogram quantities without rounding', async (
   assert.equal(calls[0].event.quantity, '0.000000001');
   assert.equal(calls[0].event.unit, 'g');
 });
+
+test('new product and category labels reject delimiters that would corrupt Telegram command parsing', async () => {
+  const ctx = context({ categories: [category], products: [] });
+  await assert.rejects(executeText('/categoryadd Bad\nCategory | Brand', ctx), /cannot contain pipes or line breaks/);
+  await assert.rejects(executeText('/product Bad\nProduct | Flower | Brand=A | Strain=B', ctx), /cannot contain pipes or line breaks/);
+});
