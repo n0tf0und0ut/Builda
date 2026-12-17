@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createPool, PostgresStore } from '../src/store/postgres.mjs';
+import { OrderService } from '../src/order-service.mjs';
+import { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile } from '../scripts/database-backup.mjs';
+import { dayAt } from '../builda-engine.mjs';
+
+const enabled=Boolean(process.env.TEST_DATABASE_URL);
+const backupKey=Buffer.alloc(32,0x42);
+const ledgerKey='a'.repeat(64);
+
+function databaseUrl(name) {
+  const url=new URL(process.env.TEST_DATABASE_URL);
+  url.pathname='/'+name;
+  return url.toString();
+}
+
+test('full PostgreSQL backup encryption detects tampering and incomplete ciphertext', async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'builda-crypto-test-'));
+  const source=path.join(directory,'source.dump');
+  const encrypted=path.join(directory,'source.dump.enc');
+  const restored=path.join(directory,'restored.dump');
+  try {
+    await writeFile(source,Buffer.from('Builda full database archive test payload'));
+    const meta=await encryptFile(source,encrypted,backupKey);
+    await decryptFile(encrypted,restored,backupKey,meta.iv,meta.authTag);
+    assert.deepEqual(await readFile(restored),await readFile(source));
+    const damaged=path.join(directory,'damaged.dump.enc');
+    const bytes=await readFile(encrypted);
+    bytes[bytes.length-1]^=0x01;
+    await writeFile(damaged,bytes);
+    await assert.rejects(decryptFile(damaged,path.join(directory,'bad.dump'),backupKey,meta.iv,meta.authTag));
+    await assert.rejects(decryptFile(encrypted,path.join(directory,'wrong-key.dump'),Buffer.alloc(32,0x43),meta.iv,meta.authTag));
+  } finally { await rm(directory,{recursive:true,force:true}); }
+});
+
+test('complete PostgreSQL backup restores ledger and operational state into a separate database', {skip:!enabled}, async()=>{
+  const suffix=randomUUID().replaceAll('-','').slice(0,18);
+  const sourceName='builda_backup_src_'+suffix;
+  const targetName='builda_backup_dst_'+suffix;
+  const sourceUrl=databaseUrl(sourceName);
+  const targetUrl=databaseUrl(targetName);
+  const admin=await createPool(process.env.TEST_DATABASE_URL);
+  const directory=await mkdtemp(path.join(tmpdir(),'builda-full-backup-'));
+  const backupPath=path.join(directory,'builda.dump.enc');
+  let sourcePool;
+  let targetPool;
+  try {
+    await admin.query('CREATE DATABASE '+sourceName);
+    await admin.query('CREATE DATABASE '+targetName);
+    sourcePool=await createPool(sourceUrl);
+    const store=new PostgresStore(sourcePool,ledgerKey);
+    const orders=new OrderService(store);
+    await store.migrate();
+    await orders.migrate();
+    const owner='backup-owner-'+suffix;
+    const date=dayAt(Date.now());
+    const categoryId=randomUUID(),productId=randomUUID();
+    await store.append(owner,{kind:'account',date,name:'Business Cash',domain:'business',amount:'1000.00'},{requestKey:'backup-account'});
+    await store.append(owner,{kind:'categoryCreate',date,categoryId,name:'Backup Category',fields:[]},{requestKey:'backup-category'});
+    await store.append(owner,{kind:'product',date,productId,categoryId,name:'Backup Product',attributes:{}},{requestKey:'backup-product'});
+    const productSnapshot={productId,name:'Backup Product',categoryId,categoryName:'Backup Category',attributes:{}};
+    await store.append(owner,{kind:'openingStock',date,product:'Backup Product',productId,productSnapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'100.00'},{requestKey:'backup-stock'});
+    await store.append(owner,{kind:'productPricing',date,product:'Backup Product',pricing:{unitPrices:{g:'10.00'},quantityDiscounts:[]}},{requestKey:'backup-price'});
+    await store.append(owner,{kind:'customer',date,customerId:'telegram:900001',name:'Backup Customer',contact:'',note:''},{requestKey:'backup-customer'});
+    await orders.add(owner,'900001',productId,'2','g','backup-cart-add');
+    const submitted=await orders.submit(owner,'900001','Backup Customer','backup-order-submit');
+    await sourcePool.query(`INSERT INTO builda_notification_outbox
+      (id,owner_id,notification_key,order_id,recipient_id,recipient_role,kind,payload,status)
+      VALUES($1,$2,$3,$4,'900001','customer','test',$5::jsonb,'pending')`,
+      [randomUUID(),owner,'backup-test:'+submitted.id,submitted.id,JSON.stringify({text:'test'})]);
+
+    const before=await store.state(owner,date);
+    assert.equal(before.state.products[0].weight,8_000_000_000);
+    const backup=await createDatabaseBackup({databaseUrl:sourceUrl,outputPath:backupPath,backupKey,ledgerKey});
+    assert.equal(backup.owners,1);
+    assert.ok(backup.tableCounts.builda_orders>=1);
+    await sourcePool.end();
+    sourcePool=null;
+
+    targetPool=await createPool(targetUrl);
+    await targetPool.end();
+    targetPool=null;
+    const restored=await restoreDatabaseBackup({databaseUrl:targetUrl,backupPath,backupKey,ledgerKey});
+    assert.equal(restored.restored,true);
+    targetPool=await createPool(targetUrl);
+    const restoredStore=new PostgresStore(targetPool,ledgerKey);
+    const after=await restoredStore.state(owner,date);
+    assert.equal(after.version,before.version);
+    assert.equal(after.state.products[0].weight,before.state.products[0].weight);
+    assert.equal(after.state.summary.businessCash,before.state.summary.businessCash);
+    const orderRows=await targetPool.query('SELECT status FROM builda_orders WHERE owner_id=$1',[owner]);
+    assert.equal(orderRows.rows[0].status,'pending');
+    const reservationRows=await targetPool.query("SELECT status,quantity_nanograms::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active'",[owner]);
+    assert.equal(reservationRows.rows[0].status,'active');
+    assert.equal(reservationRows.rows[0].quantity,'2000000000');
+    const outbox=await targetPool.query('SELECT status FROM builda_notification_outbox WHERE owner_id=$1',[owner]);
+    assert.equal(outbox.rows[0].status,'pending');
+    await assert.rejects(
+      restoreDatabaseBackup({databaseUrl:targetUrl,backupPath,backupKey,ledgerKey}),
+      /not empty/,
+    );
+    const truncated=path.join(directory,'truncated.dump.enc');
+    const bytes=await readFile(backupPath);
+    await writeFile(truncated,bytes.subarray(0,Math.max(1,bytes.length-8)));
+    await assert.rejects(
+      restoreDatabaseBackup({databaseUrl:databaseUrl('builda_backup_other_'+suffix),backupPath:truncated,backupKey,ledgerKey}),
+      /checksum mismatch/,
+    );
+  } finally {
+    await sourcePool?.end().catch(()=>{});
+    await targetPool?.end().catch(()=>{});
+    await admin.query('DROP DATABASE IF EXISTS '+sourceName+' WITH (FORCE)').catch(()=>{});
+    await admin.query('DROP DATABASE IF EXISTS '+targetName+' WITH (FORCE)').catch(()=>{});
+    await admin.end();
+    await rm(directory,{recursive:true,force:true});
+  }
+});
