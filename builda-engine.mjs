@@ -252,7 +252,28 @@ export function newBooks() {
   };
 }
 const dayNumber = (date) => BigInt(Date.parse(date + 'T00:00:00Z') / 86400000);
-export function applyRow(books, { event: e, id }, today) {
+function productSnapshotAt(event, product, books) {
+  if (event.productId == null && event.productSnapshot == null) return null;
+  const snapshot = event.productSnapshot;
+  const category = product.categoryId ? books.categories.get(product.categoryId) : null;
+  check(typeof event.productId === 'string' && event.productId === product.id &&
+    snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot),
+    'Invalid product identity snapshot on inventory transaction.');
+  const actual = product.attributes ?? {};
+  const captured = snapshot.attributes;
+  const actualKeys = Object.keys(actual).sort();
+  const capturedKeys = captured && typeof captured === 'object' && !Array.isArray(captured)
+    ? Object.keys(captured).sort() : [];
+  check(snapshot.productId === product.id && snapshot.name === product.name &&
+    snapshot.categoryId === (product.categoryId ?? null) &&
+    snapshot.categoryName === (category?.name ?? null) &&
+    actualKeys.length === capturedKeys.length &&
+    actualKeys.every((key, index) => key === capturedKeys[index] && actual[key] === captured[key]),
+    'Product classification snapshot does not match the catalog at this ledger position.');
+  return structuredClone(snapshot);
+}
+
+export function applyRow(books, { event: e, id, seq }, today) {
   check(kinds.includes(e.kind) && validDate(e.date) && e.date <= today, 'Invalid historical activity.');
   const {
     accounts,
@@ -489,10 +510,16 @@ export function applyRow(books, { event: e, id }, today) {
       p.weight = add(p.weight, q);
       p.cost = add(p.cost, c);
       p.bought = add(p.bought, q);
+      const capturedProduct = productSnapshotAt(e, p, books);
       batches.push({
         id,
+        seq,
         date: e.date,
         product: p.name,
+        productId: p.id,
+        productSnapshot: capturedProduct,
+        enteredQuantity: optional(e, 'enteredQuantity') || null,
+        enteredUnit: optional(e, 'enteredUnit') || e.unit,
         supplier: optional(e, 'supplier') || null,
         quantity: q,
         cost: c,
@@ -530,6 +557,7 @@ export function applyRow(books, { event: e, id }, today) {
         orderId = optional(e, 'orderId') || id;
       check(paid + creditApplied <= c, 'Cash plus customer credit exceeds sale amount.');
       if (e.settled === true) check(paid + creditApplied === c, 'New customer sales must be fully settled by cash and/or one customer credit.');
+      const capturedProduct = productSnapshotAt(e, p, books);
       if (e.pricingSnapshot != null) {
         const snapshot = e.pricingSnapshot;
         check(snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot),
@@ -614,7 +642,11 @@ export function applyRow(books, { event: e, id }, today) {
       method.cost = add(method.cost, distributionCost);
       method.minutes = add(method.minutes, minutes);
       sales.set(id, {
-        id, date: e.date, product: p.name, customer: cust?.name || '', customerId: cust?.id || null,
+        id, seq, date: e.date, product: p.name, productId: p.id, productSnapshot: capturedProduct,
+        enteredQuantity: optional(e, 'enteredQuantity') || null,
+        enteredUnit: optional(e, 'enteredUnit') || e.unit,
+        pricingSnapshot: e.pricingSnapshot ? structuredClone(e.pricingSnapshot) : null,
+        customer: cust?.name || '', customerId: cust?.id || null,
         method: e.method, revenue: c, remainingRefund: c, remainingSaleCredit: c,
         quantity: q, remainingQuantity: q, cost, remainingCost: cost, distributionCost, orderId,
         settled: paid + creditApplied === c,
