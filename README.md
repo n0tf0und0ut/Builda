@@ -80,7 +80,8 @@ Use `/menu` or `/help`. Financial entries use pipe-separated fields so names can
 /product Blue Dream | Flower | Brand=Brand A | Strain=Blue Dream
 /newcustomer Jordan | 555-0100 | regular customer
 /opening Blue Dream | 100 | g | 350.00
-/sale Flower | 3.5 | g | 35.00 | 35.00 | pickup | Business Cash | Jordan
+/price Blue Dream | eighth | 30.00
+/sale Blue Dream | 1 | eighth | auto | auto | pickup | Business Cash | Jordan
 /creditissue Jordan | goodwill | 10.00 | service recovery
 /creditbalance Jordan
 /loyalty
