@@ -126,3 +126,27 @@ test('customer-credit commands resolve immutable identities and reject unsupport
   await assert.rejects(executeText('/rewardvalue 1.00 | approve', ctx), /sufficient business evidence/i);
   assert.equal(calls.length, 1);
 });
+
+
+test('owner help is concise and navigates to complete command reference sections', async () => {
+  const ctx = { store: {}, ownerId: '42', updateId: 1, today: '2026-12-17' };
+  const home = await executeText('/help', ctx);
+  assert.match(home.text, /^BUILDA HELP/);
+  assert.ok(home.text.length < 700);
+  const callbacks = home.keyboard.inline_keyboard.flat().map((button) => button.callback_data);
+  assert.deepEqual(callbacks, ['helpcatalog', 'helpinventory', 'helporders', 'helpfinance', 'helpsystem', 'menu']);
+
+  const expected = {
+    helpcatalog: ['/categoryadd', '/product', '/price', '/discount', '/quote'],
+    helpinventory: ['/opening', '/purchase', '/supplierterms'],
+    helporders: ['/newcustomer', '/orderfulfill', '/orderclose', '/sale'],
+    helpfinance: ['/account', '/expense', '/creditissue', '/rewardvalue', '/loyaltyadjust'],
+    helpsystem: ['/backup', '/restore', '/history'],
+  };
+  for (const [command, requiredCommands] of Object.entries(expected)) {
+    const page = await executeText('/' + command, ctx);
+    for (const required of requiredCommands) assert.ok(page.text.includes(required), command + ' missing ' + required);
+    assert.ok(page.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'help'));
+    assert.ok(page.text.length < 1800, command + ' page is too long to scan');
+  }
+});
