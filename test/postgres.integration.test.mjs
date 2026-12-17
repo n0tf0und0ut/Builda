@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
 import { dayAt } from '../builda-engine.mjs';
+import { quotePrice } from '../builda-catalog.mjs';
 
 const enabled = Boolean(process.env.TEST_DATABASE_URL);
 test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted restore', { skip: !enabled }, async () => {
@@ -23,10 +24,17 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
     await store.append(owner, { kind: 'product', date: '2026-12-16', productId, categoryId, name: 'Flower', attributes: {} }, { requestKey: 'product-1' });
     await store.append(owner, { kind: 'customer', date: '2026-12-16', customerId: 'customer-jordan', name: 'Jordan', contact: '555-0100', note: 'regular' }, { requestKey: 'customer-1' });
     await store.append(owner, { kind: 'openingStock', date: '2026-12-16', product: 'Flower', quantity: '10', unit: 'g', amount: '100.00' }, { requestKey: 'stock-1' });
-    await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '2', unit: 'g', amount: '40.00', received: '40.00', method: 'pickup', account: 'Business Cash', customer: 'Jordan' }, { requestKey: 'sale-1' });
+    const pricing = { unitPrices: { g: '20.00' }, quantityDiscounts: [] };
+    await store.append(owner, { kind: 'productPricing', date: '2026-12-16', product: 'Flower', pricing }, { requestKey: 'pricing-1' });
+    const quote = quotePrice(pricing, 'g', 2);
+    await store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '2', unit: 'g',
+      amount: quote.total, received: quote.total, pricingSnapshot: {
+        unit: quote.unit, quantity: quote.quantity, unitPrice: quote.unitPrice,
+        discountCents: quote.discountCents, discountPercent: quote.discountPercent, totalCents: quote.totalCents,
+      }, method: 'pickup', account: 'Business Cash', customer: 'Jordan' }, { requestKey: 'sale-1' });
 
     const before = await store.state(owner, '2026-12-16');
-    assert.equal(before.version, 6);
+    assert.equal(before.version, 7);
     assert.equal(before.state.products[0].weight, 8_000_000_000);
     assert.equal(before.state.products[0].cost, 8_000);
     assert.equal(before.state.customers[0].sales, 1);
@@ -36,7 +44,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       store.append(owner, { kind: 'inflow', date: '2026-12-16', account: 'Business Cash', amount: '1.00' }, { requestKey: 'concurrent-a' }),
       store.append(owner, { kind: 'inflow', date: '2026-12-16', account: 'Business Cash', amount: '2.00' }, { requestKey: 'concurrent-b' }),
     ]);
-    assert.deepEqual(concurrent.map((x) => x.seq).sort((a,b) => a-b), [7, 8]);
+    assert.deepEqual(concurrent.map((x) => x.seq).sort((a,b) => a-b), [8, 9]);
 
     await assert.rejects(
       store.append(owner, { kind: 'sale', date: '2026-12-16', product: 'Flower', quantity: '999', unit: 'g', amount: '1.00', received: '1.00', method: 'pickup', account: 'Business Cash' }, { requestKey: 'invalid-sale' }),
@@ -67,7 +75,7 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       /evidence-based financial ceiling|Run \/rewardreview/i,
     );
     const afterInvalid = await store.state(owner, '2026-12-16');
-    assert.equal(afterInvalid.version, 8);
+    assert.equal(afterInvalid.version, 9);
 
     const backup = await store.backup(owner);
     const client = await pool.connect();
@@ -78,10 +86,11 @@ test('PostgreSQL append, replay, idempotency, concurrent writes and encrypted re
       client.release();
     }
     const restored = await store.restore(owner, backup);
-    assert.equal(restored.restored, 8);
+    assert.equal(restored.restored, 9);
     const afterRestore = await store.state(owner, '2026-12-16');
     assert.equal(afterRestore.state.summary.businessCash, 104300);
     assert.equal(afterRestore.state.products[0].weight, 8_000_000_000);
+    assert.equal(afterRestore.state.products[0].pricing.unitPrices.g, '20.00');
   } finally {
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1', [owner]).catch(() => {});
     await pool.end();
