@@ -59,6 +59,22 @@ test('interrupted dump and restore streams leave no partial archive or plaintext
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
 
+test('encrypted PostgreSQL restore stream feeds the archive to process stdin without a filename', async()=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'builda-stream-success-'));
+  const source=path.join(directory,'archive.source');
+  const encrypted=path.join(directory,'archive.enc');
+  try {
+    const payload=Buffer.from('valid custom archive input fixture');
+    await writeFile(source,payload);
+    const metadata=await encryptFile(source,encrypted,backupKey);
+    const result=await runStreamingProcess(
+      process.execPath,['-e',"let data=''; process.stdin.setEncoding('utf8'); process.stdin.on('data',chunk=>data+=chunk); process.stdin.on('end',()=>{ if(data !== 'valid custom archive input fixture') process.exit(9); process.stdout.write('consumed'); });"],
+      process.env,{input:encrypted,key:backupKey,iv:metadata.iv,authTag:metadata.authTag}
+    );
+    assert.equal(result,true);
+  } finally { await rm(directory,{recursive:true,force:true}); }
+});
+
 test('complete PostgreSQL backup restores ledger and operational state into a separate database', {skip:!enabled}, async()=>{
   const suffix=randomUUID().replaceAll('-','').slice(0,18);
   const sourceName='builda_backup_src_'+suffix;
