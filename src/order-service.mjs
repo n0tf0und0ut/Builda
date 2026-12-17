@@ -129,8 +129,14 @@ export class OrderService {
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
   async remove(ownerId,customerId,productId) {
-    await this.pool.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
-    return this.cart(ownerId,customerId);
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await this.#lockedState(ownerId,client);
+      await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
+      await client.query('COMMIT');
+      return this.cart(ownerId,customerId);
+    } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
   async submit(ownerId,customerId,customerName,idempotencyKey) {
     const client=await this.pool.connect();
