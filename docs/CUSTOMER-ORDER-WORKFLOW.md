@@ -48,7 +48,7 @@ Payment statuses are stored separately: `unpaid`, `partially_paid`, `paid`. This
 
 Pending orders expire after `BUILDA_ORDER_EXPIRY_MINUTES` (default 30; valid range 5–1440). The polling loop runs expiry processing, and all stock-changing operations also perform synchronous expiry checks. Expiry, decline, and cancellation release active reservations exactly once. Acceptance and processing retain the reservation.
 
-Telegram update IDs are used for cart actions, checkout, and owner lifecycle actions. Fulfillment uses a stable order-scoped idempotency key. Replayed updates cannot duplicate a cart increment, order, reservation transition, or sale.
+Telegram update IDs are used for cart actions, checkout, and owner lifecycle actions. Fulfillment uses a stable order-scoped idempotency key. Replayed updates cannot duplicate a cart increment, order, reservation transition, or sale, and duplicate checkout/cancellation/status/fulfillment callbacks do not repeat customer or owner notifications.
 
 ## Database tables
 
