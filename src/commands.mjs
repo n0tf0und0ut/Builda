@@ -22,7 +22,7 @@ const findProduct = (state, value) => state.products.find((x) => catalogKey(x.na
 const findCategory = (state, value) => state.categories.find((x) => catalogKey(x.name) === catalogKey(value));
 const catalogLabel = (value, kind) => {
   const label = String(value ?? '').trim();
-  if (!label || label.length > 100 || /[|\\u0000-\\u001F\\u007F]/.test(label))
+  if (!label || label.length > 100 || /[|\u0000-\u001F\u007F]/.test(label))
     throw new BuildaError(kind + ' must be 1–100 characters and cannot contain pipes or line breaks.');
   return label;
 };
