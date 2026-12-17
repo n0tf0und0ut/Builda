@@ -13,6 +13,21 @@ const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice
 const displayQuantity = (value) => { const [whole,fraction='']=String(value).split('.'); const trimmed=fraction.replace(/0+$/,''); return trimmed ? whole+'.'+trimmed : whole; };
 const addDecimal = (a,b) => { const scale=1000000000n; const units=(v)=>{const [w,f='']=String(v).split('.');return BigInt(w)*scale+BigInt(f.padEnd(9,'0'));}; const n=units(a)+units(b), whole=(n/scale).toString(), fraction=(n%scale).toString().padStart(9,'0').replace(/0+$/,''); return fraction?whole+'.'+fraction:whole; };
 
+
+async function enqueueExpiryNotifications(client,ownerId,orderId,customerId) {
+  const notifications=[
+    {role:'customer',recipient:String(customerId),key:'order-expired:'+orderId+':customer',
+      text:'Your pending order '+orderId+' expired. Its inventory reservation has been released.'},
+    {role:'owner',recipient:String(ownerId),key:'order-expired:'+orderId+':owner',
+      text:'CUSTOMER ORDER EXPIRED\\nOrder: '+orderId+'\\nCustomer Telegram ID: '+customerId+'\\nInventory reservation released.'},
+  ];
+  for(const item of notifications) await client.query(`INSERT INTO builda_notification_outbox
+    (id,owner_id,notification_key,order_id,recipient_id,recipient_role,kind,payload,status)
+    VALUES($1,$2,$3,$4,$5,$6,'order_expired',$7::jsonb,'pending')
+    ON CONFLICT(owner_id,notification_key) DO NOTHING`,
+    [randomUUID(),String(ownerId),item.key,orderId,item.recipient,item.role,JSON.stringify({text:item.text})]);
+}
+
 export class OrderService {
   constructor(store,{expiryMinutes=30}={}) { this.store = store; this.pool = store.pool; this.secret = store.secret; if(!Number.isInteger(expiryMinutes)||expiryMinutes<5||expiryMinutes>1440) throw new TypeError('Order expiry must be 5–1440 minutes.'); this.expiryMinutes=expiryMinutes; }
 
@@ -73,6 +88,25 @@ export class OrderService {
         action TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY(owner_id,update_key)
       );
+      CREATE TABLE IF NOT EXISTS builda_notification_outbox (
+        id UUID PRIMARY KEY, owner_id TEXT NOT NULL, notification_key TEXT NOT NULL,
+        order_id UUID, recipient_id TEXT NOT NULL,
+        recipient_role TEXT NOT NULL CHECK(recipient_role IN ('customer','owner')),
+        kind TEXT NOT NULL, payload JSONB NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending','sending','delivered','failed')),
+        attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts >= 0),
+        max_attempts INTEGER NOT NULL DEFAULT 8 CHECK(max_attempts > 0),
+        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), lease_until TIMESTAMPTZ,
+        failure_code TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), delivered_at TIMESTAMPTZ,
+        UNIQUE(owner_id,notification_key)
+      );
+      CREATE INDEX IF NOT EXISTS builda_notification_due
+        ON builda_notification_outbox(owner_id,next_attempt_at,created_at)
+        WHERE status='pending';
+      CREATE INDEX IF NOT EXISTS builda_notification_failed
+        ON builda_notification_outbox(owner_id,created_at DESC)
+        WHERE status='failed';
       `);
       await client.query('COMMIT');
     } catch (error) {
@@ -87,8 +121,11 @@ export class OrderService {
     const owner=String(ownerId);
     await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
     const head=await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
-    const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id",[owner]);
-    for(const item of expired.rows) await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
+    const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id,customer_id",[owner]);
+    for(const item of expired.rows) {
+      await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
+      await enqueueExpiryNotifications(client,owner,item.id,item.customer_id);
+    }
     const rows=await this.store.events(owner,client);
     if(rows.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
     return replay(rows,dayAt(Date.now()));
@@ -293,9 +330,82 @@ export class OrderService {
       await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
       await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
       const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id,customer_id",[owner]);
-      for(const item of expired.rows) await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
+      for(const item of expired.rows) {
+        await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
+        await enqueueExpiryNotifications(client,owner,item.id,item.customer_id);
+      }
       await client.query('COMMIT');
       return expired.rows;
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
+
+  async claimNotifications(ownerId,limit=20,leaseSeconds=60) {
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const owner=String(ownerId);
+      await client.query(`UPDATE builda_notification_outbox
+        SET status=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'pending' END,
+            lease_until=NULL,next_attempt_at=NOW(),updated_at=NOW(),
+            failure_code=CASE WHEN attempts>=max_attempts THEN COALESCE(failure_code,'DELIVERY_LEASE_EXPIRED') ELSE failure_code END
+        WHERE owner_id=$1 AND status='sending' AND lease_until<=NOW()`,[owner]);
+      const claimed=await client.query(`WITH due AS (
+          SELECT id FROM builda_notification_outbox
+          WHERE owner_id=$1 AND status='pending' AND next_attempt_at<=NOW()
+          ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT $2
+        )
+        UPDATE builda_notification_outbox AS n
+        SET status='sending',attempts=n.attempts+1,
+            lease_until=NOW()+make_interval(secs=>$3),updated_at=NOW()
+        FROM due WHERE n.id=due.id
+        RETURNING n.id,n.recipient_id,n.payload,n.attempts,n.max_attempts`,
+        [owner,Math.max(1,Math.min(100,limit)),Math.max(15,leaseSeconds)]);
+      await client.query('COMMIT');
+      return claimed.rows;
+    } catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;} finally{client.release();}
+  }
+
+  async markNotificationDelivered(id) {
+    const result=await this.pool.query(`UPDATE builda_notification_outbox
+      SET status='delivered',delivered_at=NOW(),lease_until=NULL,failure_code=NULL,updated_at=NOW()
+      WHERE id=$1 AND status='sending'`,[id]);
+    return result.rowCount===1;
+  }
+
+  async markNotificationFailed(id,error) {
+    const status=Number(error?.status ?? error?.statusCode ?? error?.response?.status);
+    const code=Number.isInteger(status)?'TELEGRAM_HTTP_'+status:
+      (typeof error?.code==='string'&&/^[A-Z0-9_]{1,48}$/.test(error.code)?error.code:'TELEGRAM_DELIVERY_FAILED');
+    const result=await this.pool.query(`UPDATE builda_notification_outbox
+      SET status=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'pending' END,
+          next_attempt_at=NOW()+make_interval(secs=>LEAST(3600,30*power(2,GREATEST(attempts-1,0))::integer)),
+          lease_until=NULL,failure_code=$2,updated_at=NOW()
+      WHERE id=$1 AND status='sending'
+      RETURNING status,attempts,max_attempts`,[id,code]);
+    return result.rows[0] ?? null;
+  }
+
+  async deliverNotifications(api,ownerId,limit=20) {
+    const claimed=await this.claimNotifications(ownerId,limit);
+    const result={claimed:claimed.length,delivered:0,retryable:0,failed:0};
+    for(const item of claimed) {
+      try {
+        await api.sendMessage(item.recipient_id,String(item.payload?.text ?? 'Builda notification'));
+        if(await this.markNotificationDelivered(item.id)) result.delivered++;
+      } catch(error) {
+        const state=await this.markNotificationFailed(item.id,error);
+        if(state?.status==='failed') result.failed++;
+        else if(state) result.retryable++;
+      }
+    }
+    return result;
+  }
+
+  async failedNotifications(ownerId,limit=20) {
+    const result=await this.pool.query(`SELECT id,order_id,recipient_role,kind,attempts,max_attempts,failure_code,created_at
+      FROM builda_notification_outbox WHERE owner_id=$1 AND status='failed'
+      ORDER BY created_at DESC LIMIT $2`,[String(ownerId),Math.max(1,Math.min(50,limit))]);
+    return result.rows;
+  }
+
 }
