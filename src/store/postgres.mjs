@@ -227,7 +227,9 @@ export class PostgresStore {
       const lines=await client.query('SELECT * FROM builda_order_lines WHERE order_id=$1 ORDER BY line_no',[orderId]);
       if(!lines.rowCount) throw new BuildaError('Order has no line items.');
       const reservations=await client.query("SELECT product_id,quantity_nanograms::text FROM builda_inventory_reservations WHERE order_id=$1 AND status='active' FOR UPDATE",[orderId]);
-      if(reservations.rowCount!==lines.rowCount) throw new BuildaError('The order reservation is incomplete. Fulfillment was stopped.');
+      const reservationMap=new Map(reservations.rows.map(x=>[x.product_id,BigInt(x.quantity_nanograms)]));
+      if(reservationMap.size!==lines.rowCount || lines.rows.some(line=>reservationMap.get(line.product_id)!==BigInt(line.quantity_nanograms)))
+        throw new BuildaError('The order reservation does not match its immutable line quantities. Fulfillment was stopped.');
       const creditCents=cents(String(creditApplied));
       const totalCents=Number(order.total_cents);
       if(!Number.isSafeInteger(totalCents)||creditCents>totalCents) throw new BuildaError('Credit applied exceeds the order total.');
