@@ -1,4 +1,5 @@
 import { BuildaError } from '../builda-engine.mjs';
+import { quotePrice } from '../builda-catalog.mjs';
 
 const dollars = (c) => '$' + (Number(c) / 100).toFixed(2);
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,100);
@@ -172,9 +173,19 @@ async function showCart(api,chatId,orders,ownerId,customerId){
   const catalog=await orders.catalog(ownerId);
   const lines=cart.map(x=>{
     const p=catalog.find(y=>y.id===x.product_id&&y.unit===x.unit);
-    return {x,p};
+    let quote=null;
+    if(p) {
+      try { quote=quotePrice(p.pricing,x.unit,x.quantity); } catch {}
+    }
+    return {x,p,quote};
   });
-  const text='YOUR CART\n'+lines.map(({x,p})=>clean(p?.name??'Unavailable product')+' — '+x.quantity+' '+x.unit+(p?' — $'+p.price+' each':' — unavailable')).join('\n')+'\n\nPrices and availability are revalidated when you submit.';
+  const totalCents=lines.reduce((sum,line)=>sum+(line.quote?.totalCents??0),0);
+  const hasUnavailable=lines.some(line=>!line.p||!line.quote);
+  const text='YOUR CART\\n'+lines.map(({x,p,quote})=>{
+    if(!p||!quote) return clean(p?.name??'Unavailable product')+' — '+x.quantity+' '+x.unit+' — price or availability changed';
+    return clean(p.name)+' — '+x.quantity+' '+x.unit+' — '+dollars(quote.totalCents)+
+      (quote.discountPercent>0?' ('+quote.discountPercent+'% quantity discount)':'');
+  }).join('\\n')+'\\n\\n'+(hasUnavailable?'Review unavailable items before submitting.':'Estimated total: '+dollars(totalCents))+'\\nPrices and availability are revalidated at checkout.';
   const rows=lines.flatMap(({x,p})=>[
     [{text:'−',callback_data:'cdec:'+x.product_id},{text:'+',callback_data:'cinc:'+x.product_id+':'+x.unit},{text:'Remove '+clean(p?.name??x.product_id).slice(0,35),callback_data:'cremove:'+x.product_id}],
   ]);
