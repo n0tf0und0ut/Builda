@@ -1,3 +1,4 @@
+import { parseCategoryFields, validateProductAttributes, validatePricing } from './builda-catalog.mjs';
 import { progressHistory, forecast } from './builda-progression.mjs';
 import { beginEntry } from './builda-journal.mjs';
 import { strategyState, capitalPlan } from './builda-strategy.mjs';
@@ -103,6 +104,8 @@ const optional = (e, k) => (e[k] == null || e[k] === '' ? '' : record(e, k));
 const sum = (rows, fn) => rows.reduce((a, r) => add(a, fn(r)), 0);
 const fraction = (c, q, total) => rounded(BigInt(c) * BigInt(q), BigInt(total));
 export const kinds = [
+  'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing',
   'account',
   'inflow',
   'expense',
@@ -162,6 +165,8 @@ const nonfinancial = new Set([
   'time',
   'reconcile',
   'product',
+  'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing',
 ]);
 export const financialMonth = (e) =>
   e && validDate(e.date) && (!nonfinancial.has(e.kind) ||
@@ -172,6 +177,7 @@ export const hasVerifiedCashStatements = (m) =>
 export function newBooks() {
   const accounts = new Map(),
     products = new Map(),
+    categories = new Map(),
     debts = new Map(),
     receivables = new Map(),
     payables = new Map(),
@@ -208,6 +214,7 @@ export function newBooks() {
     accounts,
     accountCount: 0,
     products,
+    categories,
     debts,
     receivables,
     payables,
@@ -385,10 +392,49 @@ export function applyRow(books, { event: e, id }, today) {
       books.customerIds.set(stableId, n);
       break;
     }
+    case 'categoryCreate': {
+      const n = name(e.name), key = n.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US');
+      check(![...books.categories.values()].some((category) => category.name.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US') === key),
+        'A category with this name already exists.');
+      const categoryId = e.categoryId || id;
+      check(!books.categories.has(categoryId), 'Category ID is already assigned.');
+      books.categories.set(categoryId, { id: categoryId, name: n, fields: parseCategoryFields(e.fields ?? []), archived: false });
+      break;
+    }
+    case 'categoryRename': {
+      const category = entity(books.categories, e.categoryId, 'Category');
+      const n = name(e.name), key = n.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US');
+      check(![...books.categories.values()].some((item) => item.id !== category.id &&
+        item.name.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en-US') === key),
+        'A category with this name already exists.');
+      category.name = n;
+      break;
+    }
+    case 'categoryFields': {
+      const category = entity(books.categories, e.categoryId, 'Category');
+      category.fields = parseCategoryFields(e.fields ?? []);
+      break;
+    }
+    case 'categoryArchive':
+    case 'categoryRestore': {
+      const category = entity(books.categories, e.categoryId, 'Category');
+      category.archived = e.kind === 'categoryArchive';
+      break;
+    }
     case 'product': {
       const n = name(e.name);
+      const category = e.categoryId ? entity(books.categories, e.categoryId, 'Category') : null;
+      if (category) {
+        check(!category.archived, 'Restore this category before assigning new products to it.');
+        check(e.attributes && typeof e.attributes === 'object', 'Product attributes are required.');
+      }
       fresh(products, n, {
+        id: e.productId || id,
         name: n,
+        categoryId: category?.id ?? null,
+        attributes: category ? validateProductAttributes(category.fields, e.attributes) : {},
+        active: true,
+        pricing: { unitPrices: {}, quantityDiscounts: [] },
         weight: 0,
         cost: 0,
         bought: 0,
@@ -397,6 +443,25 @@ export function applyRow(books, { event: e, id }, today) {
         cogs: 0,
         lastSale: null,
       });
+      break;
+    }
+    case 'productUpdate': {
+      const p = entity(products, e.product, 'Product');
+      const category = entity(books.categories, e.categoryId, 'Category');
+      check(!category.archived, 'Restore this category before assigning products to it.');
+      p.categoryId = category.id;
+      p.attributes = validateProductAttributes(category.fields, e.attributes);
+      break;
+    }
+    case 'productArchive':
+    case 'productRestore': {
+      const p = entity(products, e.product, 'Product');
+      p.active = e.kind === 'productRestore';
+      break;
+    }
+    case 'productPricing': {
+      const p = entity(products, e.product, 'Product');
+      p.pricing = validatePricing(e.pricing);
       break;
     }
     case 'openingStock':
@@ -1364,6 +1429,7 @@ export function reportBooks(
     decisions: [...decisions.values()],
     accounts: a,
     products: p,
+    categories: [...books.categories.values()],
     debts: d,
     receivables: r,
     payables: ap,
