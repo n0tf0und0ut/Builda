@@ -362,11 +362,57 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
         keyboard: { inline_keyboard: [
           [{ text: 'Pricing', callback_data: 'productpricing ' + product.id },
             ...(category ? [{ text: 'Category', callback_data: 'categoryview ' + category.id }] : [])],
-          [{ text: 'Edit classification', callback_data: 'productedithelp ' + product.id }],
+          [{ text: 'History', callback_data: 'producthistory ' + product.id }, { text: 'Edit classification', callback_data: 'productedithelp ' + product.id }],
           [{ text: product.active === false ? 'Restore product' : 'Archive product',
             callback_data: (product.active === false ? 'productrestoreid ' : 'productarchiveid ') + product.id }],
           [{ text: 'All products', callback_data: 'products' }, { text: 'Inventory', callback_data: 'stock' }],
         ] } };
+    }
+    case 'producthistory': {
+      requireFields(1, '/producthistory Product-ID');
+      const { state } = await stateResult();
+      const product = state.products.find((item) => item.id === values[0]);
+      if (!product) throw new BuildaError('Product not found.');
+      const entries = [
+        ...(state.batches ?? []).filter((item) => item.productId === product.id).map((item) => ({
+          ...item, type: item.source === 'purchase' ? 'PURCHASE' : 'OPENING STOCK', amount: item.cost, isSale: false,
+        })),
+        ...(state.sales ?? []).filter((item) => item.productId === product.id).map((item) => ({
+          ...item, type: 'SALE', amount: item.revenue, isSale: true,
+        })),
+      ].sort((a, b) => a.date.localeCompare(b.date) || (a.seq ?? 0) - (b.seq ?? 0));
+      const totalPages = Math.max(1, Math.ceil(entries.length / 20));
+      const page = values[1] ? Number(values[1]) : 1;
+      if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) throw new BuildaError('History page does not exist.');
+      const shown = entries.slice().reverse().slice((page - 1) * 20, page * 20);
+      const lines = shown.map((item) => {
+        const quantity = item.enteredQuantity
+          ? item.enteredQuantity + ' ' + unitLabel(item.enteredUnit)
+          : grams(item.quantity);
+        const classification = item.productSnapshot
+          ? [item.productSnapshot.categoryName, ...Object.entries(item.productSnapshot.attributes ?? {}).map(([key, value]) => key + '=' + value)]
+            .filter(Boolean).join(' · ')
+          : 'Legacy classification not captured';
+        const detail = item.isSale
+          ? [item.customer, item.method].filter(Boolean).join(' · ')
+          : [item.supplier].filter(Boolean).join(' · ');
+        const price = item.pricingSnapshot
+          ? ' · ' + item.pricingSnapshot.unitPrice + '/' + unitLabel(item.pricingSnapshot.unit) +
+            (item.pricingSnapshot.discountPercent ? ' · discount ' + item.pricingSnapshot.discountPercent + '%' : '')
+          : '';
+        return item.date + ' · ' + item.type + ' · ' + quantity + ' · ' + dollars(item.amount) +
+          (detail ? ' · ' + safe(detail) : '') + price + '\n' + safe(classification);
+      });
+      const keyboard = [
+        ...(page > 1 || page < totalPages ? [[
+          ...(page > 1 ? [{ text: 'Previous', callback_data: 'producthistory ' + product.id + '|' + (page - 1) }] : []),
+          ...(page < totalPages ? [{ text: 'Next', callback_data: 'producthistory ' + product.id + '|' + (page + 1) }] : []),
+        ]] : []),
+        [{ text: 'Back to product', callback_data: 'productview ' + product.id }],
+      ];
+      return { text: 'TRANSACTION HISTORY — ' + safe(product.name) + '\n' +
+        (entries.length ? lines.join('\n') + (totalPages > 1 ? '\nPage ' + page + ' of ' + totalPages : '') : 'No inventory or sales history yet.'),
+        keyboard: { inline_keyboard: keyboard } };
     }
     case 'productedithelp': {
       requireFields(1, '/productedithelp Product-ID');
