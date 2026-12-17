@@ -263,11 +263,12 @@ test('inventory and sale history preserve the product classification that existe
 
 test('archiving a category blocks new assignments but does not freeze existing active products', () => {
   const rows = [
-    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: [] }, 1),
-    row('product', { name: 'Blue Dream', categoryId: 'flower', attributes: {} }, 2),
-    row('openingStock', { product: 'Blue Dream', quantity: '28', unit: 'g', amount: '50.00' }, 3),
-    row('categoryArchive', { categoryId: 'flower' }, 4),
-    row('purchase', { product: 'Blue Dream', quantity: '7', unit: 'g', amount: '20.00', paid: '20.00', account: 'Cash' }, 5),
+    row('account', { name: 'Cash', domain: 'business', amount: '100.00' }, 1),
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: [] }, 2),
+    row('product', { name: 'Blue Dream', categoryId: 'flower', attributes: {} }, 3),
+    row('openingStock', { product: 'Blue Dream', quantity: '28', unit: 'g', amount: '50.00' }, 4),
+    row('categoryArchive', { categoryId: 'flower' }, 5),
+    row('purchase', { product: 'Blue Dream', quantity: '7', unit: 'g', amount: '20.00', paid: '20.00', account: 'Cash' }, 6),
   ];
   assert.equal(replay(rows, date).products[0].weight, 35_000_000_000);
 });
