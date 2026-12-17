@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { access, link, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
 import { replay, dayAt } from '../builda-engine.mjs';
@@ -375,7 +376,7 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
 }
 export { createDatabaseBackup, restoreDatabaseBackup, encryptFile, decryptFile, databaseFingerprint, captureSnapshot, manifestMac, runStreamingProcess };
 
-if(import.meta.url===new URL(process.argv[1]??'', 'file:').href) {
+if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const [operation,...args]=process.argv.slice(2);
   if(operation==='backup') {
     const outputPath=args[0]??('builda-'+new Date().toISOString().replace(/[:.]/g,'-')+'.dump.enc');
