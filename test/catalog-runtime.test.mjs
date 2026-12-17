@@ -117,6 +117,7 @@ test('category and product browse screens are linked by stable IDs', async () =>
   const productScreen = await executeCallback('productview ' + product.id, ctx);
   assert.match(productScreen.text, /PRODUCT: Blue Dream/);
   assert.match(productScreen.text, /Category: Flower/);
+  assert.match(productScreen.text, /Package equivalents \(alternatives\): 112 gram, 32 eighth-ounce, 16 quarter-ounce, 8 half-ounce, 4 ounce, 1 quarter pound/);
   assert.ok(productScreen.keyboard.inline_keyboard.flat().some((button) => button.callback_data === 'categoryview ' + category.id));
   const pricing = await executeCallback('productpricing ' + product.id, ctx);
   assert.match(pricing.text, /PRICING — Blue Dream/);
