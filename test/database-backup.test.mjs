@@ -124,7 +124,9 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     assert.equal(backup.owners,1);
     assert.ok(backup.tableCounts.builda_orders>=1);
     assert.equal(before.state.summary.customerCreditLiability,2000);
-    assert.equal(before.state.summary.loyaltyRewardPayable,null,'unapproved reward value remains unknown');
+    assert.equal(before.state.summary.loyaltyRewardPayable,0,'no monetary reward payable is booked before owner approval');
+    assert.equal(before.state.rewardValue,null,'reward value remains explicitly unapproved');
+    assert.equal(before.state.loyaltyEntitlements.length,1);
     assert.equal(before.state.customers[0].creditBalance,2000);
     assert.equal(before.state.customers[0].rewardsEarned,1);
     const manifestPath=backupPath+'.manifest.json';
@@ -162,7 +164,9 @@ test('complete PostgreSQL backup restores ledger and operational state into a se
     assert.equal(after.state.products[0].weight,before.state.products[0].weight);
     assert.equal(after.state.summary.businessCash,before.state.summary.businessCash);
     assert.equal(after.state.summary.customerCreditLiability,2000);
-    assert.equal(after.state.summary.loyaltyRewardPayable,null,'unapproved reward value remains unknown after restore');
+    assert.equal(after.state.summary.loyaltyRewardPayable,0,'no monetary reward payable is booked before owner approval');
+    assert.equal(after.state.rewardValue,null,'unapproved reward value remains explicitly unapproved after restore');
+    assert.equal(after.state.loyaltyEntitlements.length,1);
     assert.equal(after.state.customers[0].creditBalance,2000);
     assert.equal(after.state.customers[0].rewardsEarned,1);
     const orderRows=await targetPool.query('SELECT status FROM builda_orders WHERE owner_id=$1',[owner]);
