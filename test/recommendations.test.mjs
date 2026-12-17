@@ -131,3 +131,24 @@ test('remaining lot age and acquisition cost remain visible after a recent sale 
   assert.equal(lots.remainingCostCents, 900);
   assert.match(lots.rationale, /weighted-average/);
 });
+
+test('30-day disposition compares all five paths and makes below-cost markdown losses explicit', () => {
+  const state = replay([
+    row('account', { name: 'Cash', domain: 'business', amount: '2000' }, 1, '2026-10-01'),
+    row('product', { name: 'High Cost Stock' }, 2, '2026-10-01'),
+    row('purchase', { product: 'High Cost Stock', quantity: '100', unit: 'g', amount: '1000', account: 'Cash' }, 3, '2026-10-01'),
+    row('sale', { product: 'High Cost Stock', quantity: '10', unit: 'g', amount: '50', received: '50',
+      method: 'pickup', account: 'Cash' }, 4, '2026-11-01'),
+  ], '2026-12-01');
+  const item = businessRecommendations(state, '2026-12-01').find((entry) => entry.type === 'stock_disposition');
+  const paths = Object.fromEntries(item.dispositionComparisons.map((entry) => [entry.disposition, entry]));
+  assert.deepEqual(Object.keys(paths).sort(), ['bundle', 'controlled_markdown', 'discontinue', 'hold', 'liquidate']);
+  assert.equal(paths.hold.status, 'quantified');
+  assert.equal(paths.bundle.status, 'requires_owner_inputs');
+  assert.equal(paths.liquidate.status, 'requires_owner_inputs');
+  assert.equal(paths.discontinue.status, 'owner_review');
+  const belowCost = paths.controlled_markdown.scenarios.find((scenario) => scenario.discountPercent === 10);
+  assert.equal(belowCost.belowWeightedCost, true);
+  assert.ok(belowCost.lossAtCurrentStockCents > 0);
+  assert.equal(item.automaticAction, false);
+});
