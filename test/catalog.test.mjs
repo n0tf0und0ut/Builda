@@ -148,3 +148,29 @@ test('automatic quotes reject totals outside the accounting engine money range',
   assert.throws(() => quotePrice(pricing, 'oz', 101), /supported transaction amount/);
   assert.equal(quotePrice(pricing, 'oz', 100).total, '999999999.00');
 });
+
+test('automatic sale snapshots are replay-verified against the product price in effect', () => {
+  const base = [
+    row('account', { name: 'Cash', domain: 'business', amount: '1000.00' }, 1),
+    row('categoryCreate', { categoryId: 'flower', name: 'Flower', fields: [] }, 2),
+    row('product', { productId: 'blue-id', name: 'Blue Dream', categoryId: 'flower', attributes: {} }, 3),
+    row('openingStock', { product: 'Blue Dream', quantity: '56', unit: 'g', amount: '100.00' }, 4),
+    row('productPricing', { product: 'Blue Dream', pricing: {
+      unitPrices: { oz: '180.00' }, quantityDiscounts: [{ unit: 'oz', minQuantity: 2, percent: 10 }],
+    } }, 5),
+  ];
+  const pricingSnapshot = {
+    unit: 'oz', quantity: 2, unitPrice: '180.00', discountCents: 3600,
+    discountPercent: 10, totalCents: 32400,
+  };
+  const sale = row('sale', {
+    product: 'Blue Dream', quantity: '56', unit: 'g', amount: '324.00', received: '324.00',
+    method: 'pickup', account: 'Cash', pricingSnapshot,
+  }, 6);
+  assert.equal(replay([...base, sale], date).products[0].revenue, 32400);
+  const tampered = row('sale', {
+    ...sale.event, amount: '300.00', received: '300.00',
+    pricingSnapshot: { ...pricingSnapshot, totalCents: 30000 },
+  }, 6);
+  assert.throws(() => replay([...base, tampered], date), /snapshot does not match/);
+});
