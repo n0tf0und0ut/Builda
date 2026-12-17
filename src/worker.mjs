@@ -19,6 +19,17 @@ export function createWorkerServices(pool, key, expiryMinutes = 30) {
   return { store, orders };
 }
 
+export async function notifyExpiredOrders(orders, api, ownerId) {
+  const expiredOrders = await orders.expire(ownerId);
+  for (const order of expiredOrders) {
+    await api.sendMessage(order.customer_id, 'Your pending order ' + order.id + ' expired. Its inventory reservation has been released.').catch(() => {});
+  }
+  if (expiredOrders.length) {
+    await api.sendMessage(ownerId, 'EXPIRED CUSTOMER ORDERS\n' + expiredOrders.map(order => order.id).join('\n')).catch(() => {});
+  }
+  return expiredOrders.length;
+}
+
 function required(env, name) {
   const value = env[name]?.trim();
   if (!value) throw new Error(`Missing required Worker secret: ${name}`);
@@ -84,5 +95,19 @@ export default {
       // Return a failure so Telegram retries; never expose secrets or ledger details.
       return new Response('Temporarily unavailable', { status: 500 });
     }
+  },
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil((async () => {
+      const configured = await runtime(env);
+      const pool = await createWorkerPool(env.HYPERDRIVE?.connectionString);
+      try {
+        const { store, orders } = createWorkerServices(pool, configured.key, configured.expiryMinutes);
+        await store.migrate();
+        await orders.migrate();
+        await notifyExpiredOrders(orders, configured.api, configured.ownerId);
+      } finally {
+        await pool.end();
+      }
+    })());
   },
 };
