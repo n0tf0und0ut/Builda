@@ -51,7 +51,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
     } else if(command==='/help'){
       await api.sendMessage(chat.id,'/shop — browse products\n/cart — review your cart\n/myorders — check order status');
     } else {
-      await api.sendMessage(chat.id,'Use /shop to browse, /cart to review your cart, or /myorders to check order status.');
+      await api.sendMessage(chat.id,'Use /shop to browse, /cart to review your cart, /myorders to check order status, or /cancelorder Order-ID to cancel an active order.');
     }
     return true;
   } catch(error) {
@@ -93,9 +93,9 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       const text='ORDER '+o.id+'\nCustomer: '+clean(o.customer_name)+'\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n'+detail.lines.map(x=>x.product_name+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
       const rows=[];
       if(o.status==='pending') rows.push([{text:'Accept',callback_data:'oa:'+id+':accepted'},{text:'Decline',callback_data:'oa:'+id+':declined'}]);
-      if(o.status==='accepted') rows.push([{text:'Start processing',callback_data:'oa:'+id+':processing'}]);
-      if(o.status==='processing') rows.push([{text:'Mark ready',callback_data:'oa:'+id+':ready'}]);
-      if(o.status==='ready') rows.push([{text:'Complete fulfillment',callback_data:'of:'+id}]);
+      if(o.status==='accepted') rows.push([{text:'Start processing',callback_data:'oa:'+id+':processing'},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
+      if(o.status==='processing') rows.push([{text:'Mark ready',callback_data:'oa:'+id+':ready'},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
+      if(o.status==='ready') rows.push([{text:'Complete fulfillment',callback_data:'of:'+id},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
       rows.push([{text:'Back to orders',callback_data:'orders'}]);
       await api.answerCallback(callback.id);
       await api.sendMessage(callback.message.chat.id,text,kb(rows));return true;
@@ -105,7 +105,7 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
       const result=await orders.transition(ownerId,id,next,String(update.update_id));
       await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+next);
       const detail=await orders.detail(ownerId,id);
-      await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.');
+      await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.'+(['declined','cancelled'].includes(next)?' The inventory reservation has been released.':''));
       await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
     }
     if(data.startsWith('of:')){
