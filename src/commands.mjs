@@ -407,7 +407,7 @@ export async function executeText(text, { store, ownerId, updateId, today = dayA
           ? [item.customer, item.method].filter(Boolean).join(' · ')
           : [item.supplier].filter(Boolean).join(' · ');
         const price = item.pricingSnapshot
-          ? ' · 
+          ? ' · ' + item.pricingSnapshot.unitPrice + '/' + unitLabel(item.pricingSnapshot.unit) +
             (item.pricingSnapshot.discountPercent ? ' · discount ' + item.pricingSnapshot.discountPercent + '%' : '')
           : '';
         return item.date + ' · ' + item.type + ' · ' + quantity + ' · ' + dollars(item.amount) +
