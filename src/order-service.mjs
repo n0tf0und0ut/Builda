@@ -107,6 +107,10 @@ export class OrderService {
       CREATE INDEX IF NOT EXISTS builda_notification_failed
         ON builda_notification_outbox(owner_id,created_at DESC)
         WHERE status='failed';
+      CREATE TABLE IF NOT EXISTS builda_application_schema_migrations (
+        version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      INSERT INTO builda_application_schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
       `);
       await client.query('COMMIT');
     } catch (error) {
