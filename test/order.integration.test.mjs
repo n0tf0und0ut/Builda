@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createPool, PostgresStore } from '../src/store/postgres.mjs';
+import { OrderService } from '../src/order-service.mjs';
+import { dayAt } from '../builda-engine.mjs';
+
+const enabled=Boolean(process.env.TEST_DATABASE_URL);
+
+test('customer orders reserve stock atomically and fulfill through the existing sale ledger', {skip:!enabled}, async()=>{
+  const pool=await createPool(process.env.TEST_DATABASE_URL);
+  const store=new PostgresStore(pool,'c'.repeat(64));
+  const orders=new OrderService(store);
+  const owner='order-test-'+randomUUID();
+  const date=dayAt(Date.now());
+  const categoryId=randomUUID(),productId=randomUUID();
+  try {
+    await store.migrate();
+    await orders.migrate();
+    await store.append(owner,{kind:'account',date,name:'Business Cash',domain:'business',amount:'1000.00'},{requestKey:'account'});
+    await store.append(owner,{kind:'categoryCreate',date,categoryId,name:'Flower',fields:[]},{requestKey:'category'});
+    await store.append(owner,{kind:'product',date,productId,categoryId,name:'Flower',attributes:{}},{requestKey:'product'});
+    const productSnapshot={productId,name:'Flower',categoryId,categoryName:'Flower',attributes:{}};
+    await store.append(owner,{kind:'openingStock',date,product:'Flower',productId,productSnapshot,quantity:'10',unit:'g',enteredQuantity:'10',enteredUnit:'g',amount:'100.00'},{requestKey:'stock'});
+    await store.append(owner,{kind:'productPricing',date,product:'Flower',pricing:{unitPrices:{g:'10.00'},quantityDiscounts:[]}},{requestKey:'pricing'});
+
+    await orders.add(owner,'customer-101',productId,'6','g');
+    await orders.add(owner,'customer-202',productId,'6','g');
+    const submitted=await orders.submit(owner,'customer-101','Customer One','submit-101');
+    assert.equal(submitted.duplicate,false);
+    assert.equal(submitted.totalCents,6000);
+    const repeated=await orders.submit(owner,'customer-101','Customer One','submit-101');
+    assert.equal(repeated.duplicate,true);
+    assert.equal(repeated.id,submitted.id);
+
+    await assert.rejects(
+      orders.submit(owner,'customer-202','Customer Two','submit-202'),
+      /Stock changed/,
+    );
+    await assert.rejects(
+      store.append(owner,{kind:'sale',date,product:'Flower',productId,productSnapshot,quantity:'5',unit:'g',amount:'50.00',received:'50.00',method:'pickup',account:'Business Cash',customer:'Walk-in'},{requestKey:'oversell-reservation'}),
+      /reserved for customer orders/,
+    );
+
+    await orders.transition(owner,submitted.id,'accepted','accept-101');
+    await orders.transition(owner,submitted.id,'processing','processing-101');
+    await orders.transition(owner,submitted.id,'ready','ready-101');
+    const fulfilled=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
+    assert.equal(fulfilled.duplicate,false);
+    assert.equal(fulfilled.sales.length,1);
+    const duplicateFulfillment=await orders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
+    assert.equal(duplicateFulfillment.duplicate,true);
+
+    const detail=await orders.detail(owner,submitted.id);
+    assert.equal(detail.order.status,'completed');
+    assert.equal(detail.order.payment_status,'paid');
+    const final=await store.state(owner,date);
+    assert.equal(final.state.products[0].weight,4_000_000_000);
+    assert.equal(final.state.sales.length,1);
+    assert.equal(final.state.sales[0].revenue,6000);
+    assert.equal(final.state.customers[0].id,'telegram:customer-101');
+  } finally {
+    await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
+    await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});
+    await pool.end();
+  }
+});
