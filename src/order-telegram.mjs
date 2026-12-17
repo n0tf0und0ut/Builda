@@ -12,7 +12,25 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
   try {
     if(callback){
       const data=String(callback.data??'');
-      if(data.startsWith('cinc:')){
+      if(data.startsWith('corder:')){
+        const id=data.slice(7), detail=await orders.customerDetail(ownerId,id,customerId), o=detail.order;
+        const lines=detail.lines.map(x=>clean(x.product_name)+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\\n');
+        const rows=[];
+        if(['pending','accepted','processing','ready'].includes(o.status)) rows.push([{text:'Cancel this order',callback_data:'cocancelask:'+id}]);
+        rows.push([{text:'Back to my orders',callback_data:'cmyorders'}]);
+        await api.answerCallback(callback.id);
+        await api.sendMessage(chat.id,'ORDER '+o.id+'\\nStatus: '+o.status+'\\nPayment: '+o.payment_status+'\\nTotal: '+dollars(o.total_cents)+'\\n\\n'+lines,kb(rows));
+      } else if(data==='cmyorders'){
+        await api.answerCallback(callback.id);
+        await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
+      } else if(data.startsWith('cocancelask:')){
+        const id=data.slice(11);
+        await api.answerCallback(callback.id);
+        await api.sendMessage(chat.id,'Cancel order '+id+'? This releases its reserved inventory.',kb([
+          [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
+          [{text:'Keep order',callback_data:'corder:'+id}],
+        ]));
+      } else if(data.startsWith('cinc:')){
         const [,productId,unit]=data.split(':');
         const item=(await orders.catalog(ownerId)).find(x=>x.id===productId&&x.unit===unit);
         if(!item) throw new BuildaError('That unit is no longer available.');
@@ -71,9 +89,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
       await api.sendMessage(chat.id,'Welcome. Browse the current catalog, add products to your cart, then submit your order for owner approval.',kb([[{text:'Browse products',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
     } else if(command==='/cart') await showCart(api,chat.id,orders,ownerId,customerId);
     else if(command==='/myorders'){
-      const rows=await orders.list(ownerId,customerId);
-      const buttons=rows.filter(x=>['pending','accepted','processing','ready'].includes(x.status)).map(x=>[{text:x.id.slice(0,8)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'cocancel:'+x.id}]);
-      await api.sendMessage(chat.id,rows.length?('YOUR ORDERS\n'+rows.map(x=>x.id+' — '+x.status+' — '+dollars(x.total_cents)).join('\n')+'\nSelect an active order below to cancel it.'):'No orders yet.',kb(buttons));
+      await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
     } else if(command==='/cancelorder'){
       const id=text.slice(command.length).trim();
       if(!id) throw new BuildaError('Syntax: /cancelorder Order-ID');
@@ -101,6 +117,12 @@ function pageNumber(value, totalPages) {
     throw new BuildaError('That catalog page does not exist. Refresh the shop and try again.');
   }
   return page;
+}
+
+async function showCustomerOrders(api,chatId,orders,ownerId,customerId){
+  const rows=await orders.list(ownerId,customerId);
+  const buttons=rows.map(x=>[{text:x.id.slice(0,8)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'corder:'+x.id}]);
+  await api.sendMessage(chatId,rows.length?'YOUR ORDERS\\nSelect an order to inspect its status and items.':'No orders yet.',kb(buttons));
 }
 
 async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categoryPage=1){
