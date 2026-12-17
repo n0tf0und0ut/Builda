@@ -158,7 +158,7 @@ test('customer cart displays quantity discounts and the correctly quoted total',
   }], 'ccart');
   h.orders.cart = async () => [{ product_id: 'product-flower', quantity: '2', unit: 'eighth' }];
   await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
-  assert.match(h.sent[0][1], /Flower — 2 eighth — \\$18\\.00 \\(10% quantity discount\\)/);
-  assert.match(h.sent[0][1], /Estimated total: \\$18\\.00/);
+  assert.match(h.sent[0][1], /Flower — 2 eighth — \$18\.00 \\(10% quantity discount\\)/);
+  assert.match(h.sent[0][1], /Estimated total: \$18\.00/);
   assert.match(h.sent[0][1], /revalidated at checkout/);
 });
