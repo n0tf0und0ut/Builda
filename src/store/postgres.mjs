@@ -32,6 +32,10 @@ function cents(value) {
   const [whole, fraction = ''] = value.split('.');
   return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
 }
+function validateCatalogLabel(value, kind) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 100 || /[|\\u0000-\\u001F\\u007F]/.test(value))
+    throw new BuildaError(kind + ' must be 1–100 characters and cannot contain pipes or line breaks.');
+}
 function validateNewEvent(input, eventId) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BuildaError('Invalid ledger event.');
   const event = structuredClone(input);
@@ -52,6 +56,13 @@ function validateNewEvent(input, eventId) {
   if (event.kind === 'sale') validateSale(event, eventId);
   if (event.kind === 'customer' && (typeof event.customerId !== 'string' || !event.customerId.trim()))
     throw new BuildaError('New customer records require an immutable customer ID.');
+  if (event.kind === 'categoryCreate') {
+    validateCatalogLabel(event.name, 'Category name');
+    if (typeof event.categoryId !== 'string' || !event.categoryId.trim())
+      throw new BuildaError('New categories require a stable category ID.');
+  }
+  if (event.kind === 'categoryRename') validateCatalogLabel(event.name, 'Category name');
+  if (event.kind === 'product') validateCatalogLabel(event.name, 'Product name');
   if (event.kind === 'product' &&
       (typeof event.categoryId !== 'string' || !event.categoryId.trim() ||
        typeof event.productId !== 'string' || !event.productId.trim()))
@@ -66,6 +77,13 @@ function validateNewEvent(input, eventId) {
       if (edit.replacement?.kind === 'customer' &&
         (typeof edit.replacement.customerId !== 'string' || !edit.replacement.customerId.trim()))
         throw new BuildaError('Corrected customer records require an immutable customer ID.');
+      if (edit.replacement?.kind === 'categoryCreate') {
+        validateCatalogLabel(edit.replacement.name, 'Category name');
+        if (typeof edit.replacement.categoryId !== 'string' || !edit.replacement.categoryId.trim())
+          throw new BuildaError('Corrected new categories require a stable category ID.');
+      }
+      if (edit.replacement?.kind === 'categoryRename') validateCatalogLabel(edit.replacement.name, 'Category name');
+      if (edit.replacement?.kind === 'product') validateCatalogLabel(edit.replacement.name, 'Product name');
       if (edit.replacement?.kind === 'product' &&
           (typeof edit.replacement.categoryId !== 'string' || !edit.replacement.categoryId.trim() ||
            typeof edit.replacement.productId !== 'string' || !edit.replacement.productId.trim()))
