@@ -240,6 +240,15 @@ export class OrderService {
     const lines=await this.pool.query('SELECT * FROM builda_order_lines WHERE order_id=$1 ORDER BY line_no',[id]);
     return {order:o.rows[0],lines:lines.rows};
   }
+  async customerDetail(ownerId,id,customerId) {
+    const o=await this.pool.query(
+      'SELECT * FROM builda_orders WHERE owner_id=$1 AND id=$2 AND customer_id=$3',
+      [String(ownerId),id,String(customerId)],
+    );
+    if(!o.rowCount) throw new BuildaError('Order not found.');
+    const lines=await this.pool.query('SELECT * FROM builda_order_lines WHERE order_id=$1 ORDER BY line_no',[id]);
+    return {order:o.rows[0],lines:lines.rows};
+  }
   async transition(ownerId,id,next,updateKey) {
     const client=await this.pool.connect();
     try{
