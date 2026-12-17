@@ -162,3 +162,30 @@ test('customer cart displays quantity discounts and the correctly quoted total',
   assert.match(h.sent[0][1], /Estimated total: \$18\.00/);
   assert.match(h.sent[0][1], /revalidated at checkout/);
 });
+
+test('duplicate checkout callbacks do not send a second owner notification', async () => {
+  const h = harness([], 'ccheckout');
+  const orderId = '55555555-5555-4555-8555-555555555555';
+  const recipients = [];
+  h.api.sendMessage = async (chatId, message) => {
+    recipients.push({ chatId, message });
+  };
+  h.orders.expiryMinutes = 30;
+  h.orders.submit = async () => ({ id: orderId, duplicate: true, totalCents: 2500 });
+  await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
+  assert.deepEqual(recipients.map(x => x.chatId), ['2001']);
+  assert.match(recipients[0].message, /already submitted/);
+});
+
+test('duplicate customer cancellation callbacks do not repeat notifications', async () => {
+  const orderId = '66666666-6666-4666-8666-666666666666';
+  const h = harness([], 'cocancel:' + orderId);
+  const recipients = [];
+  h.api.sendMessage = async (chatId, message) => {
+    recipients.push({ chatId, message });
+  };
+  h.orders.cancelCustomer = async () => ({ duplicate: true });
+  await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
+  assert.deepEqual(recipients, []);
+  assert.equal(h.answers[0][1], 'Already cancelled.');
+});
