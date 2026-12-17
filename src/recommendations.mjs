@@ -134,7 +134,12 @@ export function businessRecommendations(state, today = new Date().toISOString().
 
 export function replenishmentAssessment(state, today = new Date().toISOString().slice(0, 10)) {
   const since = windowStart(today, WINDOW_DAYS);
-  return (state.products ?? []).filter((product) => product.weight > 0).map((product) => {
+  const activeCategories = new Set((state.categories ?? []).filter((category) => !category.archived).map((category) => category.id));
+  return (state.products ?? []).filter((product) =>
+    product.active !== false &&
+    (!product.categoryId || activeCategories.has(product.categoryId)) &&
+    (product.weight > 0 || product.sold > 0 || product.bought > 0),
+  ).map((product) => {
     const sales = state.sales ?? [];
     const lifetimeSold = sales.filter((sale) => sale.product === product.name).reduce((sum, sale) => sum + sale.quantity, 0);
     const recent = sales.filter((sale) => sale.product === product.name && sale.date >= since && sale.date <= today);
