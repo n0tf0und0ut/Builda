@@ -46,7 +46,7 @@ The command writes two files:
 - `builda.dump.enc`: encrypted PostgreSQL custom-format archive.
 - `builda.dump.enc.manifest.json`: authenticated integrity and compatibility manifest.
 
-Existing output files are never overwritten. The dump is taken using an exported PostgreSQL repeatable-read snapshot. Integrity metrics are collected from that same snapshot, so the manifest and archive describe one consistent database state. Plaintext temporary dump files are removed after the operation.
+Existing output files are never overwritten. The dump is taken using an exported PostgreSQL repeatable-read snapshot. Integrity metrics are collected from that same snapshot, so the manifest and archive describe one consistent database state. The PostgreSQL archive is streamed directly through AES-256-GCM during backup and decrypted directly into `pg_restore` during recovery; no plaintext database archive is written to disk.
 
 ### Restore into a separate database
 
