@@ -246,7 +246,8 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const jarId=randomUUID();
     await store.append(owner,{kind:'product',date,productId:jarId,categoryId,name:'Jar',attributes:{}},{requestKey:'jar'});
     await store.append(owner,{kind:'productUnit',date,product:'Jar',inventoryUnit:'unit'},{requestKey:'jar-unit'});
-    await store.append(owner,{kind:'openingStock',date,product:'Jar',quantity:'3',unit:'unit',amount:'30'},{requestKey:'jar-stock'});
+    const jarSnapshot={productId:jarId,name:'Jar',categoryId,categoryName:'Flower',attributes:{}};
+    await store.append(owner,{kind:'openingStock',date,product:'Jar',productId:jarId,productSnapshot:jarSnapshot,quantity:'3',unit:'unit',enteredQuantity:'3',enteredUnit:'unit',amount:'30.00'},{requestKey:'jar-stock'});
     await store.append(owner,{kind:'productPricing',date,product:'Jar',pricing:{unitPrices:{unit:'15.00'},quantityDiscounts:[]}},{requestKey:'jar-price'});
     await orders.add(owner,'jar-customer',jarId,'1','unit','jar-add-1');
     await orders.add(owner,'jar-customer',jarId,'1','unit','jar-add-2');

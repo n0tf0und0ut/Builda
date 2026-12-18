@@ -45,7 +45,7 @@ Key decisions:
 
 ## Product catalog
 
-The category-first catalog, configurable product fields, weight and countable inventory units, per-product pricing, quantity discounts, lot traceability and revenue projections are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). The consolidated implementation is under review in PR #14; merge and staging acceptance remain pending.
+The category-first catalog, configurable product fields, weight and countable inventory units, per-product pricing, quantity discounts, lot traceability and revenue projections are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). The consolidated implementation is under review in PR #14; merge and release authorization remain pending.
 
 ## Product boundaries
 
@@ -69,7 +69,7 @@ npm test
 npm start
 ```
 
-Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`. See [Operations](docs/OPERATIONS.md), [Architecture](docs/ARCHITECTURE.md), [Complete PostgreSQL Backup and Restore](docs/BACKUP-AND-RESTORE.md), [Durable Notifications](docs/NOTIFICATIONS.md), [Staging Acceptance](docs/STAGING-ACCEPTANCE.md), and [Cloudflare Workers + Neon deployment](docs/CLOUDFLARE.md).
+Set `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`. See [Operations](docs/OPERATIONS.md), [Architecture](docs/ARCHITECTURE.md), [Complete PostgreSQL Backup and Restore](docs/BACKUP-AND-RESTORE.md), [Durable Notifications](docs/NOTIFICATIONS.md), [Optional Operational Acceptance](docs/STAGING-ACCEPTANCE.md), and [Cloudflare Workers + Neon deployment](docs/CLOUDFLARE.md).
 
 ## Telegram command reference
 
@@ -100,9 +100,9 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 
 ## Release status
 
-<badge>Staging acceptance required</badge>
+<badge>PostgreSQL CI required</badge>
 
-The customer-credit and loyalty runtime is merged to main. The consolidated catalog, inventory, ordering and stock-intelligence work remains under PR #14. Do not treat green CI as proof of live Telegram or staging acceptance. Production requires the owner to provision the selected runtime, configure secrets, and complete isolated staging acceptance. The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md); [EthioDeploy](docs/ETHIODEPLOY.md) is the legacy polling path.
+The customer-credit and loyalty runtime is merged to main. The consolidated catalog, inventory, ordering and stock-intelligence work remains under PR #14. Passing PostgreSQL CI does not verify behavior on live Telegram. A separate staging environment is not required. Live smoke checks follow explicit deployment authorization; see the [optional acceptance checklist](docs/STAGING-ACCEPTANCE.md). The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md); [EthioDeploy](docs/ETHIODEPLOY.md) is the legacy polling path.
 
 ## Deployment options
 
