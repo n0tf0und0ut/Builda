@@ -225,7 +225,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
   assert.ok(home.text.length < 200);
   const callbacks = home.keyboard.inline_keyboard.flat().map((button) => button.callback_data);
   assert.deepEqual(callbacks, [
-    'report', 'stock', 'recommend', 'decisions', 'customers', 'replenish', 'creditbalance', 'orders', 'loyalty', 'notifications', 'help', 'simulate',
+    'report', 'stock', 'recommend', 'replenish', 'decisions', 'customers', 'orders', 'history', 'simulate',
     'helpcatalog', 'helpinventory', 'helporders', 'helpfinance', 'helpsystem', 'menu',
   ]);
   assert.ok(home.keyboard.inline_keyboard.flat().every((button) =>
@@ -239,7 +239,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
     helpcatalog: ['catalog', 'categories', 'products'],
     helpinventory: ['stock', 'replenish'],
     helporders: ['customers', 'orders'],
-    helpfinance: ['report', 'creditbalance', 'loyalty', 'rewardreview', 'simulate'],
+    helpfinance: ['report', 'creditbalance', 'loyalty', 'rewardreview', 'decisions', 'simulate'],
     helpsystem: ['history', 'notifications', 'backup', 'restore'],
   };
   for (const [section, destinations] of Object.entries(expected)) {
