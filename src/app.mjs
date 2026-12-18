@@ -30,8 +30,11 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
       } else {
         try {
           await api.editMessage(chat.id, callback.message.message_id, result.text, result.keyboard ?? mainMenu);
-        } catch {
-          await api.sendMessage(chat.id, result.text, result.keyboard ?? mainMenu);
+        } catch (error) {
+          // An unchanged message is already correct. An ambiguous response may
+          // have applied the edit; sending again can fork the owner dashboard.
+          if (error?.editOutcome !== 'missing-target') return;
+          await api.sendMessage(chat.id, result.text, result.keyboard ?? mainMenu).catch(() => {});
         }
       }
     } catch (error) {

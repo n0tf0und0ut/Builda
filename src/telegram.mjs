@@ -15,6 +15,11 @@ export class TelegramApi {
       const error = new Error(`Telegram API error: ${method}`);
       error.status = Number(data.error_code ?? response.status);
       error.code = 'TELEGRAM_API_ERROR';
+      if (method === 'editMessageText' && error.status === 400) {
+        const description = String(data.description ?? '');
+        if (description.startsWith('Bad Request: message is not modified')) error.editOutcome = 'unchanged';
+        if (description === 'Bad Request: message to edit not found') error.editOutcome = 'missing-target';
+      }
       throw error;
     }
     return data.result;
