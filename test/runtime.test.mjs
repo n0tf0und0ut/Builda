@@ -282,13 +282,15 @@ test('owner can create, review and close a durable strategy decision without ove
   assert.match(history.text, /Outcome: pending/);
   await assert.rejects(executeText('/decision Bad date | Metric | 1 | 2 | 2026-02-31 |  | reason', ctx), /valid date/);
   await assert.rejects(executeText('/decision Bad measure | Metric | 1 | 2 | 2027-01-01 | cash | reason', ctx), /Tracked measure/);
-  const outcome = await executeText('/outcome decision-1 | partly met | Inventory value reached $375 | Supplier delay limited the reduction', ctx);
+  await assert.rejects(executeText('/outcome decision-1 | partly met | premature | review', ctx), /not due for review/);
+  const reviewedCtx = { ...ctx, today: '2027-01-17' };
+  const outcome = await executeText('/outcome decision-1 | partly met | Inventory value reached $375 | Supplier delay limited the reduction', reviewedCtx);
   assert.match(outcome.text, /Recorded as ledger entry/);
   assert.equal(appended[2].event.kind, 'strategyOutcome');
   assert.equal(appended[2].event.decision, 'decision-1');
   assert.equal(appended[2].event.result, 'partly met');
-  await assert.rejects(executeText('/outcome missing | met | done | note', ctx), /Decision ID not found/);
+  await assert.rejects(executeText('/outcome missing | met | done | note', reviewedCtx), /Decision ID not found/);
   await assert.rejects(executeText('/outcome decision-1 | met | done | note', {
-    ...ctx, store: { ...store, state: async () => ({ state: { decisions: [{ ...decision, outcome: { result: 'partly met' } }] }, rows: [] }) },
+    ...reviewedCtx, store: { ...store, state: async () => ({ state: { decisions: [{ ...decision, outcome: { result: 'partly met' } }] }, rows: [] }) },
   }), /already has an outcome/);
 });
