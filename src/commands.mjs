@@ -887,7 +887,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
       const trackedMetric = (values[5] ?? '').trim();
       if (trackedMetric && !['businessCash', 'debt', 'receivables', 'inventory'].includes(trackedMetric)) throw new BuildaError('Tracked measure must be businessCash, debt, receivables, inventory, or blank.');
       if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(values[4]) || !Number.isFinite(Date.parse(values[4] + 'T00:00:00Z')) || new Date(values[4] + 'T00:00:00Z').toISOString().slice(0,10) !== values[4] || values[4] < today) throw new BuildaError('Review date must be a valid date today or later.');
-      requireFields(7, '/decision Title | metric | baseline | target | review date YYYY-MM-DD | tracked measure or blank | reason');
+      if (values.length < 7 || values.slice(0,5).some(v => !v) || !values[6]) throw new BuildaError('Syntax: /decision Title | metric | baseline | target | review date YYYY-MM-DD | tracked measure or blank | reason');
       const result = await store.append(ownerId, { kind: 'strategyDecision', date: today, name: catalogLabel(values[0], 'Decision title'), metric: catalogLabel(values[1], 'Metric'), baseline: catalogLabel(values[2], 'Baseline'), target: catalogLabel(values[3], 'Target'), reviewDate: values[4], trackedMetric, note: catalogLabel(values[6], 'Reason') }, { requestKey: String(updateId ?? randomUUID()) });
       return { text: result.duplicate ? 'That Telegram update was already recorded.' : 'Decision recorded.\nDecision ID: ' + result.id + '\nReview date: ' + values[4], keyboard: { inline_keyboard: [[{ text: 'Decision history', callback_data: 'decisions' }, { text: 'Main menu', callback_data: 'menu' }]] } };
     }
