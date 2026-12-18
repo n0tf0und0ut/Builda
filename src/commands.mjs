@@ -56,7 +56,8 @@ const menu = [
   [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Cash scenarios', callback_data: 'simulate' }],
   [{ text: 'Products & categories', callback_data: 'catalog' }],
   [{ text: 'Inventory', callback_data: 'stock' }],
-  [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Customers', callback_data: 'customers' }],
+  [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Decisions', callback_data: 'decisions' }],
+  [{ text: 'Customers', callback_data: 'customers' }],
   [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
   [{ text: 'Orders', callback_data: 'orders' }, { text: 'Loyalty', callback_data: 'loyalty' }],
   [{ text: 'Notifications', callback_data: 'notifications' }],
@@ -103,6 +104,7 @@ Review business performance, customer credit, loyalty activity, and owner-define
       [{ text: 'Financial summary', callback_data: 'report' }],
       [{ text: 'Customer credits', callback_data: 'creditbalance' }, { text: 'Loyalty', callback_data: 'loyalty' }],
       [{ text: 'Reward review', callback_data: 'rewardreview' }],
+      [{ text: 'Decision history', callback_data: 'decisions' }],
       [{ text: 'Cash scenarios', callback_data: 'simulate' }],
     ],
   },
@@ -877,6 +879,32 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
         review.missing.length ? 'Missing evidence: ' + review.missing.join('; ') : 'Evidence threshold met; owner approval is still required.',
         review.note,
       ].join('\n'), keyboard: mainMenu };
+    }
+    case 'decisionhelp':
+      return { text: 'RECORD A BUSINESS DECISION\nSend: /decision Title | metric | baseline | target | review date YYYY-MM-DD | tracked measure or blank | reason\nTracked measures: businessCash, debt, receivables, inventory. A decision is an auditable record; it does not execute a financial or inventory action.', keyboard: { inline_keyboard: [[{ text: 'Decision history', callback_data: 'decisions' }, { text: 'Main menu', callback_data: 'menu' }]] } };
+    case 'decision': {
+      requireFields(5, '/decision Title | metric | baseline | target | review date YYYY-MM-DD | tracked measure or blank | reason');
+      const trackedMetric = (values[5] ?? '').trim();
+      if (trackedMetric && !['businessCash', 'debt', 'receivables', 'inventory'].includes(trackedMetric)) throw new BuildaError('Tracked measure must be businessCash, debt, receivables, inventory, or blank.');
+      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(values[4]) || !Number.isFinite(Date.parse(values[4] + 'T00:00:00Z')) || new Date(values[4] + 'T00:00:00Z').toISOString().slice(0,10) !== values[4] || values[4] < today) throw new BuildaError('Review date must be a valid date today or later.');
+      requireFields(7, '/decision Title | metric | baseline | target | review date YYYY-MM-DD | tracked measure or blank | reason');
+      const result = await store.append(ownerId, { kind: 'strategyDecision', date: today, name: catalogLabel(values[0], 'Decision title'), metric: catalogLabel(values[1], 'Metric'), baseline: catalogLabel(values[2], 'Baseline'), target: catalogLabel(values[3], 'Target'), reviewDate: values[4], trackedMetric, note: catalogLabel(values[6], 'Reason') }, { requestKey: String(updateId ?? randomUUID()) });
+      return { text: result.duplicate ? 'That Telegram update was already recorded.' : 'Decision recorded.\nDecision ID: ' + result.id + '\nReview date: ' + values[4], keyboard: { inline_keyboard: [[{ text: 'Decision history', callback_data: 'decisions' }, { text: 'Main menu', callback_data: 'menu' }]] } };
+    }
+    case 'decisions': {
+      const { state } = await stateResult();
+      const rows = (state.decisions ?? []).slice().sort((a,b) => b.date.localeCompare(a.date));
+      return { text: rows.length ? 'DECISION HISTORY\\n' + rows.map(d => [d.title, 'ID: ' + d.id, 'Recorded: ' + d.date + ' · Review: ' + d.reviewDate, 'Metric: ' + d.metric + ' · baseline ' + d.baseline + ' · target ' + d.target, d.trackedMetric ? 'Recorded baseline: ' + d.recordedBaseline + ' · current value is shown at outcome entry' : 'No linked financial measure', 'Reason: ' + d.reason, d.outcome ? 'Outcome: ' + d.outcome.result + ' · ' + d.outcome.date + ' · actual: ' + d.outcome.actual + ' · ' + d.outcome.note : 'Outcome: pending'].join('\\n')).join('\\n\\n') : 'No decisions recorded. Use /decisionhelp to record a decision.', keyboard: { inline_keyboard: [[{ text: 'Record decision', callback_data: 'decisionhelp' }, { text: 'Main menu', callback_data: 'menu' }]] } };
+    }
+    case 'outcome': {
+      requireFields(4, '/outcome Decision-ID | met, partly met, not met or inconclusive | actual result | review note');
+      const { state } = await stateResult();
+      const decision = (state.decisions ?? []).find(item => item.id === values[0]);
+      if (!decision) throw new BuildaError('Decision ID not found.');
+      if (decision.outcome) throw new BuildaError('This decision already has an outcome. Use an auditable correction rather than overwriting it.');
+      const result = values[1].toLowerCase();
+      if (!['met', 'partly met', 'not met', 'inconclusive'].includes(result)) throw new BuildaError('Choose met, partly met, not met or inconclusive.');
+      return append({ kind: 'strategyOutcome', date: today, decision: decision.id, result, actual: catalogLabel(values[2], 'Actual result'), note: catalogLabel(values[3], 'Review note') });
     }
     case 'recommend': {
       const { state } = await stateResult();
