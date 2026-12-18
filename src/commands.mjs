@@ -122,6 +122,7 @@ Review the ledger or access backup and recovery actions. The encrypted ledger ba
 const helpHomeKeyboard = { inline_keyboard: [
   [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Inventory', callback_data: 'stock' }],
   [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Replenishment', callback_data: 'replenish' }],
+  [{ text: 'Decision history', callback_data: 'decisions' }],
   [{ text: 'Customers', callback_data: 'customers' }, { text: 'Order inbox', callback_data: 'orders' }],
   [{ text: 'Ledger history', callback_data: 'history' }],
   [{ text: 'Cash scenarios', callback_data: 'simulate' }],
