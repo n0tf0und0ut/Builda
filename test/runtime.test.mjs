@@ -225,7 +225,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
   assert.ok(home.text.length < 200);
   const callbacks = home.keyboard.inline_keyboard.flat().map((button) => button.callback_data);
   assert.deepEqual(callbacks, [
-    'report', 'stock', 'recommend', 'replenish', 'customers', 'orders', 'history', 'simulate',
+    'report', 'stock', 'recommend', 'decisions', 'customers', 'replenish', 'creditbalance', 'orders', 'loyalty', 'notifications', 'help', 'simulate',
     'helpcatalog', 'helpinventory', 'helporders', 'helpfinance', 'helpsystem', 'menu',
   ]);
   assert.ok(home.keyboard.inline_keyboard.flat().every((button) =>
@@ -253,4 +253,42 @@ test('owner help is button-driven and exposes no slash-command instructions', as
     assert.ok(buttons.some((button) => button.callback_data === 'menu'));
     assert.ok(page.text.length < 500, section + ' page should remain concise');
   }
+});
+
+
+test('owner can create, review and close a durable strategy decision without overwriting history', async () => {
+  const appended = [];
+  const decision = { id: 'decision-1', title: 'Reduce slow stock', metric: 'Inventory value', baseline: '$500', target: '$300',
+    trackedMetric: 'inventory', recordedBaseline: 50000, date: '2026-12-17', reviewDate: '2027-01-17',
+    reason: 'Reduce tied-up working capital', outcome: null };
+  const store = {
+    state: async () => ({ state: { decisions: [decision] }, rows: [] }),
+    append: async (_owner, event, options) => { appended.push({ event, options }); return { duplicate: false, seq: appended.length, id: 'decision-1' }; },
+  };
+  const ctx = { store, ownerId: '42', updateId: 123, today: '2026-12-17' };
+  const help = await executeText('/decisionhelp', ctx);
+  assert.match(help.text, /baseline and target/);
+  const created = await executeText('/decision Reduce slow stock | Inventory value | $500 | $300 | 2027-01-17 | inventory | Reduce tied-up working capital', ctx);
+  assert.match(created.text, /Decision ID: decision-1/);
+  assert.equal(appended[0].event.kind, 'strategyDecision');
+  assert.equal(appended[0].event.trackedMetric, 'inventory');
+  assert.equal(appended[0].event.reviewDate, '2027-01-17');
+  assert.equal(appended[0].options.requestKey, '123');
+  const untracked = await executeText('/decision Improve repeat purchasing | Repeat rate | unknown | 20% | 2027-02-01 |  | Measure repeat orders', ctx);
+  assert.match(untracked.text, /Decision recorded/);
+  assert.equal(appended[1].event.trackedMetric, '');
+  const history = await executeText('/decisions', ctx);
+  assert.match(history.text, /Reduce slow stock/);
+  assert.match(history.text, /Outcome: pending/);
+  await assert.rejects(executeText('/decision Bad date | Metric | 1 | 2 | 2026-02-31 |  | reason', ctx), /valid date/);
+  await assert.rejects(executeText('/decision Bad measure | Metric | 1 | 2 | 2027-01-01 | cash | reason', ctx), /Tracked measure/);
+  const outcome = await executeText('/outcome decision-1 | partly met | Inventory value reached $375 | Supplier delay limited the reduction', ctx);
+  assert.match(outcome.text, /Recorded as ledger entry/);
+  assert.equal(appended[2].event.kind, 'strategyOutcome');
+  assert.equal(appended[2].event.decision, 'decision-1');
+  assert.equal(appended[2].event.result, 'partly met');
+  await assert.rejects(executeText('/outcome missing | met | done | note', ctx), /Decision ID not found/);
+  await assert.rejects(executeText('/outcome decision-1 | met | done | note', {
+    ...ctx, store: { ...store, state: async () => ({ state: { decisions: [{ ...decision, outcome: { result: 'partly met' } }] }, rows: [] }) },
+  }), /already has an outcome/);
 });
