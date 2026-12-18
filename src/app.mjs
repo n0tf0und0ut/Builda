@@ -19,11 +19,14 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
   if (await handleOwnerOrderUpdate(update, { api, orders, ownerId })) return;
 
   if (callback) {
+    // Catalog navigation is read-only; clear Telegram's spinner before replaying the ledger.
+    const acknowledgedEarly = callback.data === 'catalog';
+    if (acknowledgedEarly) await api.answerCallback(callback.id).catch(() => {});
     try {
       const result = await executeCallback(callback.data, {
         store, orders, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
       });
-      await api.answerCallback(callback.id);
+      if (!acknowledgedEarly) await api.answerCallback(callback.id);
       if (result.action === 'backup') {
         const backup = await store.backup(ownerId);
         await api.sendDocument(chat.id, `builda-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(backup));
@@ -38,7 +41,7 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
         }
       }
     } catch (error) {
-      await api.answerCallback(callback.id, 'Unable to complete.').catch(() => {});
+      if (!acknowledgedEarly) await api.answerCallback(callback.id, 'Unable to complete.').catch(() => {});
       await api.sendMessage(chat.id, error instanceof Error ? error.message : helpError, mainMenu).catch(() => {});
     }
     return;

@@ -28,3 +28,20 @@ for (const [label,result,sends] of cases) test(label,async (t)=>{
   assert.equal(calls.find(x=>x.method==='editMessageText').body.message_id,22);
   assert.equal(calls.filter(x=>x.method==='sendMessage').length,sends);
 });
+
+for (const acknowledgementFails of [false,true]) test(
+  'catalog acknowledges before its ledger read' + (acknowledgementFails ? ' and survives an expired callback' : ''),
+  async () => {
+    const calls=[];
+    const api={
+      async answerCallback() { calls.push('ack'); if(acknowledgementFails) throw Error('expired'); },
+      async editMessage(chatId,messageId) { assert.equal(chatId,id); assert.equal(messageId,22); calls.push('edit'); },
+      async sendMessage() { assert.fail('catalog must edit the current dashboard'); },
+    };
+    const state={ categories:[],products:[] };
+    await handleUpdate({...update,callback_query:{...update.callback_query,data:'catalog'}},{
+      api, ownerId:String(id), orders:{}, store:{async state(){calls.push('read'); return {state};}},
+    });
+    assert.deepEqual(calls,['ack','read','edit']);
+  }
+);
