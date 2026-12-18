@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
-import { OrderService } from '../src/order-service.mjs';
+import { OrderService, checkoutFingerprint } from '../src/order-service.mjs';
+import { quotePrice } from '../builda-catalog.mjs';
 import { dayAt } from '../builda-engine.mjs';
 
 const enabled=Boolean(process.env.TEST_DATABASE_URL);
@@ -87,11 +88,26 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const submitted=await orders.submit(owner,'customer-101','Customer One','submit-101');
     assert.equal(submitted.duplicate,false);
     assert.equal(submitted.totalCents,6000);
+    // Old active orders remain visible even behind many more recent closed orders.
+    await pool.query(`INSERT INTO builda_orders(id,owner_id,customer_id,customer_name,status,total_cents,expires_at,idempotency_key,created_at)
+      SELECT gen_random_uuid(),$1,'closed-customer','Closed','cancelled',0,NOW()+INTERVAL '1 minute','closed-'||n,NOW()+INTERVAL '1 minute'
+      FROM generate_series(1,35) n`,[owner]);
+    assert.ok((await orders.list(owner,null,{activeOnly:true})).some(x=>x.id===submitted.id));
+    const history=await orders.list(owner,null,{paged:true});
+    assert.equal(history.length,31);
+    assert.ok((await orders.list(owner,null,{paged:true,after:history[29].id})).some(x=>x.id===submitted.id));
     const repeated=await orders.submit(owner,'customer-101','Customer One','submit-101');
     assert.equal(repeated.duplicate,true);
     assert.equal(repeated.id,submitted.id);
+    const oldPrice={unitPrices:{g:'10.00'},quantityDiscounts:[]};
+    await orders.add(owner,'quoted-checkout',productId,'1','g','quoted-cart');
+    const oldQuote=checkoutFingerprint(owner,'quoted-checkout',[{productId,quantity:'1',unit:'g',pricing:quotePrice(oldPrice,'g','1')}],(await orders.cart(owner,'quoted-checkout'))[0].generation);
     // Later catalog price edits must not alter the submitted order snapshot.
     await store.append(owner,{kind:'productPricing',date,product:'Flower',pricing:{unitPrices:{g:'99.00',eighth:'70.00'},quantityDiscounts:[]}},{requestKey:'pricing-after-checkout'});
+    assert.deepEqual(await orders.submit(owner,'quoted-checkout','Quote customer','old-quote-submit',oldQuote),{needsReview:true});
+    assert.equal((await orders.cart(owner,'quoted-checkout')).length,1);
+    assert.equal((await orders.list(owner,'quoted-checkout')).length,0);
+    await orders.remove(owner,'quoted-checkout',productId,'quoted-cart-remove');
     await store.append(owner,{kind:'sale',date,product:'Trim',productId:product2Id,productSnapshot:product2Snapshot,quantity:'6',unit:'g',amount:'60.00',received:'60.00',method:'pickup',account:'Business Cash',customer:'Walk-in'},{requestKey:'trim-sale'});
 
     await assert.rejects(
@@ -120,6 +136,10 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal(reservationState.rows[0].status,'active');
     const restartedOrders=new OrderService(store);
     await restartedOrders.transition(owner,submitted.id,'ready','ready-101');
+    await assert.rejects(restartedOrders.transition(owner,submitted.id,'completed','invalid-completion'),/not allowed/);
+    await assert.rejects(restartedOrders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',cashReceived:'59.99'}),/full order total/);
+    assert.equal((await restartedOrders.detail(owner,submitted.id)).order.payment_status,'unpaid');
+
     reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
     assert.equal(reservationState.rows[0].status,'active');
     await assert.rejects(
@@ -223,6 +243,22 @@ test('customer orders reserve stock atomically and fulfill through the existing 
       orders.submit(owner,'archived-product-customer','Archived Product Customer','submit-archived-product'),
       /no longer published/,
     );
+    const jarId=randomUUID();
+    await store.append(owner,{kind:'product',date,productId:jarId,categoryId,name:'Jar',attributes:{}},{requestKey:'jar'});
+    await store.append(owner,{kind:'productUnit',date,product:'Jar',inventoryUnit:'unit'},{requestKey:'jar-unit'});
+    await store.append(owner,{kind:'openingStock',date,product:'Jar',quantity:'3',unit:'unit',amount:'30'},{requestKey:'jar-stock'});
+    await store.append(owner,{kind:'productPricing',date,product:'Jar',pricing:{unitPrices:{unit:'15.00'},quantityDiscounts:[]}},{requestKey:'jar-price'});
+    await orders.add(owner,'jar-customer',jarId,'1','unit','jar-add-1');
+    await orders.add(owner,'jar-customer',jarId,'1','unit','jar-add-2');
+    const jarQuote=quotePrice({unitPrices:{unit:'15.00'},quantityDiscounts:[]},'unit','2');
+    const jarToken=checkoutFingerprint(owner,'jar-customer',[{productId:jarId,unit:'unit',quantity:'2',pricing:jarQuote}],(await orders.cart(owner,'jar-customer'))[0].generation);
+    const jarOrder=await orders.submit(owner,'jar-customer','Jar Customer','jar-submit',jarToken);
+    assert.equal(jarOrder.totalCents,3000);
+    assert.equal((await orders.detail(owner,jarOrder.id)).lines[0].quantity_nanograms,'2000000000');
+    await orders.cancelCustomer(owner,jarOrder.id,'jar-customer','jar-cancel');
+    await orders.add(owner,'jar-customer',jarId,'2','unit','jar-rebuild');
+    assert.deepEqual(await orders.submit(owner,'jar-customer','Jar Customer','jar-stale-submit',jarToken),{needsReview:true});
+    assert.equal((await orders.cart(owner,'jar-customer'))[0].quantity,'2');
   } finally {
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});

@@ -164,7 +164,7 @@ test('customer cart displays quantity discounts and the correctly quoted total',
 });
 
 test('duplicate checkout callbacks do not send a second owner notification', async () => {
-  const h = harness([], 'ccheckout');
+  const h = harness([], 'ccheckout:' + 'A'.repeat(43));
   const orderId = '55555555-5555-4555-8555-555555555555';
   const recipients = [];
   h.api.sendMessage = async (chatId, message) => {
@@ -209,4 +209,19 @@ test('/cancelorder text command requires confirmation before releasing inventory
   assert.match(sent[0][1], /Confirm cancellation/);
   assert.equal(sent[0][2].inline_keyboard[0][0].callback_data, 'cocancel:77777777-7777-4777-8777-777777777777');
   assert.equal(sent[0][2].inline_keyboard[1][0].callback_data, 'corder:77777777-7777-4777-8777-777777777777');
+});
+
+test('changed order quote presents current cost and another confirmation', async () => {
+  const h = harness([{id:'x',name:'Catalog item',unit:'unit',pricing:{unitPrices:{unit:'22.00'},quantityDiscounts:[]}}], 'ccheckout:'+'A'.repeat(43));
+  h.orders.cart = async () => [{product_id:'x',quantity:'1',unit:'unit'}];
+  h.orders.submit = async (...args) => {
+    assert.equal(args[4],'A'.repeat(43));
+    return {needsReview:true};
+  };
+  await handleCustomerOrderUpdate(h.update,{api:h.api,orders:h.orders,ownerId:'1001'});
+  assert.match(h.answers[0][1],/changed/);
+  assert.equal(h.sent.length,1);
+  const button=h.sent[0][2].inline_keyboard.flat().find(b=>b.text==='Confirm order · $22.00');
+  assert.match(button.callback_data,/^ccheckout:[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(button.callback_data,h.update.callback_query.data);
 });

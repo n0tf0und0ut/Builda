@@ -1,13 +1,21 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { replay, dayAt, BuildaError } from '../builda-engine.mjs';
 import { RETAIL_UNITS, quantityInNanograms, quotePrice } from '../builda-catalog.mjs';
+
+export function checkoutFingerprint(ownerId, customerId, lines, cartGeneration = 'legacy') {
+  const canonical = lines.map(({ productId, unit, quantity, pricing }) => [
+    productId, unit, displayQuantity(quantity), pricing.unitPrice, pricing.grossCents,
+    pricing.discountCents, pricing.discountPercent, pricing.totalCents,
+  ]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+  return createHash('sha256').update(JSON.stringify([String(ownerId),String(customerId),cartGeneration,canonical])).digest('base64url');
+}
 
 const TRANSITIONS = {
   pending: new Set(['accepted','declined','cancelled']),
   accepted: new Set(['processing','declined','cancelled']),
   processing: new Set(['ready','declined','cancelled']),
-  ready: new Set(['completed','cancelled']),
+  ready: new Set(['cancelled']),
 };
 const safe = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0,120);
 const displayQuantity = (value) => { const [whole,fraction='']=String(value).split('.'); const trimmed=fraction.replace(/0+$/,''); return trimmed ? whole+'.'+trimmed : whole; };
@@ -112,6 +120,7 @@ export class OrderService {
       CREATE TABLE IF NOT EXISTS builda_application_schema_migrations (
         version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE builda_carts ADD COLUMN IF NOT EXISTS generation UUID NOT NULL DEFAULT gen_random_uuid();
       INSERT INTO builda_application_schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
       DO $builda$
       BEGIN
@@ -174,8 +183,14 @@ export class OrderService {
     });
   }
   async cart(ownerId, customerId) {
-    const r=await this.pool.query('SELECT product_id,quantity::text,unit FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 ORDER BY product_id',[String(ownerId),String(customerId)]);
+    const r=await this.pool.query(`SELECT l.product_id,l.quantity::text,l.unit,c.generation
+      FROM builda_cart_lines l JOIN builda_carts c USING(owner_id,customer_id)
+      WHERE l.owner_id=$1 AND l.customer_id=$2 ORDER BY l.product_id`,[String(ownerId),String(customerId)]);
     return r.rows.map(row=>({...row,quantity:displayQuantity(row.quantity)}));
+  }
+  async #bumpCart(client, ownerId, customerId) {
+    await client.query('UPDATE builda_carts SET generation=$3,updated_at=NOW() WHERE owner_id=$1 AND customer_id=$2',
+      [String(ownerId),String(customerId),randomUUID()]);
   }
   async add(ownerId, customerId, productId, quantity, unit, updateKey=randomUUID()) {
     const client=await this.pool.connect();
@@ -206,6 +221,7 @@ export class OrderService {
         ON CONFLICT(owner_id,customer_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity,unit=EXCLUDED.unit`,
         [String(ownerId),String(customerId),productId,decimalString(totalQuantity),unit]);
       await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'add']);
+      await this.#bumpCart(client,ownerId,customerId);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
@@ -224,6 +240,7 @@ export class OrderService {
         else await client.query('UPDATE builda_cart_lines SET quantity=$4 WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId,next]);
       }
       await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'decrease']);
+      await this.#bumpCart(client,ownerId,customerId);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
@@ -237,11 +254,12 @@ export class OrderService {
       if(prior.rowCount){await client.query('COMMIT');return this.cart(ownerId,customerId);}
       await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2 AND product_id=$3',[String(ownerId),String(customerId),productId]);
       await client.query('INSERT INTO builda_cart_actions(owner_id,update_key,customer_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),String(customerId),'remove']);
+      await this.#bumpCart(client,ownerId,customerId);
       await client.query('COMMIT');
       return this.cart(ownerId,customerId);
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
-  async submit(ownerId,customerId,customerName,idempotencyKey) {
+  async submit(ownerId,customerId,customerName,idempotencyKey, expectedQuote = null) {
     const client=await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -267,6 +285,11 @@ export class OrderService {
         if(!Number.isSafeInteger(total)) throw new BuildaError('Order total exceeds Builda’s supported financial precision.');
         lines.push({productId:p.id,name:p.name,category:c.name,attributes:p.attributes??{},quantity:line.quantity,unit:line.unit,nanograms:ng.toString(),unitPriceCents:Math.round(Number(quote.unitPrice)*100),lineTotalCents:lineCents,pricing:{...quote,unitPrices:p.pricing.unitPrices,quantityDiscounts:p.pricing.quantityDiscounts}});
       }
+      const cartState=await client.query('SELECT generation FROM builda_carts WHERE owner_id=$1 AND customer_id=$2 FOR UPDATE',[owner,customer]);
+      if(expectedQuote!==null && expectedQuote!==checkoutFingerprint(owner,customer,lines,cartState.rows[0]?.generation??'legacy')) {
+        await client.query('ROLLBACK');
+        return {needsReview:true};
+      }
       const id=randomUUID();
       await client.query(`INSERT INTO builda_orders(id,owner_id,customer_id,customer_name,status,total_cents,expires_at,idempotency_key)
         VALUES($1,$2,$3,$4,'pending',$5,NOW()+($7 * INTERVAL '1 minute'),$6)`,
@@ -280,15 +303,22 @@ export class OrderService {
           [owner,id,x.productId,x.nanograms]);
       }
       await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2',[owner,customer]);
+      await this.#bumpCart(client,owner,customer);
       await client.query('COMMIT');
       return {id,duplicate:false,totalCents:total};
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
-  async list(ownerId, customerId=null) {
+  async list(ownerId, customerId=null, { activeOnly=false, after=null, paged=false }={}) {
     const args=[String(ownerId)];
     let where='owner_id=$1';
     if(customerId!==null){args.push(String(customerId));where+=' AND customer_id=$2';}
-    const r=await this.pool.query(`SELECT id,customer_id,customer_name,status,payment_status,total_cents,created_at,expires_at FROM builda_orders WHERE ${where} ORDER BY created_at DESC LIMIT 30`,args);
+    if(activeOnly) where+=" AND status IN ('pending','accepted','processing','ready')";
+    if(after!==null){
+      if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(after)) throw new BuildaError('That orders page is no longer available.');
+      args.push(after);
+      where+=' AND (created_at,id) < (SELECT created_at,id FROM builda_orders WHERE owner_id=$1 AND id=$'+args.length+(customerId!==null?' AND customer_id=$2':'')+')';
+    }
+    const r=await this.pool.query(`SELECT id,customer_id,customer_name,status,payment_status,total_cents,created_at,expires_at FROM builda_orders WHERE ${where} ORDER BY created_at DESC,id DESC LIMIT ${activeOnly||paged||after!==null?31:30}`,args);
     return r.rows;
   }
   async detail(ownerId,id) {
