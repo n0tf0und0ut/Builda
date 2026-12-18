@@ -59,6 +59,8 @@ test('Worker PostgreSQL migration matches the canonical production migration', a
   const canonical = await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8');
   const normalize = (sql) => sql.replace(/\s+/g, ' ').trim();
   assert.ok(executed.some((sql) => normalize(sql) === normalize(canonical)));
+  const previewSchema = await readFile(new URL('../migrations/002_restore_previews.sql', import.meta.url), 'utf8');
+  assert.ok(executed.some((sql) => normalize(sql) === normalize(previewSchema)));
   assert.ok(executed.includes('BEGIN'));
   assert.ok(executed.includes('SELECT pg_advisory_xact_lock(746271, 1)'));
   assert.ok(executed.includes('COMMIT'));

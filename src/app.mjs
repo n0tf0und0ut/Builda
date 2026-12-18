@@ -5,6 +5,17 @@ import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from './order-teleg
 const ownerMessage = 'This bot is private and restricted to its configured owner.';
 const helpError = 'That action could not be verified. Check /history before retrying a financial entry.';
 
+const restoreAction = /^ledgerrestore:(confirm|cancel):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const maxRestoreBytes = 16 * 1024 * 1024;
+const restoreError = 'Restore could not be completed. No unverified backup can be applied. Check the ledger before trying again.';
+
+async function showRestoreResult(api, chat, callback, text) {
+  try { await api.editMessage(chat.id, callback.message.message_id, text, mainMenu); }
+  catch (error) {
+    if (error?.editOutcome === 'missing-target') await api.sendMessage(chat.id,text,mainMenu).catch(()=>{});
+  }
+}
+
 export async function handleUpdate(update, { api, store, orders, ownerId }) {
   const message = update.message;
   const callback = update.callback_query;
@@ -14,6 +25,24 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
   if (chat.type !== 'private' || String(chat.id) !== String(actor.id)) return;
   if (String(actor.id) !== String(ownerId)) {
     await handleCustomerOrderUpdate(update, { api, orders, ownerId });
+    return;
+  }
+  const restore = callback && restoreAction.exec(String(callback.data ?? ''));
+  if (restore) {
+    await api.answerCallback(callback.id).catch(()=>{});
+    const [,action,token] = restore;
+    let outcome;
+    try {
+      if (action === 'cancel') {
+        outcome = await store.cancelRestore(ownerId,token) ? 'Restore canceled. No ledger entries changed.' : 'This restore preview is no longer current.';
+      } else {
+        const result = await store.confirmRestore(ownerId,token);
+        outcome = result ? `Restore complete. ${result.restored} ledger entries verified and restored.` : 'This restore preview is no longer current. Upload the backup again if needed.';
+      }
+    } catch {
+      outcome = restoreError;
+    }
+    await showRestoreResult(api,chat,callback,outcome);
     return;
   }
   if (await handleOwnerOrderUpdate(update, { api, orders, ownerId })) return;
@@ -49,12 +78,19 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
 
   if (message.document) {
     try {
+      if (Number(message.document.file_size ?? 0) > maxRestoreBytes) throw Error('Restore document too large');
       const raw = await api.downloadFile(message.document.file_id);
-      const backup = JSON.parse(raw);
-      const result = await store.restore(ownerId, backup);
-      await api.sendMessage(chat.id, `Restore complete. ${result.restored} ledger entries verified and restored.`, mainMenu);
+      if (new TextEncoder().encode(raw).length > maxRestoreBytes) throw Error('Restore document too large');
+      const preview = await store.stageRestore(ownerId,JSON.parse(raw),update.update_id);
+      if (!preview) return;
+      await api.sendMessage(chat.id,`Backup verified: ${preview.records} ledger entries. Nothing has changed. Restore is allowed only into an empty ledger. The preview expires in 15 minutes.`,{
+        inline_keyboard: [
+          [{text:'Confirm restore',callback_data:'ledgerrestore:confirm:'+preview.token}],
+          [{text:'Cancel',callback_data:'ledgerrestore:cancel:'+preview.token}],
+        ],
+      });
     } catch (error) {
-      await api.sendMessage(chat.id, error instanceof Error ? error.message : helpError, mainMenu);
+      await api.sendMessage(chat.id, restoreError, mainMenu);
     }
     return;
   }

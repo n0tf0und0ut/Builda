@@ -964,7 +964,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
     case 'backup':
       return { action: 'backup', keyboard: mainMenu };
     case 'restore':
-      return { text: 'Send the encrypted Builda JSON backup as a document in this private chat. Restore is accepted only into an empty ledger.', keyboard: mainMenu };
+      return { text: 'Send the encrypted Builda JSON backup in this private chat. Verify the preview, then tap Confirm restore. Only an empty ledger can be restored.', keyboard: mainMenu };
     default:
       return { text: 'Unknown command. Use /help.', keyboard: mainMenu };
   }

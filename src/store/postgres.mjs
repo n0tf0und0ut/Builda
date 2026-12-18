@@ -23,6 +23,17 @@ CREATE TABLE IF NOT EXISTS builda_schema_migrations (
 );
 INSERT INTO builda_schema_migrations(version) VALUES (1) ON CONFLICT DO NOTHING;
 `;
+// This short-lived workflow table is additive; full archives from before it remain compatible.
+const RESTORE_PREVIEW_SCHEMA = `
+CREATE TABLE IF NOT EXISTS builda_restore_previews (
+  owner_id TEXT PRIMARY KEY,
+  update_id BIGINT NOT NULL,
+  staged_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  token UUID,
+  expires_at TIMESTAMPTZ,
+  archive TEXT
+);
+`;
 import { ledgerKey, seal, unseal, unsealAuthenticated } from '../../builda-crypto.mjs';
 import { replay, dayAt, BuildaError, correctionEdits } from '../../builda-engine.mjs';
 import { rewardReview } from '../../builda-loyalty.mjs';
@@ -127,6 +138,7 @@ export class PostgresStore {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(746271, 1)');
       await client.query(INITIAL_SCHEMA);
+      await client.query(RESTORE_PREVIEW_SCHEMA);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -371,8 +383,7 @@ export class PostgresStore {
     return {format:'builda-encrypted-ledger-v2', ownerId:owner, revision, exportedAt, events, manifest};
   }
 
-  async restore(ownerId, backup) {
-    const owner = String(ownerId);
+  async validateRestore(owner, backup) {
     if (backup?.format === 'builda-encrypted-ledger-v1')
       throw new BuildaError('Legacy backup has no authenticated manifest. Use an independently verified offline recovery procedure.');
     if (!backup || backup.format !== 'builda-encrypted-ledger-v2' || backup.ownerId !== owner ||
@@ -405,28 +416,85 @@ export class PostgresStore {
     } catch {
       throw new BuildaError('Backup integrity could not be verified. No records were restored.');
     }
+    return { backup, manifest };
+  }
+
+  async writeValidatedRestore(client, owner, { backup, manifest }) {
+    await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING', [owner]);
+    const head = await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE', [owner]);
+    if (Number(head.rows[0].revision) !== 0) throw new BuildaError('Restore requires an empty Builda ledger.');
+    for (let i=0; i<backup.events.length; i++) {
+      const row = backup.events[i];
+      await client.query('INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',
+        [owner,row.seq,row.id,row.created,manifest.requestKeys[i],row.event]);
+    }
+    await client.query('UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1', [owner,backup.revision]);
+    return {restored:backup.revision};
+  }
+
+  async restore(ownerId, backup) {
+    const owner = String(ownerId);
+    const validated = await this.validateRestore(owner, backup);
+    return this.restoreTransaction(client => this.writeValidatedRestore(client, owner, validated));
+  }
+
+  async restoreTransaction(write) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING', [owner]);
-      const head = await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE', [owner]);
-      if (Number(head.rows[0].revision) !== 0) throw new BuildaError('Restore requires an empty Builda ledger.');
-      for (let i=0; i<backup.events.length; i++) {
-        const row = backup.events[i];
-        await client.query(
-          'INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',
-          [owner,row.seq,row.id,row.created,manifest.requestKeys[i],row.event],
-        );
-      }
-      await client.query('UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1', [owner, backup.revision]);
+      const result = await write(client);
       await client.query('COMMIT');
-      return {restored:backup.revision};
+      return result;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
       throw error;
     } finally {
       client.release();
     }
+  }
+
+  async stageRestore(ownerId, backup, updateId) {
+    const owner = String(ownerId);
+    if (!Number.isSafeInteger(updateId) || updateId < 0) throw new BuildaError('Restore request is not current.');
+    const validated = await this.validateRestore(owner, backup);
+    // Keep encrypted rows and the encrypted manifest only; never persist decrypted balances.
+    const {format,ownerId:archiveOwner,revision,exportedAt,events,manifest} = validated.backup;
+    const archive = JSON.stringify({format,ownerId:archiveOwner,revision,exportedAt,manifest,
+      events:events.map(({seq,id,created,event})=>({seq,id,created,event}))});
+    const token = crypto.randomUUID();
+    const {rows} = await this.pool.query(`
+      INSERT INTO builda_restore_previews(owner_id,update_id,token,expires_at,archive)
+      VALUES($1,$2,$3,clock_timestamp() + interval '15 minutes',$4)
+      ON CONFLICT(owner_id) DO UPDATE SET update_id=EXCLUDED.update_id,staged_at=EXCLUDED.staged_at,token=EXCLUDED.token,
+        expires_at=EXCLUDED.expires_at,archive=EXCLUDED.archive
+      WHERE builda_restore_previews.update_id < EXCLUDED.update_id
+        OR builda_restore_previews.staged_at < clock_timestamp() - interval '7 days'
+      RETURNING token
+    `, [owner,updateId,token,archive]);
+    return rows.length ? { token, records: revision } : null;
+  }
+
+  async cancelRestore(ownerId, token) {
+    const {rowCount} = await this.pool.query(`
+      UPDATE builda_restore_previews SET token=NULL,expires_at=NULL,archive=NULL
+      WHERE owner_id=$1 AND token=$2
+    `,[String(ownerId),token]);
+    return rowCount === 1;
+  }
+
+  async confirmRestore(ownerId, token) {
+    const owner = String(ownerId);
+    return this.restoreTransaction(async client => {
+      const {rows} = await client.query(`
+        SELECT archive,expires_at > clock_timestamp() AS fresh
+        FROM builda_restore_previews WHERE owner_id=$1 AND token=$2 FOR UPDATE
+      `,[owner,token]);
+      if (!rows.length) return null;
+      await client.query('UPDATE builda_restore_previews SET token=NULL,expires_at=NULL,archive=NULL WHERE owner_id=$1',[owner]);
+      if (!rows[0].fresh) return null;
+      const validated = await this.validateRestore(owner,JSON.parse(rows[0].archive));
+      return this.writeValidatedRestore(client,owner,validated);
+    });
   }
 }
 
