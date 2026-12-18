@@ -267,7 +267,7 @@ test('owner can create, review and close a durable strategy decision without ove
   };
   const ctx = { store, ownerId: '42', updateId: 123, today: '2026-12-17' };
   const help = await executeText('/decisionhelp', ctx);
-  assert.match(help.text, /baseline and target/);
+  assert.match(help.text, /baseline \\| target/);
   const created = await executeText('/decision Reduce slow stock | Inventory value | $500 | $300 | 2027-01-17 | inventory | Reduce tied-up working capital', ctx);
   assert.match(created.text, /Decision ID: decision-1/);
   assert.equal(appended[0].event.kind, 'strategyDecision');
