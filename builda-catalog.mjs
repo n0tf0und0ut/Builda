@@ -26,7 +26,7 @@ export function quantityInNanograms(quantity, unit) {
   const unitKey = String(unit ?? '').toLowerCase();
   if (!Object.hasOwn(RETAIL_UNITS, unitKey)) throw new Error('Choose g, eighth, quarter, half, oz, qp, hp, p or unit.');
   const { numerator, denominator } = decimal(quantity);
-  if (unitKey === 'unit' && denominator !== 1n) throw new Error('Countable inventory quantities must be whole units.');
+  if (unitKey === 'unit' && numerator % denominator !== 0n) throw new Error('Countable inventory quantities must be whole units.');
   const factorNanograms = RETAIL_UNITS[unitKey];
   const exactNanograms = numerator * BigInt(factorNanograms);
   if (exactNanograms % denominator !== 0n) throw new Error('That quantity cannot be represented exactly in the inventory unit.');

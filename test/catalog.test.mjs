@@ -286,3 +286,8 @@ test('FIFO lot depletion tracks remaining lot age without replacing weighted-ave
 });
 
 test('countable inventory stays in item units through ledger sales',()=>{const state=replay([row('account',{name:'Cash',domain:'business',amount:'1000'},1),row('product',{name:'Jar'},2),row('productUnit',{product:'Jar',inventoryUnit:'unit'},3),row('openingStock',{product:'Jar',quantity:'3',unit:'unit',amount:'30'},4),row('sale',{product:'Jar',quantity:'1',unit:'unit',amount:'20',received:'20',method:'pickup',account:'Cash',settled:true},5)],date);assert.equal(state.products[0].inventoryUnit,'unit');assert.equal(state.products[0].weight,2000000000);});
+
+test('count quantities accept PostgreSQL scale-zero formatting but reject real fractions', () => {
+  assert.equal(quantityInNanograms('2.000000000','unit'),'2000000000');
+  assert.throws(()=>quantityInNanograms('2.000000001','unit'),/whole units/);
+});
