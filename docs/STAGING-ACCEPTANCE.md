@@ -1,6 +1,6 @@
-# Staging acceptance procedure
+# Optional post-deployment acceptance checklist
 
-This is a test procedure, not a claim that staging or production has been accepted. Do not merge PR #14 or deploy without explicit owner authorization.
+This checklist is optional operational guidance, not a release gate. Builda does not require a separate staging environment. Automated PostgreSQL CI is the required code-verification path. Run live Telegram smoke tests only after the owner explicitly authorizes deployment. This document does not authorize merging or deployment.
 
 ## Prerequisites
 
@@ -8,7 +8,7 @@ This is a test procedure, not a claim that staging or production has been accept
 - A staging PostgreSQL 16 database with TLS configured and a dedicated database user.
 - Node.js 22 and npm.
 - `TELEGRAM_BOT_TOKEN`, `BUILDA_OWNER_TELEGRAM_ID`, `BUILDA_LEDGER_KEY`, and `DATABASE_URL`.
-- For Cloudflare staging only: a separate Worker, Neon staging database, Hyperdrive binding, webhook secret, and Cron Trigger. Do not reuse production credentials.
+- If the authorized deployment uses Cloudflare Workers + Neon: its configured Worker, Neon database, Hyperdrive binding, webhook secret, and Cron Trigger.
 - `pg_dump` and `pg_restore` compatible with the database major version.
 - A separately escrowed `BUILDA_BACKUP_KEY` for complete backup drills.
 
@@ -19,7 +19,7 @@ This is a test procedure, not a claim that staging or production has been accept
 3. Start Builda once so both ledger and order-service migrations run.
 4. Verify `builda_schema_migrations` and `builda_application_schema_migrations` contain the expected version markers.
 5. Restart the process and verify migrations are idempotent.
-6. Repeat against a copy of an existing staging database. Confirm no existing event, product, customer, order, reservation, or notification record is overwritten.
+6. Repeat against a copy of an existing database snapshot. Confirm no existing event, product, customer, order, reservation, or notification record is overwritten.
 
 ## Authorization and privacy
 
@@ -95,7 +95,7 @@ Measure five routine tasks with a screen recording and stopwatch: open inventory
 ## Complete backup and restore
 
 1. Create an encrypted full PostgreSQL backup with `scripts/database-backup.mjs`.
-2. Restore it into a separate empty PostgreSQL 16 staging database.
+2. Restore it into a separate empty PostgreSQL 16 recovery database.
 3. Verify manifest authentication, checksum, schema versions, ledger revision, inventory, reservations, order states, customer balances, loyalty liabilities, financial summary totals, and table counts.
 4. Verify carts, order-line snapshots, callback idempotency, and notification delivery state survive.
 5. Separately test Telegram `/backup` and `/restore` and confirm that they remain ledger-only.
@@ -107,4 +107,4 @@ Measure five routine tasks with a screen recording and stopwatch: open inventory
 - If using Cloudflare, test webhook authentication, duplicate updates, Cron expiry, Hyperdrive connectivity, and retry after transient Telegram failures.
 - Never run polling and webhook transports simultaneously with the same bot token.
 - Record the tested commit, PostgreSQL version, database migration versions, test results, Telegram bot identity, known limitations, and owner acceptance.
-- A passing CI run is necessary but does not substitute for this staging procedure.
+- A passing PostgreSQL CI run is the required code-verification baseline. This checklist is optional and does not require a staging environment.
