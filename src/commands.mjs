@@ -895,7 +895,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
     case 'decisions': {
       const { state } = await stateResult();
       const rows = (state.decisions ?? []).slice().sort((a,b) => b.date.localeCompare(a.date));
-      return { text: rows.length ? 'DECISION HISTORY\n' + rows.map(d => [d.title, 'ID: ' + d.id, 'Recorded: ' + d.date + ' · Review: ' + d.reviewDate, 'Metric: ' + d.metric + ' · baseline ' + d.baseline + ' · target ' + d.target, d.trackedMetric ? 'Recorded baseline: ' + d.recordedBaseline + ' · current value is shown at outcome entry' : 'No linked financial measure', 'Reason: ' + d.reason, d.outcome ? 'Outcome: ' + d.outcome.result + ' · ' + d.outcome.date + ' · actual: ' + d.outcome.actual + ' · ' + d.outcome.note : 'Outcome: pending'].join('\n')).join('\n\n') : 'No decisions recorded. Use /decisionhelp to record a decision.', keyboard: { inline_keyboard: [[{ text: 'Record decision', callback_data: 'decisionhelp' }, { text: 'Main menu', callback_data: 'menu' }]] } };
+      return { text: rows.length ? 'DECISION HISTORY\n' + rows.map(d => [d.title, 'ID: ' + d.id, 'Recorded: ' + d.date + ' · Review: ' + d.reviewDate, 'Metric: ' + d.metric + ' · baseline ' + d.baseline + ' · target ' + d.target, d.trackedMetric ? 'Recorded baseline: ' + d.recordedBaseline + ' · current value is shown at outcome entry' : 'No linked financial measure', 'Reason: ' + d.reason, d.outcome ? 'Outcome: ' + d.outcome.result + ' · ' + d.outcome.date + ' · actual: ' + d.outcome.actual + (d.outcome.recordedActual === null ? '' : ' · tracked actual: ' + d.outcome.recordedActual) + ' · ' + d.outcome.note : 'Outcome: pending · record with /outcome ' + d.id + ' | result | actual | review note'].join('\n')).join('\n\n') : 'No decisions recorded. Use /decisionhelp to record a decision.', keyboard: { inline_keyboard: [[{ text: 'Record decision', callback_data: 'decisionhelp' }, { text: 'Main menu', callback_data: 'menu' }]] } };
     }
     case 'outcome': {
       requireFields(4, '/outcome Decision-ID | met, partly met, not met or inconclusive | actual result | review note');
@@ -903,6 +903,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
       const decision = (state.decisions ?? []).find(item => item.id === values[0]);
       if (!decision) throw new BuildaError('Decision ID not found.');
       if (decision.outcome) throw new BuildaError('This decision already has an outcome. Use an auditable correction rather than overwriting it.');
+      if (today < decision.reviewDate) throw new BuildaError('This decision is not due for review until ' + decision.reviewDate + '.');
       const result = values[1].toLowerCase();
       if (!['met', 'partly met', 'not met', 'inconclusive'].includes(result)) throw new BuildaError('Choose met, partly met, not met or inconclusive.');
       return append({ kind: 'strategyOutcome', date: today, decision: decision.id, result, actual: catalogLabel(values[2], 'Actual result'), note: catalogLabel(values[3], 'Review note') });
