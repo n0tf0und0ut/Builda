@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { BuildaError } from '../builda-engine.mjs';
 import { handleAccountingUpdate } from '../src/accounting-telegram.mjs';
 
 const ownerId='2', privateChat={type:'private',id:2}, from={id:2};
@@ -85,4 +86,43 @@ test('guided void offers ordinary ledger sales but not completed order settlemen
   assert.ok(labels.some(b=>b.startsWith('#1 ')));
   assert.ok(!labels.some(b=>b.startsWith('#2 ')));
   assert.equal(f.events.size,0);
+});
+
+test('stale correction goes directly to a fresh ledger review without posting',async()=>{
+  const f=fixture();let version=7, seen=[];
+  const target='98ca5da3-a5b3-5db8-146c-3a87d915dc61';
+  const original={kind:'expense',date:'2026-12-01',account:'Cash',category:'Shipping',amount:'25.00'};
+  f.store.state=async()=>({version,state:{},rows:[{id:target,seq:1,event:original}]});
+  const append=f.store.append.bind(f.store);
+  f.store.append=(owner,event,opts)=>{
+    seen.push(opts.expectedRevision);
+    if(opts.expectedRevision!==version)throw Object.assign(new BuildaError('Ledger changed'),{code:'STALE_LEDGER_REVISION'});
+    return append(owner,event,opts);
+  };
+  const finish=async()=>{
+    await f.tap('#1 2026-12-01 · expense · $25.00');
+    await f.tap('2');await f.tap('4');await f.tap('Use this value');await f.reply('Corrected receipt');await f.tap('Confirm and record');
+  };
+  await f.callback('acct');await f.tap('Correct a recorded amount');
+  version=8;
+  await finish();
+  assert.equal(f.events.size,0);
+  assert.match(f.screen().text,/Nothing was recorded/);
+  await f.tap('Choose an entry to correct');
+  await finish();
+  assert.deepEqual(seen,[7,8]);
+  assert.equal(f.events.size,1);
+});
+
+test('legacy sale receivables can be collected only into business accounts',async()=>{
+  const f=fixture();const sale='98ca5da3-a5b3-5db8-146c-3a87d915dc61';
+  f.store.state=async()=>({version:1,rows:[],state:{
+    accounts:[{name:'Business cash',domain:'business'},{name:'Personal cash',domain:'personal'}],
+    receivables:[{id:sale,customer:'Synthetic customer',balance:1000}],
+  }});
+  await f.callback('acct');await f.tap('Collect receivable');
+  await f.tap('Synthetic customer · business · $10.00');
+  assert.ok(!f.screen().keyboard.inline_keyboard.flat().some(x=>x.text==='Personal cash'));
+  await f.tap('Business cash');await f.tap('5');await f.tap('Use this value');await f.tap('Confirm and record');
+  assert.deepEqual([...f.events.values()].map(x=>[x.kind,x.sale,x.account,x.amount]),[['collect',sale,'Business cash','5']]);
 });

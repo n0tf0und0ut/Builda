@@ -326,7 +326,7 @@ export class PostgresStore {
       const isPeriodAction = validatedEvent.managedPeriod===true;
       if (expectedRevision!==undefined || isPeriodAction) {
         if (!Number.isSafeInteger(expectedRevision) || expectedRevision!==seq-1)
-          throw new BuildaError('The ledger changed. Refresh the period before confirming.');
+          throw Object.assign(new BuildaError('The ledger changed. Review the latest records before confirming.'),{code:'STALE_LEDGER_REVISION'});
       }
       checkPeriodWrite(current,validatedEvent);
       const edits=correctionEdits(validatedEvent);

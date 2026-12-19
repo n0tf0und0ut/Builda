@@ -115,7 +115,7 @@ async function snapshot(store, ownerId, kind, date) {
   if (kind==='account') return {};
   const {state, rows, version} = await store.state(ownerId,dayAt(Date.now()),{asOf:date});
   const option = x => ({label:x.name,value:x.name,domain:x.domain});
-  const obligation=x=>({...option(x),value:x.id??x.name,label:x.name+' · '+x.domain+' · $'+(x.balance/100).toFixed(2)});
+  const obligation=x=>({...option(x),value:x.id??x.name,label:(x.name??x.customer??'Customer balance')+' · '+x.domain+' · $'+(x.balance/100).toFixed(2)});
   if(kind==='void'||kind==='correction'){
     const revised=new Map();
     const history=[];
@@ -137,7 +137,7 @@ async function snapshot(store, ownerId, kind, date) {
     business:(state.accounts??[]).filter(x=>x.domain==='business').map(option),
     debts:(state.debts??[]).filter(x=>x.balance>0).map(obligation),
     payables:(state.payables??[]).filter(x=>x.balance>0).map(obligation),
-    receivables:(state.receivables??[]).filter(x=>x.balance>0).map(obligation),
+    receivables:(state.receivables??[]).filter(x=>x.balance>0).map(x=>obligation({...x,domain:x.domain??'business'})),
     products:(state.products??[]).filter(x=>x.active!==false).map(x=>({...option(x),unit:x.inventoryUnit??'g'})),
   };
 }
@@ -225,6 +225,13 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
       await render('Ledger entry recorded.',toKeyboard(nav));
     } catch(e){
       if(e instanceof BuildaError){
+        if(e.code==='STALE_LEDGER_REVISION'&&['correction','void'].includes(d.kind)){
+          if(await db.remove(active.token)){
+            const action=d.kind==='void'?'Choose an entry to void':'Choose an entry to correct';
+            await render('The ledger changed while you were reviewing this entry. Nothing was recorded. Choose the entry again to review the latest ledger.',toKeyboard([[button(action,'ac:'+d.kind)],...nav]));
+          }
+          return true;
+        }
         const token=crypto.randomUUID(), data={...d,processing:false,values:[]};
         delete data.event;
         if(await db.put(active.token,token,data))
