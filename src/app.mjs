@@ -1,3 +1,4 @@
+import { isOwnerMoneyRoute, ownerMoneyPage } from './owner-money.mjs';
 import { takeHomeDashboard } from './take-home-dashboard.mjs';
 import { takeHomeTrackingWorkflows } from './take-home-tracking.mjs';
 import { customerAliasWorkflows } from './customer-alias-workflows.mjs';
@@ -39,7 +40,7 @@ function safeCallbackApi(api,callback){
   return scoped;
 }
 const ownerMessage = 'This bot is private and restricted to its configured owner.';
-const helpError = 'That action could not be verified. Check /history before retrying a financial entry.';
+const helpError = 'That action could not be verified. Check Financial activity before trying to record it again.';
 
 const restoreAction = /^ledgerrestore:(confirm|cancel):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const maxRestoreBytes = 16 * 1024 * 1024;
@@ -118,6 +119,13 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
     }
   }
   const renderWorkflow = (text, keyboard) => renderDashboard(text, keyboard, callback?.message);
+  if(callback&&isOwnerMoneyRoute(callback.data)){
+    await api.answerCallback(callback.id);
+    const {state}=await store.state(ownerId,dayAt(Date.now()));
+    const result=ownerMoneyPage(callback.data,state);
+    await renderWorkflow(result.text,result.keyboard);
+    return;
+  }
   if(callback?.data==='take-home:path'&&store.pool){
     await api.answerCallback(callback.id);
     const today=dayAt(Date.now());
@@ -131,7 +139,7 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
   if(store.pool&&await handleGuidedUpdate(guided,{api,store,orders,ownerId,render:renderWorkflow}))return;
   const renderOrder = (text, keyboard) => {
     const rows = keyboard?.inline_keyboard ?? [];
-    const orderMenu = { inline_keyboard: [...rows, [{text:'Main menu',callback_data:'menu'}]] };
+    const orderMenu = { inline_keyboard: rows.flat().some(b=>b.callback_data==='menu')?rows:[...rows,[{text:'Home',callback_data:'menu'}]] };
     return renderDashboard(text,orderMenu,callback?.message);
   };
   if (await handleOwnerOrderUpdate(update, { api, orders, ownerId,

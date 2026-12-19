@@ -32,6 +32,14 @@ const forms = {
   correction: { label: 'Correct a recorded amount', fields: [choose('Recent entry','history'),money('Replacement amount'),textField('Correction reason')] },
   void: { label: 'Void a ledger entry', fields: [choose('Recent ledger entry','history'),textField('Reason for void')] },
 };
+// Menus group existing operations; callbacks for individual forms remain stable.
+const sections = {
+  cash: { label: 'Cash and accounts', kinds: ['expense','inflow','transfer','account'] },
+  stock: { label: 'Sales and inventory', kinds: ['sale','purchase','opening'] },
+  lending: { label: 'Debt and assets', kinds: ['repay','borrow','debt','asset'] },
+  balances: { label: 'Bills and receivables', kinds: ['bill','pay','receivable','collect'] },
+  fixes: { label: 'Fix ledger entries', kinds: ['correction','void'] },
+};
 const button = (text, callback_data) => ({ text, callback_data });
 const nav = [[button('Accounting home','acct'),button('Main menu','menu')]];
 const toKeyboard = inline_keyboard => ({inline_keyboard});
@@ -79,8 +87,9 @@ function screen({token,data:d}) {
     rows.push([code('Keep '+d.date,'datekeep')]);
     return {text,keyboard:toKeyboard([...rows.filter(row=>row.length),...nav])};
   }
+  if (current) text += '\nStep ' + (d.values.length + 1) + ' of ' + form.fields.length;
   if (!current) {
-    text += '\n\n' + d.values.map((v,i)=>{
+    text += '\nReview before recording\n\n' + d.values.map((v,i)=>{
       const f=form.fields[i], label=f.kind==='choose'?valuesFor(d,f).find(o=>o.value===v)?.label:v;
       return f.label + ': ' + (f.kind==='money'?'$':'') + safe(label ?? v);
     }).join('\n');
@@ -100,7 +109,7 @@ function screen({token,data:d}) {
     if(d.textUntil>Date.now()){
       text += '\n\nType '+current.label.toLowerCase()+' and send it here. It stays in the draft until you confirm.';
     }else{
-      text += '\n\nTap below or reply to this message to enter '+current.label.toLowerCase()+'.';
+      text += '\n\n' + current.label + '\nTap Type below, or reply to this message.';
       rows.push([code('Type '+current.label.toLowerCase(),'type')]);
     }
   } else {
@@ -197,8 +206,9 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
   const show=async d=>{const s=screen(d);await render(s.text,s.keyboard);};
   const home=async (notice='')=>{
     const rows = draft ? [[button('Resume saved draft',key(draft.token,'resume'))]] :
-      Object.entries(forms).map(([kind,f])=>[button(f.label,'ac:'+kind)]);
-    await render('ACCOUNTING'+(notice?'\n'+notice:''),toKeyboard([...rows,[button('Main menu','menu')]]));
+      Object.entries(sections).map(([kind,section])=>[button(section.label,'ac:'+kind)]);
+    const hint = draft ? 'Finish or cancel your saved draft before starting another entry.' : 'Choose what you need to record or fix.';
+    await render('ACCOUNTING\n'+hint+(notice?'\n\n'+notice:''),toKeyboard([...rows,[button('Main menu','menu')]]));
   };
   if(typed){
     if(!draft||draft.data.processing||draft.data.dateMonth||forms[draft.data.kind].fields[draft.data.values.length]?.kind!=='text')return false;
@@ -224,6 +234,14 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
   if(input==='acct'){await home();return true;}
   if(input.startsWith('ac:')){
     const kind=input.slice(3);
+    if(Object.hasOwn(sections,kind)){
+      if(draft){await home();return true;}
+      const section=sections[kind];
+      await render(section.label.toUpperCase()+'\nChoose an action.',toKeyboard([
+        ...section.kinds.map(form=>[button(forms[form].label,'ac:'+form)]),...nav,
+      ]));
+      return true;
+    }
     if(!Object.hasOwn(forms,kind)){await home();return true;}
     if(draft){await show(draft);return true;}
     const token=crypto.randomUUID(), date=dayAt(Date.now());

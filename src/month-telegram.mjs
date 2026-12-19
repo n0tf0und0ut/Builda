@@ -12,22 +12,39 @@ const show=(render,text,rows)=>render(text,{inline_keyboard:[...rows,home]});
 const nav=(month,offset)=>new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7))-1+offset,1)).toISOString().slice(0,7);
 const promptError='This step couldn’t be saved. Open Monthly close to check its status before retrying.';
 
-function renderPeriod(render,status,page=0) {
+function renderPeriod(render,status,page=0,latest) {
   const { month, accounts, closed, lockedBy }=status;
   const maxPage=Math.max(0,Math.ceil(accounts.length/10)-1);
   page=Math.min(page,maxPage);
-  const rows=accounts.slice(page*10,page*10+10).map((account,i)=>[
-    button((account.reconciled?'✓ ':'')+account.name.slice(0,29)+' · '+(account.domain==='personal'?'Personal · ':'')+money(account.ledgerCents),'mp:v:'+month+':'+(i+page*10))
-  ]);
+  const verified=accounts.filter(a=>a.reconciled).length;
+  const firstMissing=accounts.findIndex(a=>!a.reconciled);
+  const canVerify=!closed&&!lockedBy;
+  const rows=[];
+  if (canVerify&&firstMissing>=0) {
+    const a=accounts[firstMissing];
+    rows.push([button('Verify '+a.name.slice(0,29)+' · '+(a.domain==='personal'?'Personal · ':'')+money(a.ledgerCents),'mp:v:'+month+':'+firstMissing)]);
+  } else if(canVerify&&accounts.length) rows.push([button('Review month close','mp:c:'+month)]);
+  else if(closed&&!lockedBy) rows.push([button('Reopen month','mp:r:'+month)]);
+  const visible=accounts.slice(page*10,page*10+10);
+  const accountLine=a=>(a.reconciled?'✓ ':'')+a.name.slice(0,29)+' · '+(a.domain==='personal'?'Personal · ':'')+money(a.ledgerCents);
+  if(canVerify) visible.forEach((a,i)=>{
+    const index=i+page*10;
+    if(index!==firstMissing) rows.push([button(accountLine(a),'mp:v:'+month+':'+index)]);
+  });
   const pagers=[];
   if(page>0)pagers.push(button('Previous accounts','mp:p:'+month+':'+(page-1)));
   if(page<maxPage)pagers.push(button('More accounts','mp:p:'+month+':'+(page+1)));
   if(pagers.length)rows.push(pagers);
-  if(closed&&!lockedBy) rows.push([button('Reopen month','mp:r:'+month)]);
-  else if(!lockedBy&&accounts.length&&accounts.every(a=>a.reconciled)) rows.push([button('Review month close','mp:c:'+month)]);
-  rows.push([button('Earlier month','mp:o:'+nav(month,-1)),button('Later month','mp:o:'+nav(month,1))]);
-  const summary=accounts.length?accounts.filter(a=>a.reconciled).length+' of '+accounts.length+' accounts verified.':'No eligible accounts for this month.';
-  return show(render,'MONTHLY CLOSE · '+month+'\n'+(closed?'Closed. ':'Open. ')+summary+(lockedBy?'\nReopen '+lockedBy+' before changing this period.':'\nSelect an account to check its statement balance.'),rows);
+  const months=[button('Earlier month','mp:o:'+nav(month,-1))];
+  if(!latest||month<latest) months.push(button('Later month','mp:o:'+nav(month,1)));
+  rows.push(months);
+  const summary=accounts.length?verified+' of '+accounts.length+' accounts verified.':'No eligible accounts for this month.';
+  const next=lockedBy?'Reopen '+lockedBy+' before changing this period.':
+    closed?'Statements and ledger are locked. Reopen only to make a correction.':
+    !accounts.length?'Record an eligible cash account before closing.':
+    firstMissing>=0?'Next: match the month-end balance to its statement.':'Next: review and close. No further account checks needed.';
+  const details=!canVerify&&visible.length?'\n\n'+visible.map(accountLine).join('\n'):'';
+  return show(render,'MONTHLY CLOSE · '+month+'\n'+(closed?'Closed. ':'Open. ')+summary+'\n'+next+details,rows);
 }
 function renderDraft(render,d) {
   const b=(label,tag,digit)=>button(label,'mo:'+tag+':'+d.token+(digit===undefined?'':':'+digit));
@@ -36,7 +53,7 @@ function renderDraft(render,d) {
   let text;
   if(s.kind==='verify') {
     const cents=Number(s.digits||0)*(s.negative?-1:1);
-    text='VERIFY STATEMENT · '+s.month+'\nAccount: '+s.account+'\nLedger at month-end: '+money(s.expected)+'\nStatement balance: '+money(cents)+'\nTap digits to enter cents. Verify only against the actual statement.';
+    text='VERIFY STATEMENT · '+s.month+'\n'+s.account+'\nLedger at month-end: '+money(s.expected)+'\nStatement balance: '+(s.digits===''?'Not entered':money(cents))+'\n'+(s.digits!==''&&cents!==s.expected?'Balances differ. Check the statement or correct the ledger.':'Enter the balance from the actual statement. Tap digits to enter cents.');
     for(let n=1;n<10;n+=3)rows.push([n,n+1,n+2].map(i=>b(String(i),'d',i)));
     rows.push([b('+/−','s'),b('0','d',0),b('Delete digit','b')]);
     if(s.digits!==''&&cents===s.expected){
@@ -97,14 +114,14 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
     if(isEntry){
       const saved=await readOwnerForm(store,ownerId,workflow);
       if(saved)await renderDraft(render,saved);
-      else await renderPeriod(render,await store.monthStatus(ownerId,latest));
+      else await renderPeriod(render,await store.monthStatus(ownerId,latest),0,latest);
       return true;
     }
     if(period){
       const [,action,month,index]=period;
       if(!monthPattern.test(month)||month>latest||month<'1900-01')throw new BuildaError('Choose a month that has ended.');
       const status=await store.monthStatus(ownerId,month);
-      if(action==='o'||action==='p'){await renderPeriod(render,status,Number(index||0));return true;}
+      if(action==='o'||action==='p'){await renderPeriod(render,status,Number(index||0),latest);return true;}
       if(action==='v'){
         const account=status.accounts[Number(index)];
         if(status.closed||status.lockedBy||!account)throw new BuildaError('Reopen a closed month before verifying its statements.');
@@ -127,7 +144,7 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
       const next=await changeOwnerForm(store,ownerId,workflow,token,{...v,textUntil:Date.now()+120000,textAfter:update.update_id});
       if(next)await renderDraft(render,next);
     }else if(action==='x') {
-      if(await changeOwnerForm(store,ownerId,workflow,token,null))await renderPeriod(render,await store.monthStatus(ownerId,v.month));
+      if(await changeOwnerForm(store,ownerId,workflow,token,null))await renderPeriod(render,await store.monthStatus(ownerId,v.month),0,latest);
     }else if(action==='y') {
       const amount=Number(v.digits||0)*(v.negative?-1:1);
       if((v.kind==='verify'&&(v.digits===''||amount!==v.expected||!v.statementRef))||(v.kind==='reopen'&&!v.reason))
@@ -149,7 +166,7 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
         throw error;
       }
       await changeOwnerForm(store,ownerId,workflow,posting.token,null);
-      await renderPeriod(render,await store.monthStatus(ownerId,v.month));
+      await renderPeriod(render,await store.monthStatus(ownerId,v.month),0,latest);
     }else if(v.kind==='verify'){
       if(action==='d'&&/^[0-9]$/.test(digit??'')&&v.digits.length<11)v.digits=(v.digits+digit).replace(/^0+(?=.)/,'');
       else if(action==='s')v.negative=!v.negative;

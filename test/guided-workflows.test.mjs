@@ -81,7 +81,7 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     await s.click('Home');
     await s.click('Manage');await s.click('Products'); await s.click('Create product');await s.click('Type Product name');await s.txt('Synthetic item');
     assert.match(s.image.text,/No eligible records/);
-    await s.click('Create a record');await s.click('Type Category name');await s.txt('Synthetic category');await s.click('Confirm');
+    await s.click('Create category');await s.click('Type Category name');await s.txt('Synthetic category');await s.click('Confirm');
     assert.match(s.image.text,/Continue your previous form/);
     await s.click('Synthetic category');await s.click('Countable units');
     await s.click('Type Description');await s.txt('Synthetic description');
@@ -100,7 +100,7 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     await s.click('Home');await s.click('Record activity');await s.click('Record settled sale');
     await s.click('Synthetic item');await s.click('countable unit');await number('1');await number('25');await s.click('Synthetic customer');await s.click('Skip');await s.click('Received $25.00');await s.click('pickup');
     assert.match(s.image.text,/No eligible records/);
-    await s.click('Create a record');await type('Account name','Synthetic checking');
+    await s.click('Open cash account');await type('Account name','Synthetic checking');
     await s.click('business');await number('0');await s.click('Confirm');
     assert.match(s.image.text,/Continue your previous form/);await s.click(/Synthetic checking/);
     await s.click('Skip');await s.click('Confirm');
@@ -109,6 +109,16 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     assert.equal(result.products[0].weight,2_000_000_000);
     assert.equal(result.customers[0].note,'Synthetic note');
     assert.equal(result.customers[0].sales,1);
+    const revision=(await store.state(owner)).version;
+    await s.click('Home');await s.click('Check business');await s.click('Financial summary');
+    assert.match(s.image.text,/Recorded business cash: \$25.00/);
+    assert.match(s.image.text,/Available after protections: Not established/);
+    await s.click('Cash protections');
+    assert.match(s.image.text,/Cash protections/);
+    await s.click('Back');await s.click('Balances');
+    assert.match(s.image.text,/Personal cash: Not established/);
+    assert.equal((await store.state(owner)).version,revision);
+
     await s.click('Home');await s.click('Manage');await s.click('Inventory');await s.click('Reconcile physical stock');await s.click('Synthetic item');
     await number('1');await type('Reason for the adjustment','Synthetic physical count');
     await s.click('Confirm');
@@ -155,7 +165,7 @@ test('two drafts of the same form stay independent and navigate by their opaque 
     {formsFor:()=>db,clock:()=>Date.parse('2026-12-10T17:00Z')});
   const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{}}));
   await s.callback('gw:o:same-form');await s.click('Type Name');await s.txt('First');
-  await s.click('Start another');await s.click('Type Name');await s.txt('Second');
+  await s.click('More options');await s.click('Start another');await s.click('Type Name');await s.txt('Second');
   await s.click('Save draft');await s.click('Saved drafts');
   assert.equal(s.image.keyboard.inline_keyboard.flat().filter(b=>b.callback_data.startsWith('gw:u:')).length,2);
   await s.click(/First/);await s.click('Confirm');
@@ -194,11 +204,37 @@ test('creating a prerequisite never takes over an independent draft of that form
   const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{}}));
   await s.callback('gw:o:create-thing');await s.click('Type Name');await s.txt('Independent draft');
   await s.click('Save draft');await s.callback('gw:o:select-thing');
-  await s.click('Create a record');await s.click('Type Name');await s.txt('Separate prerequisite');
+  await s.click('Create thing');await s.click('Type Name');await s.txt('Separate prerequisite');
   await s.click('Confirm');
   assert.match(s.image.text,/Continue your previous form/);
   assert.ok(s.image.keyboard.inline_keyboard.flat().some(b=>b.text==='Separate prerequisite'));
   await s.callback('gw:drafts');await s.click(/Independent draft/);
   assert.match(s.image.text,/Name: Independent draft/);
   assert.deepEqual(writes,['Separate prerequisite']);
+});
+
+
+test('secondary controls stay out of the way; date and search retain safe draft semantics',async()=>{
+  const db=fakeForms(),writes=[];
+  const h=createGuidedWorkflows([{id:'record-item',title:'Record item',section:'record',fields:[
+    {key:'item',label:'Item',kind:'choice',options:['Pear','Apple','Orange']},
+    {key:'on',label:'Date',kind:'date'},
+  ],async submit(_ctx,v){writes.push(v);return 'Saved.';}}],{formsFor:()=>db,clock:()=>Date.parse('2026-12-10T17:00Z')});
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{}}));
+  const labels=()=>s.image.keyboard.inline_keyboard.flat().map(b=>b.text);
+  await s.callback('gw:o:record-item');
+  assert.deepEqual(labels(),['Pear','Apple','Orange','Save draft','More options','Home']);
+  await s.click('More options');await s.click('Sort A–Z');
+  assert.deepEqual(labels().slice(0,3),['Apple','Orange','Pear']);
+  await s.click('Search');await s.txt('pea');
+  assert.ok(labels().includes('Clear search'));
+  await s.click('Pear');
+  assert.ok(!labels().includes('10'));
+  assert.ok(!labels().includes('Search'));
+  await s.click('Choose date');
+  assert.ok(labels().includes('10'));
+  await s.click('10');
+  assert.equal(writes.length,0);
+  await s.click('Confirm');
+  assert.deepEqual(writes,[{item:'Pear',on:'2026-12-10'}]);
 });

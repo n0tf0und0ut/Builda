@@ -303,7 +303,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await dispatch({message:{chat,from,text:'/menu'}});
     await callback('orders');
     await tap(/Jar Customer/);
-    await tap('Settle or resume fulfillment');
+    await tap('Settle or resume');
     const encrypted=await pool.query('SELECT selection FROM builda_settlement_drafts WHERE order_id=$1',[mixed.id]);
     assert.match(encrypted.rows[0].selection,/^v1\./);
     assert.doesNotMatch(encrypted.rows[0].selection,/Business Cash/);
@@ -318,7 +318,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal((await store.events(owner)).length,before);
     runtime=new OrderService(new PostgresStore(pool,'c'.repeat(64)));
     await tap(/Jar Customer/);
-    await tap('Settle or resume fulfillment');
+    await tap('Settle or resume');
     const confirm=screens.at(-1).keyboard.inline_keyboard.flat().find(x=>x.text==='Confirm full settlement');
     assert.ok(confirm);
     await Promise.all([callback(confirm.callback_data),callback(confirm.callback_data)]);

@@ -161,7 +161,7 @@ test('Telegram records, reconciles and closes twelve months; offline recovery pr
   const {callback,click,say,digits,amount}=bot;
   await callback('owner:open'); // read-only Open Builda action; no command syntax.
   await click('Record activity');await click('Other entries');await click('Quick accounting');
-  await click('Open account');await click('Type account name');await say('Operating funds');await click('business');
+  await click('Cash and accounts');await click('Open account');await click('Type account name');await say('Operating funds');await click('business');
   await amount('900');await click('Confirm and record');
   await click('Main menu');
   const expectedByMonth=[];
@@ -169,8 +169,8 @@ test('Telegram records, reconciles and closes twelve months; offline recovery pr
     const month='2025-'+String(i).padStart(2,'0');
     now=month+'-15T17:00:00Z';
     await click('Record activity');await click('Other entries');await click('Quick accounting');
-    await click('Record cash inflow');await click('Operating funds');await amount('75');await click('Confirm and record');
-    await click('Accounting home');await click('Record expense');await click('Operating funds');
+    await click('Cash and accounts');await click('Record cash inflow');await click('Operating funds');await amount('75');await click('Confirm and record');
+    await click('Accounting home');await click('Cash and accounts');await click('Record expense');await click('Operating funds');
     await click('Type expense category');await say('Synthetic supplies');
     await amount('20');await click('Confirm and record');
     const firstOfNextMonth=new Date(Date.UTC(2025,i,2,17)).toISOString();
@@ -272,7 +272,7 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   await bot.callback('owner:open');await bot.click('Manage');await bot.click('Finances');
   await bot.click('Review near-term debt payments');await bot.click(/Loan/);
   await bot.click('Today');assert.match(bot.last().text,/30 calendar days/);
-  await bot.click('Later');await bot.click('15');
+  await bot.click('Choose date');await bot.click('Later');await bot.click('15');
   await bot.digits('420');await bot.click('Use amount');
   await bot.click('Type Statement or schedule reference');await bot.say('Fixture lender statement');await bot.click('Skip');
   await store.append(owner,{kind:'debtPaymentReview',date:'2026-07-10',name:'Loan',reviewedPrincipal:'1500',
@@ -280,8 +280,8 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   await bot.click('Confirm');
   assert.match(bot.last().text,/choice changed|payment review changed/);
   assert.equal((await store.state(owner)).state.summary.liquidity.protections.scheduledDebt,55000);
-  await bot.click('Cancel');await bot.callback('gw:o:debt-payment-review');await bot.click(/Loan/);
-  await bot.click('Later');await bot.click('15');
+  await bot.click('More options');await bot.click('Cancel draft');await bot.callback('gw:o:debt-payment-review');await bot.click(/Loan/);
+  await bot.click('Choose date');await bot.click('Later');await bot.click('15');
   await bot.digits('420');await bot.click('Use amount');
   await bot.click('Type Statement or schedule reference');await bot.say('Updated lender statement');await bot.click('Skip');
   await bot.click('Confirm');
@@ -292,10 +292,10 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   assert.equal(state.summary.liquidity.protections.scheduledDebt,42000);
   assert.equal(state.summary.deployable,188000);
   await bot.callback('gw:o:debt-payment-review');await bot.click(/Personal balance/);
-  await bot.click('Later');await bot.click('15');
+  await bot.click('Choose date');await bot.click('Later');await bot.click('15');
   await bot.digits('0');await bot.click('Use amount');
   await bot.click('Type Statement or schedule reference');await bot.say('No payment due in reviewed period');
-  await bot.click('Later');await bot.click('16');await bot.click('Confirm');
+  await bot.click('Choose date');await bot.click('Later');await bot.click('16');await bot.click('Confirm');
   assert.match(bot.last().text,/No payment was sent/);
   const before=await store.state(owner,'2026-07-10');
   assert.equal(before.state.debts.find(d=>d.name==='Personal balance').paymentReview.nextDue,'2026-08-16');
@@ -334,7 +334,7 @@ test('owner can plan, rank and review a take-home action in Telegram without mov
   await input('Evidence or assumptions behind the estimate','Written recurring supplier quote');
   await input('Largest risk or trade-off','Price changes after trial');
   await input('Measure to check during review','Paid monthly packaging invoices');
-  await bot.click('Later');await bot.click('Later');await bot.click('31');
+  await bot.click('Choose date');await bot.click('Later');await bot.click('Later');await bot.click('31');
   assert.match(bot.last().text,/Estimate per month: \$45\.00/);
   await bot.click('Confirm');
   assert.match(bot.last().text,/No financial transaction was posted/);
