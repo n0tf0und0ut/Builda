@@ -43,3 +43,10 @@ environment. Include genuine button delivery, navigation, restart, and retry.
 Neither production credentials nor live customer or ledger records are needed.
 Keep the native result explicitly pending if no compatible authorized test
 environment is available.
+
+## Current workflow boundaries
+
+- Record activity supports account setup, inventory entry, purchases, cash sales, expenses, inflows, account transfers, borrowing and principal repayment, bills and payments, receivables and collections, and asset opening entries. The customer Orders workflow handles mixed cash and credit.
+- The guided correction can revise an expense, inflow, or transfer amount, or void and record a reason for an eligible entry. It does not accept arbitrary replacement JSON or pretend to support every complex correction.
+- Use Change date at the start of a transaction to select a past date. The existing ledger still checks whether that date is in open books. Only the latest managed close can be reopened, with a reason.
+- The owner must compare to the actual statement: a typed statement label and matching balance record the owner's verification rather than independently verifying a bank statement.

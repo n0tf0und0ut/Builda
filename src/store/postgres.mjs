@@ -233,7 +233,7 @@ export class PostgresStore {
     })));
   }
 
-  async state(ownerId, today = dayAt(Date.now())) {
+  async state(ownerId, today = dayAt(Date.now()), {asOf=today}={}) {
     // A single PostgreSQL statement sees one MVCC snapshot. Separate pool
     // reads can pair a committed head with pre-commit events or vice versa.
     const { rows: snapshot } = await this.pool.query(
@@ -250,7 +250,7 @@ export class PostgresStore {
         eventRows.some((row, index) => Number(row.seq) !== index + 1))
       throw new Error('Ledger revision does not match its event history.');
     const rows = await this.decodeRows(eventRows);
-    const state = replay(rows, today);
+    const state = replay(rows, today, {asOf});
     return { version: revision, state, rows };
   }
 

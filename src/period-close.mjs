@@ -17,9 +17,17 @@ export function periodStatus(rows, month, today) {
       action:r.event.kind==='monthClose'?'close':'reopen', reason:r.event.note, at:r.event.date,
     }));
   const closed=audit.at(-1)?.action==='close';
-  return {month,revision:rows.at(-1)?.seq??0,closed,audit,accounts:state.accounts.map(a=>({
+  const locked=new Set();
+  for(const {event} of rows)if(event.managedPeriod===true){
+    if(event.kind==='monthClose')locked.add(event.period);
+    if(event.kind==='monthReopen')locked.delete(event.period);
+  }
+  const newest=[...locked].sort().at(-1);
+  return {month,revision:rows.at(-1)?.seq??0,closed,audit,
+    lockedBy:newest>month?newest:null,accounts:state.accounts.map(a=>({
     name:a.name,domain:a.domain,ledgerCents:a.balance,
-    statementCents:a.statementPeriod===month?a.balance:null,reconciled:a.statementPeriod===month,
+    statementCents:a.statementPeriod===month?a.statementCents:null,
+    reconciled:a.statementPeriod===month&&a.statementCents===a.balance,
   }))};
 }
 

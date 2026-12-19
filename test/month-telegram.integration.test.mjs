@@ -6,7 +6,7 @@ import { createPool, PostgresStore } from '../src/store/postgres.mjs';
 
 const enabled=Boolean(process.env.TEST_DATABASE_URL);
 test('Telegram statements, close and reopened correction reconcile original and amended balances', {skip:!enabled}, async t=>{
-  let now='2026-11-10T23:00:00Z';
+  let now='2026-11-01T23:00:00Z';
   t.mock.method(Date,'now',()=>Date.parse(now));
   const pool=await createPool(process.env.TEST_DATABASE_URL), secret='4'.repeat(64);
   const owner='tg-month-test-'+randomUUID();
@@ -42,7 +42,8 @@ test('Telegram statements, close and reopened correction reconcile original and 
     await click('Accounting home');
     await click('Open account');await reply('Personal cash');await click('personal');await value('50');await click('Confirm and record');
     await click('Accounting home');
-    await click('Record expense');await click('Business cash');await reply('Supplies');await value('25');await click('Confirm and record');
+    now='2026-11-10T23:00:00Z';
+    await click('Record expense');await click('Change date');await click('9');await click('Business cash');await reply('Supplies');await value('25');await click('Confirm and record');
     await click('Accounting home');
     await click('Transfer between accounts');await click('Business cash');await click('Personal cash');await value('10');await click('Confirm and record');
     now='2026-12-02T23:00:00Z';

@@ -13,7 +13,7 @@ const nav=(month,offset)=>new Date(Date.UTC(Number(month.slice(0,4)),Number(mont
 const promptError='This step couldn’t be saved. Open Monthly close to check its status before retrying.';
 
 function renderPeriod(render,status,page=0) {
-  const { month, accounts, closed }=status;
+  const { month, accounts, closed, lockedBy }=status;
   const maxPage=Math.max(0,Math.ceil(accounts.length/10)-1);
   page=Math.min(page,maxPage);
   const rows=accounts.slice(page*10,page*10+10).map((account,i)=>[
@@ -23,11 +23,11 @@ function renderPeriod(render,status,page=0) {
   if(page>0)pagers.push(button('Previous accounts','mp:p:'+month+':'+(page-1)));
   if(page<maxPage)pagers.push(button('More accounts','mp:p:'+month+':'+(page+1)));
   if(pagers.length)rows.push(pagers);
-  if(closed) rows.push([button('Reopen month','mp:r:'+month)]);
-  else if(accounts.length&&accounts.every(a=>a.reconciled)) rows.push([button('Review month close','mp:c:'+month)]);
+  if(closed&&!lockedBy) rows.push([button('Reopen month','mp:r:'+month)]);
+  else if(!lockedBy&&accounts.length&&accounts.every(a=>a.reconciled)) rows.push([button('Review month close','mp:c:'+month)]);
   rows.push([button('Earlier month','mp:o:'+nav(month,-1)),button('Later month','mp:o:'+nav(month,1))]);
   const summary=accounts.length?accounts.filter(a=>a.reconciled).length+' of '+accounts.length+' accounts verified.':'No eligible accounts for this month.';
-  return show(render,'MONTHLY CLOSE · '+month+'\n'+(closed?'Closed. ':'Open. ')+summary+'\nSelect an account to check its statement balance.',rows);
+  return show(render,'MONTHLY CLOSE · '+month+'\n'+(closed?'Closed. ':'Open. ')+summary+(lockedBy?'\nReopen '+lockedBy+' before changing this period.':'\nSelect an account to check its statement balance.'),rows);
 }
 function renderDraft(render,d) {
   const b=(label,tag,digit)=>button(label,'mo:'+tag+':'+d.token+(digit===undefined?'':':'+digit));
@@ -92,11 +92,11 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
       if(action==='o'||action==='p'){await renderPeriod(render,status,Number(index||0));return true;}
       if(action==='v'){
         const account=status.accounts[Number(index)];
-        if(status.closed||!account)throw new BuildaError('Reopen a closed month before verifying its statements.');
+        if(status.closed||status.lockedBy||!account)throw new BuildaError('Reopen a closed month before verifying its statements.');
         await renderDraft(render,await beginOwnerForm(store,ownerId,workflow,{kind:'verify',month,revision:status.revision,account:account.name,expected:account.ledgerCents,digits:'',negative:false}));
-      }else if(action==='c'&&!status.closed&&status.accounts.length&&status.accounts.every(a=>a.reconciled)){
+      }else if(action==='c'&&!status.closed&&!status.lockedBy&&status.accounts.length&&status.accounts.every(a=>a.reconciled)){
         await renderDraft(render,await beginOwnerForm(store,ownerId,workflow,{kind:'close',month,revision:status.revision,count:status.accounts.length}));
-      }else if(action==='r'&&status.closed) {
+      }else if(action==='r'&&status.closed&&!status.lockedBy) {
         await renderDraft(render,await beginOwnerForm(store,ownerId,workflow,{kind:'reopen',month,revision:status.revision}));
       }else throw new BuildaError('This month changed. Open it again.');
       return true;

@@ -49,6 +49,14 @@ test('PG serializes statement, close, later posting, reopen and correction', {sk
    await assert.rejects(store.closeMonth(owner,period,next.revision),/ledger changed/);
    next=await store.monthStatus(owner,period);
    assert.equal(next.accounts[0].reconciled,true);
+   await store.append(owner,{kind:'expense',date:'2025-01-31',account:'Cash',category:'Supplies',amount:'1.00'});
+   next=await store.monthStatus(owner,period);
+   assert.equal(next.accounts[0].ledgerCents,2900);
+   assert.equal(next.accounts[0].reconciled,false);
+   await assert.rejects(store.closeMonth(owner,period,next.revision),/Reconcile each/);
+   await store.reconcileMonthAccount(owner,period,'Cash',2900,next.revision,'Amended January statement');
+   next=await store.monthStatus(owner,period);
+
    const outcomes=await Promise.allSettled([store.closeMonth(owner,period,next.revision),store.closeMonth(owner,period,next.revision)]);
    assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);
    const modified={kind:'correct',target:opening.id,reason:'Bank adjustment',replacement:{...acct,date:'2025-01-02',amount:'31.00'}};
@@ -59,7 +67,7 @@ test('PG serializes statement, close, later posting, reopen and correction', {sk
    await store.reopenMonth(owner,period,'Forgot an entry',next.revision);
    await store.append(owner,modified);
    next=await store.monthStatus(owner,period);
-   assert.equal(next.closed,false);assert.equal(next.accounts[0].ledgerCents,3100);
+   assert.equal(next.closed,false);assert.equal(next.accounts[0].ledgerCents,3000);
    assert.equal(next.accounts[0].reconciled,false);
    assert.deepEqual(next.audit.map(a=>a.action),['close','reopen']);
    const encrypted=await pool.query('SELECT event FROM builda_events WHERE owner_id=$1 ORDER BY seq',[owner]);
@@ -68,4 +76,14 @@ test('PG serializes statement, close, later posting, reopen and correction', {sk
    await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
    await pool.end();
  }
+});
+
+test('an explicitly reopened period preserves a legacy statement as stale evidence after correction',()=>{
+  const legacy={...reconcile};delete legacy.managedPeriod;
+  const edit={kind:'correct',target:'1',replacement:{...acct,amount:'29.00'}};
+  assert.throws(()=>periodStatus(rows(acct,legacy,edit),month,today),/Balance differs/);
+  const amended=periodStatus(rows(acct,legacy,close,reopen,edit),month,today);
+  assert.equal(amended.accounts[0].ledgerCents,2900);
+  assert.equal(amended.accounts[0].reconciled,false);
+  assert.deepEqual(amended.audit.map(x=>x.action),['close','reopen']);
 });

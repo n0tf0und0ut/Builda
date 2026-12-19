@@ -37,6 +37,13 @@ const nav = [[button('Accounting home','acct'),button('Main menu','menu')]];
 const toKeyboard = inline_keyboard => ({inline_keyboard});
 const key = (token, action) => 'aw:' + token + ':' + action;
 const pages = 8;
+const editableDate = kind => !['correction','void'].includes(kind);
+const monthMove = (month,step) => {
+  const date=new Date(month+'-01T12:00:00Z'); date.setUTCMonth(date.getUTCMonth()+step);
+  return date.toISOString().slice(0,7);
+};
+const dayString=(month,day)=>month+'-'+String(day).padStart(2,'0');
+const daysInMonth=month=>new Date(Date.parse(monthMove(month,1)+'-01T12:00:00Z')-86400000).getUTCDate();
 const moneyRe = /^\d{1,9}(?:\.\d{1,2})?$/;
 const qtyRe = /^\d{1,6}(?:\.\d{1,9})?$/;
 const freeText = x => x && x.length <= 100 && !/[|\u0000-\u001f\u007f]/.test(x) && !x.startsWith('/');
@@ -60,6 +67,18 @@ function screen({token,data:d}) {
   const form = forms[d.kind], current = form.fields[d.values.length], rows=[];
   const code = (label, action) => button(label, key(token,action));
   let text = form.label.toUpperCase() + '\n' + d.date;
+  if(d.dateMonth) {
+    text+='\n\nChoose the actual transaction date · '+d.dateMonth;
+    const last=daysInMonth(d.dateMonth), today=dayAt(Date.now());
+    for(let i=1;i<=last;i+=7)rows.push(Array.from({length:Math.min(7,last-i+1)},(_,j)=>i+j)
+      .filter(day=>dayString(d.dateMonth,day)<=today).map(day=>code(String(day),'date'+day)));
+    const monthNav=[];
+    if(d.dateMonth>'1900-01')monthNav.push(code('Earlier month','dateprev'));
+    if(d.dateMonth<today.slice(0,7))monthNav.push(code('Later month','datenext'));
+    if(monthNav.length)rows.push(monthNav);
+    rows.push([code('Keep '+d.date,'datekeep')]);
+    return {text,keyboard:toKeyboard([...rows.filter(row=>row.length),...nav])};
+  }
   if (!current) {
     text += '\n\n' + d.values.map((v,i)=>{
       const f=form.fields[i], label=f.kind==='choose'?valuesFor(d,f).find(o=>o.value===v)?.label:v;
@@ -86,6 +105,7 @@ function screen({token,data:d}) {
     rows.push([code('0','d0'),code('.','dot'),code('Delete','del')]);
     if(valid)rows.push([code('Use this value','value')]);
   }
+  if(!d.processing&&!d.values.length&&editableDate(d.kind))rows.push([code('Change date','datepick')]);
   if(!d.processing)rows.push([...(d.values.length?[code('Back','back')]:[]),code('Cancel draft','cancel')]);
   rows.push(...nav);
   return { text, keyboard:toKeyboard(rows) };
@@ -93,7 +113,7 @@ function screen({token,data:d}) {
 
 async function snapshot(store, ownerId, kind, date) {
   if (kind==='account') return {};
-  const {state, rows, version} = await store.state(ownerId,date);
+  const {state, rows, version} = await store.state(ownerId,dayAt(Date.now()),{asOf:date});
   const option = x => ({label:x.name,value:x.name,domain:x.domain});
   const obligation=x=>({...option(x),value:x.id??x.name,label:x.name+' · '+x.domain+' · $'+(x.balance/100).toFixed(2)});
   if(kind==='void'||kind==='correction'){
@@ -138,7 +158,7 @@ async function prepare(d, ownerId, store) {
   // Values are individual fields, never executable user command text.
   if(args.some(v=>String(v).includes('|')))throw new BuildaError('A selected label contains a separator. Review the entry.');
   let event;
-  const collector={state:(...a)=>store.state(...a),async append(_owner,prepared){event=prepared;return {seq:0};}};
+  const collector={state:()=>store.state(ownerId,dayAt(Date.now()),{asOf:d.date}),async append(_owner,prepared){event=prepared;return {seq:0};}};
   await executeText('/'+d.kind+' '+args.join(' | '),{store:collector,ownerId,today:d.date});
   if(!event)throw new BuildaError('This draft could not be prepared.');
   return event;
@@ -162,7 +182,7 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
     await render('ACCOUNTING'+(notice?'\n'+notice:''),toKeyboard([...rows,[button('Main menu','menu')]]));
   };
   if(typed){
-    if(!draft||draft.data.processing||forms[draft.data.kind].fields[draft.data.values.length]?.kind!=='text')return false;
+    if(!draft||draft.data.processing||draft.data.dateMonth||forms[draft.data.kind].fields[draft.data.values.length]?.kind!=='text')return false;
     const dashboard=await store.ownerDashboard?.(ownerId);
     if((dashboard?.messageId??null)!==Number(msg.reply_to_message?.message_id) ||
        !msg.reply_to_message?.text?.startsWith(forms[draft.data.kind].label.toUpperCase()+'\n'))return false;
@@ -222,7 +242,20 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
     return true;
   }
   let data={...d,values:[...d.values]};
-  if(action==='back'&&data.values.length){data.values.pop();data.page=0;data.digits='';}
+  if(action==='datepick'&&!data.values.length&&editableDate(d.kind))data.dateMonth=d.date.slice(0,7);
+  else if(d.dateMonth) {
+    const today=dayAt(Date.now());
+    if(action==='datekeep')delete data.dateMonth;
+    else if(action==='dateprev'&&d.dateMonth>'1900-01')data.dateMonth=monthMove(d.dateMonth,-1);
+    else if(action==='datenext'&&d.dateMonth<today.slice(0,7))data.dateMonth=monthMove(d.dateMonth,1);
+    else if(/^date[1-9]\d?$/.test(action)) {
+      const day=Number(action.slice(4)), date=dayString(d.dateMonth,day);
+      if(day>daysInMonth(d.dateMonth)||date>today)return true;
+      data.date=date;delete data.dateMonth;
+      data.options=await snapshot(store,ownerId,d.kind,date);
+    }else return true;
+  }
+  else if(action==='back'&&data.values.length){data.values.pop();data.page=0;data.digits='';}
   else if(f?.kind==='choose'&&/^c\d+$/.test(action)){
     const idx=Number(action.slice(1)), page=d.page??0;
     const option=valuesFor(d,f)[idx];

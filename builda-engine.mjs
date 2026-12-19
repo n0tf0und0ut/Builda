@@ -916,12 +916,15 @@ export function applyRow(books, { event: e, id, seq }, today) {
       break;
     }
     case 'reconcile': {
-      const a = account(e.account),
-        c = e.managedPeriod===true && typeof e.amount==='string' && e.amount.startsWith('-')
-          ? -money(e.amount.slice(1), true) : money(e.amount, true);
+      const staleAllowed=e.managedPeriod===true ||
+        (Boolean(e.statementRef) && (books.reopenedPeriods?.get(period)??0)>seq);
+      const a = staleAllowed ? accounts.get(e.account) : account(e.account);
+      const c = e.managedPeriod===true && typeof e.amount==='string' && e.amount.startsWith('-')
+        ? -money(e.amount.slice(1), true) : money(e.amount, true);
       name(e.note);
-      if (e.managedPeriod===true && a.balance!==c) {
-        if (a.statementPeriod===period) { delete a.statementPeriod; m.statementMatched=(m.statementMatched??1)-1; }
+      if(!a&&staleAllowed)break; // Original statement stays in the immutable history.
+      if (staleAllowed && a.balance!==c) {
+        if (a.statementPeriod===period) { delete a.statementPeriod; delete a.statementCents; m.statementMatched=(m.statementMatched??1)-1; }
         break; // Preserved historical verification no longer matches corrected books.
       }
       check(a.balance === c, 'Balance differs; record a documented correction before reconciling.');
@@ -929,6 +932,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
         check(monthEnd(), 'Statement reconciliation must use the last calendar day of the month.');
         if (a.statementPeriod !== period) {
           a.statementPeriod = period;
+          a.statementCents = c;
           m.statementMatched = (m.statementMatched ?? 0) + 1;
         }
       }
@@ -1147,6 +1151,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
         const a = accounts.get(line.name);
         if (a?.statementPeriod === period) {
           delete a.statementPeriod;
+          delete a.statementCents;
           m.statementMatched--;
         }
       }
@@ -1247,6 +1252,11 @@ export function replay(rows, today, {asOf=today} = {}) {
     );
   active.sort((a, b) => a.event.date.localeCompare(b.event.date) || a.seq - b.seq);
   const books = newBooks();
+  books.reopenedPeriods=new Map();
+  for(const row of active) if(row.event.kind==='monthReopen'&&row.event.managedPeriod===true){
+    const key=row.event.period;
+    books.reopenedPeriods.set(key,Math.max(books.reopenedPeriods.get(key)??0,row.seq));
+  }
   const cutoff = asOf===today ? active : active.filter(r=>r.event.date<=asOf);
   for (const row of cutoff) applyRow(books, row, asOf);
   return reportBooks(books, asOf, { active:cutoff, revisionSeq, closures, changedMonths });
