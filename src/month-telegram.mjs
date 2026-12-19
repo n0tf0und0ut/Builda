@@ -32,6 +32,7 @@ function renderPeriod(render,status,page=0) {
 function renderDraft(render,d) {
   const b=(label,tag,digit)=>button(label,'mo:'+tag+':'+d.token+(digit===undefined?'':':'+digit));
   const s=d.data, rows=[];
+  if(s.posting) return show(render,'Confirmation pending · '+s.month+'\nRetry to verify whether this action was recorded. Retrying cannot post it twice.',[[b('Verify confirmation','y')]]);
   let text;
   if(s.kind==='verify') {
     const cents=Number(s.digits||0)*(s.negative?-1:1);
@@ -75,7 +76,7 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
     const data=await readOwnerForm(store,ownerId,workflow);
     const form=data?.data;
     const field=form?.kind==='reopen'?'reason':form?.kind==='verify'&&form.digits!==''&&Number(form.digits)*(form.negative?-1:1)===form.expected?'statementRef':null;
-    if(!field)return false;
+    if(!field||form.posting)return false;
     if(reply){
       const dashboard=await store.ownerDashboard?.(ownerId);
       if(dashboard?.messageId!==m.reply_to_message.message_id)return false;
@@ -119,6 +120,7 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
     const current=await readOwnerForm(store,ownerId,workflow);
     if(current?.token!==token)throw new BuildaError('This button is out of date. Open Monthly close to resume.');
     const v=current.data;
+    if(v.posting&&action!=='y')return true;
     if(action==='t'){
       const verified=v.kind==='verify'&&v.digits!==''&&Number(v.digits)*(v.negative?-1:1)===v.expected;
       if(v.kind!=='reopen'&&!verified)throw new BuildaError('Enter the matching statement balance first.');
@@ -130,10 +132,23 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
       const amount=Number(v.digits||0)*(v.negative?-1:1);
       if((v.kind==='verify'&&(v.digits===''||amount!==v.expected||!v.statementRef))||(v.kind==='reopen'&&!v.reason))
         throw new BuildaError('Finish reviewing this step before confirming.');
-      if(!await changeOwnerForm(store,ownerId,workflow,token,null))return true;
-      if(v.kind==='verify')await store.reconcileMonthAccount(ownerId,v.month,v.account,amount,v.revision,v.statementRef);
-      if(v.kind==='close')await store.closeMonth(ownerId,v.month,v.revision);
-      if(v.kind==='reopen')await store.reopenMonth(ownerId,v.month,v.reason,v.revision);
+      const posting=v.posting?current:await changeOwnerForm(store,ownerId,workflow,token,{...v,posting:'month-telegram:'+token});
+      if(!posting)return true;
+      const requestKey=posting.data.posting;
+      try{
+        if(v.kind==='verify')await store.reconcileMonthAccount(ownerId,v.month,v.account,amount,v.revision,v.statementRef,requestKey);
+        if(v.kind==='close')await store.closeMonth(ownerId,v.month,v.revision,requestKey);
+        if(v.kind==='reopen')await store.reopenMonth(ownerId,v.month,v.reason,v.revision,requestKey);
+      }catch(error){
+        if(error instanceof BuildaError){
+          const data={...v};delete data.posting;
+          const saved=await changeOwnerForm(store,ownerId,workflow,posting.token,data);
+          await show(render,error.message,saved?[[button('Resume reviewed step','monthly')],[button('Discard outdated review','mo:x:'+saved.token)]]:[[button('Monthly close','monthly')]]);
+          return true;
+        }
+        throw error;
+      }
+      await changeOwnerForm(store,ownerId,workflow,posting.token,null);
       await renderPeriod(render,await store.monthStatus(ownerId,v.month));
     }else if(v.kind==='verify'){
       if(action==='d'&&/^[0-9]$/.test(digit??'')&&v.digits.length<11)v.digits=(v.digits+digit).replace(/^0+(?=.)/,'');

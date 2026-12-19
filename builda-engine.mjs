@@ -154,6 +154,7 @@ export const kinds = [
   'returnStock',
   'customerFeedback',
   'customerProfile',
+  'customerAlias',
   'resolveFeedback',
   'strategyDecision',
   'strategyOutcome',
@@ -168,6 +169,7 @@ const nonfinancial = new Set([
   'strategyOutcome',
   'customerFeedback',
   'customerProfile',
+  'customerAlias',
   'resolveFeedback',
   'loyaltyAdjustment',
   'monthClose',
@@ -195,6 +197,7 @@ export function newBooks() {
     customers = new Map(),
     customerIndex = new Map(),
     customerIds = new Map(),
+    customerAliases = new Map(),
     credits = new Map(),
     creditApplications = new Map(),
     creditAdjustments = new Map(),
@@ -232,6 +235,7 @@ export function newBooks() {
     customers,
     customerIndex,
     customerIds,
+    customerAliases,
     credits,
     creditApplications,
     creditAdjustments,
@@ -331,6 +335,26 @@ export function applyRow(books, { event: e, id, seq }, today) {
     books.customerIds.set(stableId, n);
     return value;
   };
+  // Customer group metadata must not start a financial month or alter its verification.
+  if (e.kind === 'customerAlias') {
+    const aliasId = record(e, 'aliasId'), primaryId = record(e, 'primaryId');
+    name(e.reason);
+    const aliases = books.customerAliases;
+    check(aliasId && primaryId && aliasId !== primaryId && books.customerIds.has(aliasId) && books.customerIds.has(primaryId),
+      'Choose two distinct existing customer profiles.');
+    if (e.operation === 'remove') {
+      check(aliases.get(aliasId)?.primaryId === primaryId &&
+        aliases.get(aliasId)?.linkId === e.linkId, 'This profile grouping changed. Select it again.');
+      aliases.delete(aliasId);
+      return;
+    }
+    check(e.operation === 'add', 'Choose whether to group or separate profiles.');
+    check(!aliases.has(aliasId) && !aliases.has(primaryId) &&
+      ![...aliases.values()].some(link => link.primaryId === aliasId),
+      'Group only a standalone profile under a main profile. Separate it from its current group first.');
+    aliases.set(aliasId, { aliasId, primaryId, linkId: id });
+    return;
+  }
   const m = monthRow(months, e.date);
   const period = m.month;
   const monthEnd = () => new Date(Date.parse(e.date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 7) !== period;
@@ -1246,6 +1270,8 @@ export function replay(rows, today, {asOf=today} = {}) {
       for (const { target, replacement } of edits) {
         check(originals.has(target), 'Correction target does not exist.');
         const targetEvent = originals.get(target).event;
+        check(targetEvent.kind !== 'customerAlias' && replacement?.kind !== 'customerAlias',
+          'Change a profile grouping through its dedicated workflow, not a ledger correction.');
         check(!['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(targetEvent.kind),
           'Credit and loyalty liability events require an explicit, reasoned adjustment; they cannot be voided or replaced directly.');
         check(!replacement || !['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(replacement.kind),
@@ -1587,6 +1613,7 @@ export function reportBooks(
     customerExperience,
     suppliers: [...suppliers.values()],
     customers: [...customers.values()],
+    customerAliases: [...books.customerAliases.values()],
     customerCredits: [...books.credits.values()],
     creditApplications: [...books.creditApplications.values()],
     creditAdjustments: [...books.creditAdjustments.values()],

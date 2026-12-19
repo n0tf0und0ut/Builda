@@ -10,7 +10,7 @@ ledger is needed.
   existing debts/receivables/payables and assets, configure reserve assumptions,
   and add categories, products, or opening stock. Unknown values are not
   calculated or inferred. Consenting to a draft does not post it.
-- **Record activity:** guided opening/ordinary amounts, purchases, cash sales,
+- **Record activity:** guided opening entries, purchases, cash sales with up to eight product lines,
   and transfers. Select a historical date using the calendar. For customer-order
   settlement including credit, use **Orders**.
 - **Products:** categories, custom fields, classification, descriptions, selling
@@ -20,7 +20,8 @@ ledger is needed.
 - **Inventory / Customers:** quantity and carrying-cost views distinguish
   reserved and available stock. Physical counts cannot consume reservations.
   Increased counts require a documented valuation. Contacts and notes can be edited
-  without changing the customer identity or prior purchases.
+  without changing the customer identity or prior purchases. Use **Customer links**
+  for verified Telegram account binding or group duplicate profiles for private review.
 - **Finances / Business insights:** financial reports, reserves, debt, credits,
   loyalty, decisions and reconciliation reuse the ledger. Check a statement before
   confirming the month; only the latest managed close can be reopened.
@@ -41,15 +42,17 @@ ledger is needed.
 - [x] Existing monthly close, financial policy and backup regressions preserved.
 - [x] Operational restore checks include workflow table counts when present,
   without invalidating earlier authenticated manifests.
-- [ ] Verified customer consent/linking and cross-record consolidation spanning
-  existing orders, credit, loyalty and historical records.
+- [x] Private customer consent, owner verification, and reversible future-order identity binding.
+- [x] Owner-only duplicate grouping without moving historical records, credits, rewards or orders.
+  Financial consolidation of distinct historical identities is intentionally not supported.
 - [x] Multiple independent drafts, including more than one draft of the same operation.
-- [ ] Complete guided correction across all existing activity types; broad test of
-  every legacy entrypoint and notification lifecycle.
-- [ ] A full-year simulation and combined operational recovery with live-order history.
-  The automated blank-database journey covers account/catalog setup, sale, physical
-  count, statement reconciliation, month close, and Telegram ledger restore into a
-  disposable database. The separate full archive test exercises operational state.
+- [x] Atomic multi-line manual sales, wider finance correction and resumed confirmations.
+- [ ] Remaining policy-specific financial corrections and complete legacy entrypoint coverage.
+- [x] Twelve months of Telegram activity, reconciliation and closing followed by
+  an encrypted operational archive round-trip with orders and reservations.
+- [x] Exact pre-PR schema upgrade against synthetic PostgreSQL data preserves posted
+  history, order reservations and historical request keys.
+- [ ] Native Telegram acceptance against a separately authorized release.
 - [ ] Exact fork GitHub CI, final independent review and authorized protected or
   standard merge. Do not bypass tests, review or deployment safeguards.
 

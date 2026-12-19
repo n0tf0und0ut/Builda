@@ -1,3 +1,4 @@
+import { createCustomerIdentityRequest } from './customer-identity.mjs';
 import { BuildaError, replay } from '../builda-engine.mjs';
 import { RETAIL_UNITS, RETAIL_UNIT_LABELS, quantityInNanograms, gramsStringFromNanograms } from '../builda-catalog.mjs';
 
@@ -20,6 +21,17 @@ const choice=(key,label,options,create)=>field(key,label,'choice',{options,creat
 const difference=v=>(/^0(?:\.0+)?$/.test(v.count)?0n:BigInt(quantityInNanograms(v.count,v.product.unit)))-BigInt(v.product.weight);
 
 export const operationsWorkflows=[
+  {id:'link-customer',section:'customers',title:'Create customer link invitation',
+    fields:[choice('customer','Manual customer',async c=>(await customers(c)).filter(x=>!x.value.startsWith('telegram:')),'new-customer')],
+    preview:()=> 'Create a private, 30-minute invitation. The link does not take effect until customer consent and your independent verification.',
+    async submit(c,v){
+      const bot=(await c.api.call('getMe'))?.username;
+      if(!/^[a-zA-Z0-9_]{5,32}$/.test(bot??''))throw new BuildaError('Builda could not create an invitation. Try again.');
+      const token=await createCustomerIdentityRequest(c.store,c.ownerId,v.customer,c.requestKey);
+      const link=token?'https://t.me/'+bot+'?start=link_'+token:null;
+      return link?'Share this invitation privately with the customer. These instructions are only visible to you. Expires in 30 minutes.\n'+link:
+        'Invitation already created. Open Customer links to review or cancel it. Create a new invitation if you no longer have the link.';
+    }},
   {id:'edit-customer-profile',section:'customers',title:'Edit customer contact or note',
     fields:[choice('customer','Customer',customers,'new-customer'),
       choice('operation','Change',[

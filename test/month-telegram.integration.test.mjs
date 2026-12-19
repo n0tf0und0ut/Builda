@@ -53,12 +53,23 @@ test('Telegram statements, close and reopened correction reconcile original and 
     await click('Finances');await click('Monthly close');
     assert.match(last.text,/2026-11/);
     assert.match(button(/Business cash.*\$65\.00/),/^mp:v:/);
+    // Simulate a transport failure before the post; ordinary text and the
+    // pending receipt must still be recoverable without a Reply gesture.
+    store.reconcileMonthAccount=async()=>{throw new Error('transient fixture');};
     assert.match(button(/Personal cash.*\$60\.00/),/^mp:v:/);
     await click(/Business cash/);
     for(const digit of '6499')await click(digit);
     assert.ok(!last.keyboard.inline_keyboard.flat().some(x=>x.text==='Verify matching balance'));
     await click('Cancel');
-    await verify(/Business cash/,'6500','Synthetic November business statement');
+    await click(/Business cash/);
+    for(const digit of '6500')await click(digit);
+    await click('Type reference');
+    await run({message:{from,chat,text:'Synthetic November business statement'}});
+    await click('Verify matching balance');
+    assert.match(last.text,/couldn’t be saved/);
+    store=new PostgresStore(pool,secret);
+    assert.equal((await store.monthStatus(owner,'2026-11')).accounts.find(x=>x.name==='Business cash').reconciled,false);
+    await click('Monthly close');await click('Verify confirmation');
     await verify(/Personal cash/,'6000','Synthetic November personal statement');
     await click('Review month close');
     const confirm=button('Confirm monthly close');

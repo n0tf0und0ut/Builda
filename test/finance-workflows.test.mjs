@@ -43,3 +43,47 @@ test('milestones distinguish missing verified income from zero and ledger histor
   assert.match(history,/Borrowing · Note · \$200\.00/);
   assert.doesNotMatch(history,/hidden|Principal repayment|500\.00/);
 });
+
+test('guided debt correction previews principal and cash impact and refuses invalid or dependency-breaking edits',async()=>{
+ const today='2026-09-10';
+ const rows=[
+  {seq:1,id:'bank',event:{kind:'account',domain:'business',name:'Cash',amount:'100',date:'2026-09-01'}},
+  {seq:2,id:'loan',event:{kind:'borrow',account:'Cash',name:'Stock loan',amount:'80',date:'2026-09-02'}},
+  {seq:3,id:'payment',event:{kind:'repay',account:'Cash',name:'Stock loan',amount:'20',date:'2026-09-03'}},
+ ];
+ const ctx={today,ownerId:'owner',store:{state:async()=>({rows,version:3,state:replay(rows,today)})}};
+ const w=by('finance-correction');
+ assert.match((await w.fields[0].options(ctx))[0].label,/Debt principal repaid/);
+ const preview=await w.preview(ctx,{entry:'3:payment',action:'replace amount',amount:'25',reason:'Bank statement'});
+ assert.match(preview,/Cash: \$160\.00 → \$155\.00/);
+ assert.match(preview,/Business debt: \$60\.00 → \$55\.00/);
+ await assert.rejects(()=>w.preview(ctx,{entry:'3:payment',action:'replace amount',amount:'100',reason:'Invalid'}),/Repayment exceeds debt/);
+ await assert.rejects(()=>w.preview(ctx,{entry:'3:loan',action:'void',reason:'Invalid'}),/Debt does not exist/i);
+});
+
+test('interest payment uses the debt domain, posts exact cash expense and preserves principal',async()=>{
+ const today='2026-09-10';
+ const rows=[
+  {seq:1,id:'bank',event:{kind:'account',domain:'business',name:'Till',amount:'100.00',date:today}},
+  {seq:2,id:'personal',event:{kind:'account',domain:'personal',name:'Wallet',amount:'90.00',date:today}},
+  {seq:3,id:'loan',event:{kind:'debt',domain:'business',name:'Stock loan',amount:'80.00',date:today}},
+ ];
+ const c={today,ownerId:'owner',requestKey:'interest-1',store:{
+  state:async()=>({rows,version:3,state:replay(rows,today)}),
+  async append(owner,event,options){
+    assert.equal(owner,'owner');
+    assert.deepEqual(options,{requestKey:'interest-1',expectedRevision:3});
+    rows.push({seq:4,id:'interest',event});return {};
+  },
+ }};
+ const w=by('finance-interest'), v={debt:'Stock loan',account:'Till',amount:'2.15'};
+ assert.deepEqual(await w.fields[1].options(c,v),[{label:'Till · business',value:'Till'}]);
+ await assert.rejects(()=>w.submit(c,{...v,account:'Wallet'}),/same books/);
+ assert.match(await w.preview(c,v),/Debt principal will not change/);
+ await w.submit(c,v);
+ const state=replay(rows,today);
+ assert.equal(state.summary.businessDebt,8000);
+ assert.equal(state.summary.businessCash,9785);
+ assert.equal(state.monthly[0].expenses,215);
+ assert.equal(rows[3].event.note,'Interest paid on Stock loan');
+});

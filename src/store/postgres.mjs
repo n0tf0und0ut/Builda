@@ -1,3 +1,4 @@
+import { CUSTOMER_IDENTITY_SCHEMA, resolveLedgerCustomer, protectLinkedCustomers } from '../customer-identity.mjs';
 import { enqueueOrderNotice } from '../order-outbox.mjs';
 import { OWNER_FORM_SCHEMA } from '../owner-form-store.mjs';
 import { migrateAccountingDrafts } from '../accounting-drafts.mjs';
@@ -154,6 +155,7 @@ export class PostgresStore {
       await client.query(RESTORE_PREVIEW_SCHEMA);
       await client.query(OWNER_DASHBOARD_SCHEMA);
       await client.query(OWNER_FORM_SCHEMA);
+      await client.query(CUSTOMER_IDENTITY_SCHEMA);
       await migrateAccountingDrafts(client);
       await client.query('COMMIT');
     } catch (error) {
@@ -261,26 +263,26 @@ export class PostgresStore {
     return periodStatus(snapshot.rows,month,today);
   }
 
-  async reconcileMonthAccount(ownerId, month, accountName, statementCents, expectedRevision, statementRef) {
+  async reconcileMonthAccount(ownerId, month, accountName, statementCents, expectedRevision, statementRef, requestKey) {
     const today=dayAt(Date.now()), date=periodEnd(month,today);
     if(!Number.isSafeInteger(statementCents) || Math.abs(statementCents)>99_999_999_999 ||
        typeof statementRef!=='string' || !statementRef.trim() || statementRef.length>120)
       throw new BuildaError('Enter a valid statement balance and a short statement reference.');
     return this.append(ownerId,{kind:'reconcile',date,account:accountName,
       amount:(statementCents/100).toFixed(2),note:'Month-end statement checked',
-      statementRef:statementRef.trim(),managedPeriod:true},{expectedRevision});
+      statementRef:statementRef.trim(),managedPeriod:true},{expectedRevision,requestKey});
   }
 
-  async closeMonth(ownerId, month, expectedRevision) {
+  async closeMonth(ownerId, month, expectedRevision, requestKey) {
     return this.append(ownerId,{kind:'monthClose',date:dayAt(Date.now()),period:month,
-      managedPeriod:true,note:'Owner confirmed completed month'},{expectedRevision});
+      managedPeriod:true,note:'Owner confirmed completed month'},{expectedRevision,requestKey});
   }
 
-  async reopenMonth(ownerId, month, reason, expectedRevision) {
+  async reopenMonth(ownerId, month, reason, expectedRevision, requestKey) {
     if(typeof reason!=='string'||!reason.trim()||reason.length>100)
       throw new BuildaError('Enter a short reason for reopening.');
     return this.append(ownerId,{kind:'monthReopen',date:dayAt(Date.now()),period:month,
-      managedPeriod:true,note:reason.trim()},{expectedRevision});
+      managedPeriod:true,note:reason.trim()},{expectedRevision,requestKey});
   }
 
   async findRecordedRequest(ownerId, requestKey) {
@@ -303,7 +305,20 @@ export class PostgresStore {
     return new Set(rows.map(row=>row.sale_id));
   }
 
-  async append(ownerId, event, { requestKey = crypto.randomUUID(), id = crypto.randomUUID(), created = Date.now(), expectedRevision } = {}) {
+  async append(ownerId, event, {id=crypto.randomUUID(), ...options}={}) {
+    return this.#appendEntries(ownerId,[{id,event}],options);
+  }
+
+  async appendManualSale(ownerId, events, options={}) {
+    if(!Array.isArray(events)||events.length<2||events.length>8||!events[0]?.orderId||
+      events.some((e,i)=>e?.kind!=='sale'||e.settled!==true||e.orderId!==events[0].orderId||
+        e.account!==events[0].account||e.method!==events[0].method||e.date!==events[0].date||
+        e.customerId!==events[0].customerId||e.customer!==events[0].customer||e.closeOrder!==(i===events.length-1)))
+      throw new BuildaError('Confirm a settled sale with two to eight product lines.');
+    return this.#appendEntries(ownerId,events.map(event=>({id:crypto.randomUUID(),event})),options);
+  }
+
+  async #appendEntries(ownerId, entries, { requestKey = crypto.randomUUID(), created = Date.now(), expectedRevision } = {}) {
     const owner = String(ownerId);
     const client = await this.pool.connect();
     try {
@@ -327,14 +342,15 @@ export class PostgresStore {
       const seq = Number(head.rows[0].revision) + 1;
       const current = await this.events(owner, client);
       if (current.length !== Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
-      const validatedEvent = validateNewEvent(event, id);
+      const candidates=entries.map(({id,event},i)=>({seq:seq+i,id,created,event:validateNewEvent(event,id)}));
+      const [{id,event:validatedEvent}]=candidates;
       const today = dayAt(Date.now());
       const isPeriodAction = validatedEvent.managedPeriod===true;
       if (expectedRevision!==undefined || isPeriodAction) {
         if (!Number.isSafeInteger(expectedRevision) || expectedRevision!==seq-1)
           throw Object.assign(new BuildaError('The ledger changed. Review the latest records before confirming.'),{code:'STALE_LEDGER_REVISION'});
       }
-      checkPeriodWrite(current,validatedEvent);
+      for(const c of candidates)checkPeriodWrite(current,c.event);
       const edits=correctionEdits(validatedEvent);
       if(edits && (await this.protectedOrderSaleIds(owner,edits.map(edit=>edit.target),client)).size)
         throw new BuildaError('This sale settles a completed order. Generic corrections cannot reverse it.');
@@ -361,8 +377,8 @@ export class PostgresStore {
         if (review.recommendedMaximum === null || proposed > review.recommendedMaximum)
           throw new BuildaError('Reward value exceeds available evidence or the evidence-based financial ceiling. Run /rewardreview.');
       }
-      const candidate = { seq, id, created, event: validatedEvent };
-      const candidateState = replay([...current, candidate], today);
+      const candidateState = replay([...current, ...candidates], today);
+      if(edits)await protectLinkedCustomers(client,owner,candidateState);
       // Reservations are committed claims on stock. Every ledger write shares this
       // owner-head lock, so a sale, loss, correction or adjustment cannot consume
       // quantities already promised to active customer orders.
@@ -380,14 +396,14 @@ export class PostgresStore {
         }
       }
       const key = await ledgerKey(this.secret);
-      const encrypted = await seal(key, { admin: owner, id, created }, validatedEvent);
-      await client.query(
-        'INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',
-        [owner, seq, id, created, requestKey, encrypted],
-      );
+      for(const [index, row] of candidates.entries()) {
+        const encrypted=await seal(key,{admin:owner,id:row.id,created},row.event);
+        await client.query('INSERT INTO builda_events(owner_id,seq,id,created,request_key,event) VALUES($1,$2,$3,$4,$5,$6)',
+          [owner,row.seq,row.id,created,index===0?requestKey:requestKey+':line:'+String(index+1),encrypted]);
+      }
       await client.query(
         'UPDATE builda_ledger_heads SET revision=$2,updated_at=NOW() WHERE owner_id=$1',
-        [owner, seq],
+        [owner, candidates.at(-1).seq],
       );
       await client.query('COMMIT');
       return { duplicate: false, seq, id };
@@ -418,11 +434,13 @@ export class PostgresStore {
       }
       if(order.status!=='ready') throw new BuildaError('Only ready orders can be fulfilled.');
       if(order.payment_status==='paid') throw new BuildaError('This order is already paid.');
+      let selectionLedgerCustomer;
       if(settlementToken){
         const draft=await client.query('SELECT owner_id,order_id,token,selection FROM builda_settlement_drafts WHERE owner_id=$1 AND order_id=$2 AND token=$3 FOR UPDATE',[owner,orderId,settlementToken]);
         const selection=await readSettlement(this.secret,draft.rows[0]);
-        if(!selection?.account||!['pickup','delivery'].includes(selection.method)||selection.credit===undefined||
+        if(selection?.creditRules!==1||!selection.account||!['pickup','delivery'].includes(selection.method)||selection.credit===undefined||
            selection.total!==Number(order.total_cents)) throw new BuildaError('This settlement screen is no longer current. Reopen the order.');
+        selectionLedgerCustomer=selection.customerId;
         account=selection.account;method=selection.method;creditId=selection.credit?.id??'';
         const applied=selection.credit?.amount??0;
         creditApplied=(applied/100).toFixed(2);
@@ -448,8 +466,12 @@ export class PostgresStore {
       const state=replay(current,today);
       // Telegram identity is immutable. Never merge two Telegram users merely
       // because their display names match an existing customer record.
-      const customerId='telegram:'+order.customer_id;
+      const customerId=await resolveLedgerCustomer(client,owner,order.customer_id);
+      if(settlementToken && (selectionLedgerCustomer??'telegram:'+order.customer_id)!==customerId)
+        throw new BuildaError('The customer link changed. Reopen settlement before continuing.');
       const existingTelegramCustomer=state.customers.find(x=>x.id===customerId);
+      if(customerId!=='telegram:'+order.customer_id&&!existingTelegramCustomer)
+        throw new BuildaError('The linked customer profile is unavailable. Settlement stopped.');
       const normalizedName=String(order.customer_name).normalize('NFKC').trim().toLocaleLowerCase('en-US');
       const nameCollision=state.customers.some(x=>
         x.id!==customerId&&x.name.normalize('NFKC').trim().toLocaleLowerCase('en-US')===normalizedName

@@ -1,3 +1,5 @@
+import { customerAliasWorkflows } from './customer-alias-workflows.mjs';
+import { handleCustomerIdentity, handleOwnerIdentity } from './identity-telegram.mjs';
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
 import { handleAccountingUpdate, dismissAccountingText } from './accounting-telegram.mjs';
 import { handleMonthUpdate, dismissMonthText } from './month-telegram.mjs';
@@ -11,7 +13,7 @@ import { handleOwnerSupport } from './owner-support.mjs';
 import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from './order-telegram.mjs';
 
-const handleGuidedUpdate=createGuidedWorkflows([...catalogWorkflows,...financeWorkflows,...operationsWorkflows,...routineWorkflows]);
+const handleGuidedUpdate=createGuidedWorkflows([...catalogWorkflows,...financeWorkflows,...operationsWorkflows,...customerAliasWorkflows,...routineWorkflows]);
 const legacyGuides={
   categoryaddhelp:'category-create',productaddhelp:'product-create',productcategory:'product-create',
   categoryfieldshelp:'category-edit-field',categoryarchiveid:'category-archive',categoryrestoreid:'category-restore',
@@ -68,6 +70,7 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
   if (!actor || !chat) return;
   if (chat.type !== 'private' || String(chat.id) !== String(actor.id)) return;
   if (String(actor.id) !== String(ownerId)) {
+    if(await handleCustomerIdentity(update,{api,store,ownerId}))return;
     await handleCustomerOrderUpdate(update, { api, orders, ownerId });
     return;
   }
@@ -113,6 +116,7 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
     }
   }
   const renderWorkflow = (text, keyboard) => renderDashboard(text, keyboard, callback?.message);
+  if(callback&&await handleOwnerIdentity(callback,{api,store,ownerId,render:renderWorkflow}))return;
   const guided=callback?{...update,callback_query:{...callback,data:workflowRoute(callback.data)}}:update;
   if(store.pool&&await handleGuidedUpdate(guided,{api,store,orders,ownerId,render:renderWorkflow}))return;
   const renderOrder = (text, keyboard) => {

@@ -1,51 +1,34 @@
-# Verified customer identity linking (design, not implemented)
+# Customer account verification
 
-Builda currently creates an immutable ledger identity for Telegram-originated sales.
-`src/order-service.mjs` selects usable credits for that identity;
-`src/store/postgres.mjs` assigns it again at settlement. Replay validates credit,
-sale and entitlement ownership against exact ledger customer IDs. A displayed
-Telegram name, a handle, or possession of an order reference is not proof of
-ownership. A display-name match must not establish a link.
+In the owner's private Builda menu, choose **Customers → Customer links → Create
+link invitation**, select an existing manual customer, and review and confirm.
+Send the 30-minute invitation privately to that customer. It contains no name,
+customer ID, order details or balance; storage retains only the invitation digest.
+Creating a new invitation for that profile cancels any earlier live one.
 
-## Safe initial scope
+The customer must open the link from the Telegram account they want to link and
+tap **Consent and get verification code** in a private chat. Ask the customer to
+show their code separately using an already trusted contact. In **Customer links**,
+check that the code matches, then use **Verified · Approve**. Do not use a display
+name, username, a forwarded link or a code sent by an unknown account as proof.
+An invitation, tap, or code alone does not authorize a link. Cancel any request
+you cannot verify.
 
-1. Add a private, owner-initiated, single-use link request, referencing an
-   existing manual customer. Give it a cryptographically random, expiring,
-   revocable, opaque nonce. Do not put a name, balance or database ID in the
-   Telegram deep link. Store no plaintext token. Accept a request only in a
-   private Telegram chat and require affirmative consent from the authenticated
-   Telegram sender, followed by a separate owner approval. Token possession
-   alone never activates a link; obtain an independent identity confirmation
-   with the customer before owner approval.
-2. Persist one active binding per Telegram actor and per manual customer, scoped
-   to the business. Atomically consume the request, lock the ledger head or
-   coordinate with the same owner-level lock used at fulfillment, verify both
-   sides are still eligible, check historical conflicts, and audit the change.
-   Cancelled, expired, replayed, or stale requests must have no effect. Do not
-   activate while unresolved orders are in flight for that Telegram identity.
-3. Initially block activation if a separate Telegram ledger customer already
-   has financial history. Treat it as an explicit conflict requiring a
-   separate consolidation design, not an instruction to rename, move,
-   recalculate, or automatically combine entries. Historical Telegram order
-   records must stay scoped to the Telegram actor and unchanged.
-4. Centralize resolution of the effective ledger customer. Both eligible-credit
-   selection and fulfillment must use it, and fulfillment must verify the
-   binding is unchanged inside its transaction. Use the existing manual
-   customer ID for new events only. Never edit a posted event. Require immutable
-   link audit events and include pending and active bindings in complete
-   operational backup, migration, and restore verification. Expire pending
-   requests on restore or suspected compromise.
+Approval preserves every previous financial entry. Future Telegram settlements
+use the same verified manual customer for credit selection, payment and loyalty.
+Order access remains limited to the Telegram account that placed each order.
+Builda will not approve a link with open orders, another active link or separate
+existing Telegram financial history. Those records must remain separate; do not
+move balances or stamps by editing original events.
 
-## Required evidence before activating
+Link consent and approval have timestamps in the operational database. The
+complete encrypted operational archive preserves approved mappings and validates
+the link table's count; its restore cancels unapproved invitations. A Telegram
+ledger-only backup contains financial history but not mappings or invitations.
+Use the operational archive when recovering a business that uses customer links.
 
-Proof includes wrong-account and forwarded-link handling, owner and actor
-authorization, expiration, token replay, concurrent claims, conflict with
-existing order or financial history, concurrent settlement, correct credit
-ownership validation, one loyalty stamp per qualifying order, private order
-isolation, audit and backup round-trip, and unchanged pre-link financial
-statements.
-
-Safe consolidation is a separate operation: it may associate profiles without
-changing the original owners of ledger entries, but combining credit spending
-and loyalty eligibility would require specific rules and replay/accounting
-tests. No consolidation workflow is available today.
+To correct an incorrect link or replace a lost Telegram account, open **Active
+links**, select the profile, review removal and confirm. An open order blocks
+removal. The audit retains creation, consent, approval and removal timestamps.
+Revocation affects future orders only; review any previously posted credit
+or loyalty effects through their dedicated audit workflows.

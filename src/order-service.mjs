@@ -1,3 +1,4 @@
+import { resolveLedgerCustomer } from './customer-identity.mjs';
 import { enqueueOrderNotice } from './order-outbox.mjs';
 import { ownerNotificationKeyboard } from './owner-support.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,6 +13,12 @@ export function checkoutFingerprint(ownerId, customerId, lines, cartGeneration =
     pricing.discountCents, pricing.discountPercent, pricing.totalCents,
   ]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
   return createHash('sha256').update(JSON.stringify([String(ownerId),String(customerId),cartGeneration,canonical])).digest('base64url');
+}
+
+export function checkoutCredits(state, customerId, total, lineCount) {
+  return (state.customerCredits??[]).filter(x=>x.customerId===customerId&&x.remaining>0&&
+    (x.type!=='reward'||(lineCount===1&&x.remaining===x.original&&x.remaining<=total)))
+    .map(x=>({id:x.id,type:x.type,amount:Math.min(total,x.remaining)}));
 }
 
 const TRANSITIONS = {
@@ -390,18 +397,23 @@ export class OrderService {
     const lookup=await this.pool.query(`SELECT d.* FROM builda_settlement_drafts d
       JOIN builda_orders o ON o.id=d.order_id AND o.owner_id=d.owner_id
       WHERE d.owner_id=$1 AND d.order_id=$2 AND o.status='ready' AND o.payment_status='unpaid'`,[String(ownerId),orderId]);
-    if(lookup.rowCount)return {...lookup.rows[0],selection:await readSettlement(this.secret,lookup.rows[0])};
-    const {order}=await this.detail(ownerId,orderId);
+    if(lookup.rowCount){
+      const old=lookup.rows[0],selection=await readSettlement(this.secret,old);
+      if(selection.creditRules===1)return {...old,selection};
+      await this.pool.query('DELETE FROM builda_settlement_drafts WHERE owner_id=$1 AND order_id=$2 AND token=$3',
+        [String(ownerId),orderId,old.token]);
+    }
+    const {order,lines}=await this.detail(ownerId,orderId);
     const total=Number(order.total_cents);
     if(order.status!=='ready'||order.payment_status!=='unpaid'||!Number.isSafeInteger(total)||total<=0)
       throw new BuildaError('This order is no longer ready for settlement.');
     const {state}=await this.store.state(ownerId);
     const accounts=state.accounts.filter(x=>x.domain==='business').map(x=>x.name);
-    const credits=(state.customerCredits??[]).filter(x=>x.customerId==='telegram:'+order.customer_id&&x.remaining>0)
-      .map(x=>({id:x.id,type:x.type,amount:Math.min(total,x.remaining)}));
+    const effectiveCustomer=await resolveLedgerCustomer(this.pool,ownerId,order.customer_id);
+    const credits=checkoutCredits(state,effectiveCustomer,total,lines.length);
     if(!accounts.length)throw new BuildaError('Add a business cash account before completing this order.');
     const token=randomUUID();
-    const selection=await sealSettlement(this.secret,ownerId,orderId,token,{total,accounts,credits});
+    const selection=await sealSettlement(this.secret,ownerId,orderId,token,{total,accounts,credits,customerId:effectiveCustomer,creditRules:1});
     const result=await this.pool.query(`INSERT INTO builda_settlement_drafts(owner_id,order_id,token,selection)
       SELECT $1,$2,$3,$4 FROM builda_orders WHERE owner_id=$1 AND id=$2 AND status='ready' AND payment_status='unpaid' FOR UPDATE
       ON CONFLICT(owner_id,order_id) DO UPDATE SET token=builda_settlement_drafts.token RETURNING *`,
@@ -419,11 +431,13 @@ export class OrderService {
       if(!removed.rowCount)throw new BuildaError('This settlement screen is no longer current. Reopen the order.');
       return null;
     }
+    if(s.creditRules!==1)throw new BuildaError('Settlement rules were updated. Reopen the order to review current options.');
     if(action==='p')return {...draft,selection:s};
     if(action==='a'&&s.account===undefined&&Object.hasOwn(s.accounts,index)) s.account=s.accounts[index];
     else if(action==='m'&&s.account&&s.method===undefined&&index<2) s.method=['pickup','delivery'][index];
     else if(action==='c'&&s.method&&s.credit===undefined&&s.selectedCredit===undefined&&(index===0||Object.hasOwn(s.credits,index-1))) {
       if(index===0)s.credit=null;
+      else if(s.credits[index-1].type==='reward')s.credit={...s.credits[index-1]};
       else {s.selectedCredit=s.credits[index-1];s.amountDigits='';}
     }else if(['d','r','f','v'].includes(action)&&s.selectedCredit&&s.credit===undefined){
       if(action==='d'&&index<10&&s.amountDigits.length<12)s.amountDigits=(s.amountDigits+index).replace(/^0+/,'');

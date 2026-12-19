@@ -21,7 +21,7 @@ const fixed={
   record:[['Quick accounting','acct'],['Transactions and corrections','gw:o:finance-ledger-history']],
   products:[['Browse catalog','catalog'],['Price previews','pricing']],
   inventory:[['Record opening stock','gw:o:opening-stock'],['Stock and carrying cost','stock'],['Replenishment','replenish']],
-  customers:[['Customer history','customers'],['Credits','creditbalance'],['Loyalty','loyalty']],
+  customers:[['Customer links','il:list:0'],['Customer history','customers'],['Credits','creditbalance'],['Loyalty','loyalty']],
   finances:[['Financial summary','report'],['Monthly close','monthly'],['Quick accounting','acct']],
   insights:[['Recommendations','recommend'],['Cash scenarios','simulate'],['Decision history','decisions']],
   settings:[['Set up Builda','gw:s:setup'],['Saved drafts','gw:drafts'],['System status','owner:diagnostics'],['Backups','owner:backup-help']],
@@ -108,7 +108,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
     }
     const present=(text,rows=[])=>render(text,{inline_keyboard:[...rows,[home]]});
     const context=data=>({
-      store,orders,ownerId,today,requestKey:'guided:'+data?.requestId,
+      api,store,orders,ownerId,today,requestKey:'guided:'+data?.requestId,
       execute:command=>executeText(command,{store,orders,ownerId,today,updateId:'guided:'+data?.requestId}),
     });
     const showSection=(id,n=0)=>{

@@ -60,7 +60,7 @@ export BUILDA_BACKUP_KEY='64-hex-character-backup-key'
 node scripts/database-backup.mjs restore ./recovery/builda.dump.enc
 ```
 
-Restoration verifies the manifest authentication, ciphertext checksum, AES-GCM authentication tag, archive readability, source/target database identity, empty target, PostgreSQL major version, and schema migration versions before accepting the restore. `pg_restore` runs with `--single-transaction --exit-on-error`; a failed restore does not leave a partially restored database.
+Restoration verifies the manifest authentication, ciphertext checksum, AES-GCM authentication tag, archive readability, source/target database identity, empty target, PostgreSQL major version, and schema migration versions before accepting the restore. `pg_restore` runs with `--single-transaction --exit-on-error`; a failure inside that command rolls back the archive import. The post-import integrity and pending-invitation checks run after the import commits, so a later failure can leave a populated but unapproved target.
 
 After restoration, Builda recomputes and compares:
 
@@ -71,9 +71,9 @@ After restoration, Builda recomputes and compares:
 - Customer balances and loyalty stamp/reward state.
 - Customer-credit liability and loyalty reward payable.
 - Financial summary totals.
-- Application table counts and schema migration versions.
+- Application table counts, schema migration versions, and customer identity checksums when present. Approved links survive operational restore; outstanding link invitations are cancelled before the recovered database may return to service.
 
-A mismatch is a failed recovery, not a warning to ignore. Do not route a live bot to a restored database until the mismatch is understood and corrected.
+If any integrity check or pending-invitation cleanup fails, keep that target disconnected from all workers. Save sanitized diagnostics, correct the cause and rerun the complete restore on a new, empty database. Never point a live worker at a failed or partially verified recovery.
 
 ### Recovery limitations and operational controls
 

@@ -20,7 +20,7 @@ const REQUIRED_TABLES=[
   'builda_notification_outbox','builda_application_schema_migrations',
 ];
 
-const OPTIONAL_WORKFLOW_TABLES=['builda_owner_dashboard','builda_restore_previews','builda_accounting_drafts','builda_owner_forms','builda_settlement_drafts'];
+const OPTIONAL_WORKFLOW_TABLES=['builda_owner_dashboard','builda_restore_previews','builda_accounting_drafts','builda_owner_forms','builda_settlement_drafts','builda_customer_identity_requests'];
 
 function required(name) {
   const value=process.env[name]?.trim();
@@ -210,6 +210,10 @@ async function captureSnapshot(client,store,asOfDate,{manifestTables=null}={}) {
     const notifications=(await client.query(`SELECT notification_key,order_id,recipient_role,kind,payload::text,
       status,attempts,max_attempts,next_attempt_at::text,lease_until::text,failure_code,delivered_at::text
       FROM builda_notification_outbox WHERE owner_id=$1 ORDER BY notification_key`,[ownerId])).rows;
+    const identityEvidence=workflowTables.includes('builda_customer_identity_requests')
+      ?{customerIdentityHash:stableHash((await client.query(`SELECT id,ledger_customer_id,
+        telegram_actor,consented_at::text,approved_at::text,revoked_at::text,cancelled_at::text
+        FROM builda_customer_identity_requests WHERE owner_id=$1 ORDER BY id`,[ownerId])).rows)}:{};
     const inventory=(state.products??[]).map(p=>({
       id:p.id,weight:p.weight,cost:p.cost,inventoryUnit:p.inventoryUnit??'g',
       active:p.active,categoryId:p.categoryId,attributes:p.attributes??{},pricing:p.pricing??null
@@ -232,6 +236,7 @@ async function captureSnapshot(client,store,asOfDate,{manifestTables=null}={}) {
       inventoryHash:stableHash(inventory),
       lotProvenanceHash:stableHash(state.batches??[]),
       customerBalancesHash:stableHash(customerBalances),
+      ...identityEvidence,
       customerCreditsHash:stableHash(credits),
       loyaltyStateHash:stableHash(loyalty),
       activeReservationsHash:stableHash(reservations),
@@ -372,6 +377,8 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
         throw new Error('Restored database table counts do not match the backup manifest.');
       if(JSON.stringify(restored.owners)!==JSON.stringify(manifest.owners))
         throw new Error('Restored ledger, inventory, reservation, order, customer-credit, loyalty, or financial integrity checks do not match the backup.');
+      if(Object.hasOwn(restored.tableCounts,'builda_customer_identity_requests'))
+        await client.query('UPDATE builda_customer_identity_requests SET cancelled_at=clock_timestamp() WHERE approved_at IS NULL AND cancelled_at IS NULL');
       return {restored:true,owners:restored.owners.length,tableCounts:restored.tableCounts};
     } finally { client.release(); }
   } catch(error) {

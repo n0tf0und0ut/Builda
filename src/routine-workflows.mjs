@@ -1,4 +1,4 @@
-import { BuildaError } from '../builda-engine.mjs';
+import { BuildaError, replay } from '../builda-engine.mjs';
 import { RETAIL_UNITS, RETAIL_UNIT_LABELS, quantityInNanograms, gramsStringFromNanograms } from '../builda-catalog.mjs';
 
 const field=(key,label,kind,extra={})=>({key,label,kind,...extra});
@@ -77,7 +77,69 @@ async function reviewSale(c,v){
     'Customer credit used: '+currency(cents(e.creditApplied)),'Unpaid: $0.00'].join('\n');
 }
 
+const lineCount=choose('lines','Number of product lines',Array.from({length:7},(_,i)=>String(i+2)));
+const lineTotal=v=>Array.from({length:Number(v.lines)},(_,i)=>cents(v['amount'+i])).reduce((a,b)=>a+b,0n);
+const saleComposition=v=>({...v,amount:currency(lineTotal(v)).slice(1)});
+const multiCredit={...creditField,options:async(c,v)=>(await creditField.options(c,saleComposition(v))).filter(o=>o.value.type!=='reward'),
+  label:'Customer credit (loyalty rewards require a single-line sale)'};
+const multiAmount={...creditAmount,validate:(value,c,v)=>creditAmount.validate(value,c,saleComposition(v))};
+const multiCash={...cashReceived,validate:(value,c,v)=>cashReceived.validate(value,c,saleComposition(v))};
+function multiFields(v){
+  if(!v.lines)return [lineCount];
+  const lines=Array.from({length:Number(v.lines)},(_,i)=>[
+    {...product,key:'product'+i,label:'Line '+(i+1)+' product'},
+    {...unit,key:'unit'+i,label:'Line '+(i+1)+' unit',options:(c,v)=>unit.options(c,{product:v['product'+i]})},
+    {...qty,key:'quantity'+i,label:'Line '+(i+1)+' quantity',validate:(x,_c,v)=>{
+      try{quantityInNanograms(x,v['unit'+i]);return true;}catch(e){return e.message;}
+    }},
+    money('amount'+i,'Line '+(i+1)+' total',{min:'0.01'}),
+  ]).flat();
+  return [lineCount,...lines,member,multiCredit,multiAmount,multiCash,method,ac('account','Receiving account','business'),day];
+}
+async function prepareManualSale(c,v){
+  if(!/^[2-8]$/.test(v.lines))throw new BuildaError('Choose two to eight product lines.');
+  const {state:s,rows,version}=await c.store.state(c.ownerId,c.today);
+  const payment=saleComposition(v), customer=v.customer?s.customers.find(x=>x.id===v.customer):null;
+  if(v.customer&&!customer)throw new BuildaError('Choose an existing customer again.');
+  const applied=creditTotal(payment),total=lineTotal(v);
+  if(cents(v.received)+applied!==total)throw new BuildaError(settlementError);
+  if(v.credit){
+    const x=availableCredits(s,payment).find(x=>x.id===v.credit.id);
+    if(!x||x.type==='reward'||x.type!==v.credit.type||x.original!==v.credit.original||applied<=0n||applied>BigInt(x.remaining))
+      throw new BuildaError('Choose an eligible customer credit. Loyalty rewards require a single-line sale.');
+  }
+  let remaining=applied;
+  const events=[];
+  for(let i=0;i<Number(v.lines);i++){
+    const amount=cents(v['amount'+i]), credit=amount<remaining?amount:remaining;
+    remaining-=credit;
+    const line=await stock({store:{state:async()=>({state:s})}},{product:v['product'+i],unit:v['unit'+i],quantity:v['quantity'+i]});
+    events.push({kind:'sale',date:v.date??c.today,...line,account:v.account,method:v.method,customer:customer?.name??'',customerId:customer?.id??'',
+      settled:true,orderId:c.requestKey,closeOrder:i===Number(v.lines)-1,amount:currency(amount).slice(1),
+      received:currency(amount-credit).slice(1),creditId:credit>0n?v.credit.id:'',creditApplied:currency(credit).slice(1)});
+  }
+  if(remaining!==0n)throw new BuildaError(settlementError);
+  replay([...rows,...events.map((event,i)=>({id:'review-line-'+i,created:Date.now(),seq:version+i+1,event}))],c.today);
+  return {events,version,total,applied};
+}
+const manualOrder={
+  id:'new-manual-order',section:'record',title:'Record a multi-line sale',fields:multiFields,
+  async preview(c,v){
+    const {events,total,applied}=await prepareManualSale(c,v);
+    return [...events.map(e=>e.product+' · '+e.enteredQuantity+' '+RETAIL_UNIT_LABELS[e.enteredUnit]+' · $'+e.amount),
+      'Total: '+currency(total),'Cash received: '+currency(total-applied),'Customer credit: '+currency(applied),'Unpaid: $0.00'].join('\n');
+  },
+  async submit(c,v){
+    const result=await c.store.findRecordedRequest?.(c.ownerId,c.requestKey);
+    if(result)return 'Already recorded. No duplicate sale was posted.';
+    const {events,version,total}=await prepareManualSale(c,v);
+    const saved=await c.store.appendManualSale(c.ownerId,events,{expectedRevision:version,requestKey:c.requestKey});
+    return saved.duplicate?'Already recorded. No duplicate sale was posted.':events.length+' product lines recorded · '+currency(total)+' paid in full.';
+  },
+};
+
 export const routineWorkflows=[
+ manualOrder,
  routine('opening-stock','Record opening stock','inventory',[product,unit,qty,money('cost','Total acquisition cost'),day],async(c,v)=>({kind:'openingStock',...await stock(c,v),amount:v.cost})),
  routine('new-purchase','Record purchase','record',[product,unit,qty,money('cost','Total acquisition cost'),money('paid','Amount paid',{validate:(p,_c,v)=>cents(p)<=cents(v.cost)||'Paid amount cannot exceed total cost.'}),ac('account','Business account','business'),
    choose('supplier','Supplier',async c=>(await state(c)).suppliers.map(x=>({label:x.name,value:x.name})),{optional:true,create:'supplier-terms'}),day],

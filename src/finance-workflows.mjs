@@ -49,10 +49,18 @@ async function correctionSnapshot(ctx) {
   }
   return {rows,version,targets};
 }
+const correctionKinds={
+  account:'Opening cash',expense:'Expense',inflow:'Cash received',transfer:'Transfer',
+  debt:'Opening debt',borrow:'Borrowing',repay:'Debt principal repaid',
+  payable:'Opening payable',bill:'Supplier bill',payPayable:'Supplier bill payment',
+  openingReceivable:'Opening receivable',collect:'Receivable collection',
+  asset:'Opening asset',assetPurchase:'Asset purchase',assetDisposal:'Asset disposal',assetAdjustment:'Asset value adjustment',
+};
+const isCorrectable=e=>!!e&&!e.managedPeriod&&Object.hasOwn(correctionKinds,e.kind)&&typeof e.amount==='string';
 const reviewedEntry=choice('entry','Entry to correct',async ctx=>{
   const {targets,version}=await correctionSnapshot(ctx);
-  return [...targets.values()].reverse().filter(x=>['expense','inflow','transfer'].includes(x.event?.kind)).map(x=>({
-    label:x.event.date+' · '+x.event.kind+' · '+x.event.account+' · $'+x.event.amount,
+  return [...targets.values()].reverse().filter(x=>isCorrectable(x.event)).map(x=>({
+    label:[x.event.date,correctionKinds[x.event.kind],x.event.name??x.event.account,'$'+x.event.amount].filter(Boolean).join(' · '),
     value:version+':'+x.id,
   }));
 });
@@ -60,15 +68,58 @@ async function prepareCorrection(ctx,v) {
   const {rows,version,targets}=await correctionSnapshot(ctx);
   const [revision,target]=String(v.entry).split(':');
   const original=targets.get(target)?.event;
-  if(Number(revision)!==version||!original||!['expense','inflow','transfer'].includes(original.kind))
+  if(Number(revision)!==version||!isCorrectable(original))
     throw new BuildaError('The ledger changed. Choose the entry again to review the latest records.');
+  if(!['void','replace amount'].includes(v.action))throw new BuildaError('Choose an available correction.');
   const replacement=v.action==='void'?null:{...original,amount:v.amount};
   const event={kind:'correct',target,reason:v.reason,replacement,date:ctx.today};
   checkPeriodWrite(rows,event);
   return {event,rows,version,original};
 }
+const summaryChanges={businessCash:'Business cash',personalCash:'Personal cash',businessDebt:'Business debt',personalDebt:'Personal debt',
+  businessPayables:'Business payables',personalPayables:'Personal payables',businessReceivables:'Business receivables',
+  personalReceivables:'Personal receivables',businessAssets:'Business assets',personalAssets:'Personal assets'};
+function changedBalances(before,after){
+  const result=[];
+  const accounts=new Map([...before.accounts,...after.accounts].map(x=>[x.name,x]));
+  for(const name of accounts.keys()){
+    const a=before.accounts.find(x=>x.name===name),b=after.accounts.find(x=>x.name===name);
+    if(a?.balance!==b?.balance)result.push(name+': '+(a?usd(a.balance):'Not recorded')+' → '+(b?usd(b.balance):'Not recorded'));
+  }
+  for(const [key,label] of Object.entries(summaryChanges)){
+    const a=before.summary[key],b=after.summary[key];
+    if(a!==b)result.push(label+': '+usd(a)+' → '+usd(b));
+  }
+  return result;
+}
+
+const debtSelect=choice('debt','Debt',select('debts',undefined,x=>x.name+' · '+x.domain,'name'),{create:'finance-debt'});
+const debtAccount=choice('account','Account that paid the interest',async(ctx,v)=>{
+  const {state}=await snapshot(ctx);
+  const debt=state.debts.find(d=>d.name===v.debt);
+  return debt?state.accounts.filter(a=>a.domain===debt.domain).map(a=>({label:a.name+' · '+a.domain,value:a.name})):[];
+},{create:'finance-account'});
+const debtInterest={
+  id:'finance-interest',section:'finances',title:'Record debt interest paid',
+  fields:[debtSelect,debtAccount,money('amount','Interest actually paid',{min:'0.01'}),field('date','Payment date','date',{optional:true})],
+  async preview(_ctx,v){
+    return ['Debt: '+v.debt,'Account: '+v.account,'Interest expense: $'+v.amount,
+      'This records interest already paid. Debt principal will not change.'].join('\n');
+  },
+  async submit(ctx,v){
+    if(await ctx.store.findRecordedRequest?.(ctx.ownerId,ctx.requestKey))return {text:'Already recorded.'};
+    const {state,version}=await snapshot(ctx);
+    const debt=state.debts.find(x=>x.name===v.debt), cash=state.accounts.find(x=>x.name===v.account);
+    if(!debt||!cash||cash.domain!==debt.domain)
+      throw new BuildaError('Choose an account in the same books as the debt.');
+    const event={kind:'expense',account:cash.name,category:'Debt interest',amount:v.amount,date:v.date??ctx.today,note:'Interest paid on '+debt.name};
+    const result=await ctx.store.append(ctx.ownerId,event,{requestKey:ctx.requestKey,expectedRevision:version});
+    return {text:result.duplicate?'Already recorded.':'Interest recorded as an expense. Principal is unchanged.'};
+  },
+};
 
 export const financeWorkflows=[
+  debtInterest,
   entry('finance-account','Open cash account',[field('name','Account name'),domain,money('amount','Opening balance')],v=>({kind:'account',...v}),'setup'),
   entry('finance-debt','Record existing debt',[field('name','Debt name'),domain,money('amount','Outstanding principal')],v=>({kind:'debt',...v}),'setup'),
   entry('finance-asset','Record noncash asset',[field('name','Asset name'),domain,money('amount','Opening value')],v=>({kind:'asset',...v}),'setup'),
@@ -98,7 +149,7 @@ export const financeWorkflows=[
     const {event,rows,original}=await prepareCorrection(ctx,v);
     const before=replay(rows,ctx.today);
     const after=replay([...rows,{event,id:randomUUID(),seq:(rows.at(-1)?.seq??0)+1,created:Date.now()}],ctx.today);
-    const changes=before.accounts.flatMap(x=>{const other=after.accounts.find(a=>a.name===x.name);return other&&other.balance!==x.balance?[x.name+': '+usd(x.balance)+' → '+usd(other.balance)]:[];});
+    const changes=changedBalances(before,after);
     return [original.date+' · '+original.kind, 'Original amount: $'+original.amount,event.replacement?'New amount: $'+event.replacement.amount:'Void this entry.', ...changes, 'Reason: '+v.reason].join('\n');
   },async submit(ctx,v){const {event,version}=await prepareCorrection(ctx,v);const r=await ctx.store.append(ctx.ownerId,event,{expectedRevision:version,requestKey:ctx.requestKey});return {text:r.duplicate?'Already recorded.':'Correction recorded in the audit trail.'};}},
   report('finance-summary','Financial summary','report'),
