@@ -101,7 +101,22 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     assert.match(s.image.text,/No eligible records/);
     await s.click('Create category');await s.txt('Synthetic category');
     assert.equal((await store.state(owner)).state.categories.length,0);
+    const realQuery=pool.query.bind(pool);
+    let interrupted=false;
+    const mock=t.mock.method(pool,'query',(sql,params,...rest)=>{
+      if(!interrupted&&typeof sql==='string'&&sql.startsWith('DELETE FROM builda_owner_forms')&&params?.[1]?.startsWith('guided:category-create~')){
+        interrupted=true;
+        throw Error('Synthetic interruption after the category was committed');
+      }
+      return realQuery(sql,params,...rest);
+    });
     await s.click('Confirm');
+    assert.equal(interrupted,true);
+    assert.equal((await store.state(owner)).state.categories.length,1);
+    assert.match(s.image.text,/Retry the same confirmation/);
+    mock.mock.restore();
+    await s.click('Retry same confirmation');
+    assert.equal((await store.state(owner)).state.categories.length,1);
     assert.match(s.image.text,/Synthetic category saved and selected/);
     await s.click('By item');
     await s.txt('Synthetic description');

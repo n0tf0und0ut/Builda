@@ -331,7 +331,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       }
       try{
         const posted=d.posting&&await store.findRecordedRequest?.(ownerId,ctx.requestKey);
-        const result=posted?'Already recorded. No duplicate entry was posted.':await w.submit(ctx,d.values);
+        const result=posted?(w.resumePosted?await w.resumePosted(ctx):'Already recorded. No duplicate entry was posted.'):await w.submit(ctx,d.values);
         await db.update(storageFor(d),record.token,null);
         if(d.parent&&index.has(slotName(d.parent))){
           const parent=await db.read(prefix+d.parent);
