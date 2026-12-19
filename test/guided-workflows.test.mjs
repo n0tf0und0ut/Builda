@@ -104,9 +104,9 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     const realQuery=pool.query.bind(pool);
     let interrupted=false;
     const mock=t.mock.method(pool,'query',(sql,params,...rest)=>{
-      if(!interrupted&&typeof sql==='string'&&sql.startsWith('DELETE FROM builda_owner_forms')&&params?.[1]?.startsWith('guided:category-create~')){
+      if(!interrupted&&typeof sql==='string'&&sql.startsWith('UPDATE builda_owner_forms')&&params?.[1]==='guided:product-create'){
         interrupted=true;
-        throw Error('Synthetic interruption after the category was committed');
+        throw Error('Synthetic parent update failure after the category was committed');
       }
       return realQuery(sql,params,...rest);
     });
@@ -280,4 +280,59 @@ test('secondary controls stay out of the way; date and search retain safe draft 
   assert.equal(writes.length,0);
   await s.click('Confirm');
   assert.deepEqual(writes,[{item:'Pear',on:'2026-12-10'}]);
+});
+
+test('confirmation retry recovers from a receipt write failure without posting twice',async()=>{
+  const db=fakeForms(), writes=new Set();
+  const start=db.start.bind(db);
+  let fail=true;
+  db.start=async(k,...args)=>{
+    if(k==='guided-receipt'&&fail){fail=false;throw Error('one failed receipt write');}
+    return start(k,...args);
+  };
+  const h=createGuidedWorkflows([{id:'record-retry',title:'Record entry',section:'record',fields:[],
+    async submit(ctx){assert.ok(!writes.has(ctx.requestKey));writes.add(ctx.requestKey);return 'Recorded.';},
+  }],{formsFor:()=>db});
+  const store={findRecordedRequest:(_owner,key)=>writes.has(key)};
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store}));
+  await s.callback('gw:o:record-retry');
+  await s.click('Confirm');
+  assert.equal(writes.size,1);
+  await s.click('Retry same confirmation');
+  assert.match(s.image.text,/Already recorded/);
+  assert.equal(writes.size,1);
+  assert.deepEqual(await db.drafts(),[]);
+});
+
+test('direct text focus must exist before the prompt; failed focus has a retry button',async()=>{
+  const db=fakeForms(), start=db.start.bind(db);
+  let fail=true;
+  db.start=async(k,...args)=>k==='guided-focus'&&fail?null:start(k,...args);
+  const h=createGuidedWorkflows([{id:'new-label',title:'New label',section:'products',
+    fields:[{key:'name',label:'Name',kind:'text',directText:true}],async submit(){assert.fail('Unexpected post');},
+  }],{formsFor:()=>db});
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{},async render(text,keyboard){
+    if(text.includes('Send name here'))assert.ok(await db.read('guided-focus'));
+    return c.render(text,keyboard);
+  }}));
+  await s.callback('gw:o:new-label');
+  assert.match(s.image.text,/Input is not ready/);
+  assert.equal(await s.txt('Not armed'),false);
+  fail=false;
+  await s.callback('gw:o:new-label');await s.txt('Valid name');
+  assert.match(s.image.text,/Name: Valid name/);
+});
+
+
+test('empty restore forms never offer to create an active record',async()=>{
+  const {catalogWorkflows}=await import('../src/catalog-workflows.mjs');
+  const db=fakeForms(), h=createGuidedWorkflows(catalogWorkflows,{formsFor:()=>db});
+  const store={async state(){return {state:{categories:[],products:[]}};}};
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store}));
+  for(const kind of ['category','product']){
+    await s.callback('gw:o:'+kind+'-restore');
+    await s.click('More options');
+    assert.match(s.image.text,/No eligible records/);
+    assert.ok(!s.image.keyboard.inline_keyboard.flat().some(b=>b.text==='Create '+kind));
+  }
 });

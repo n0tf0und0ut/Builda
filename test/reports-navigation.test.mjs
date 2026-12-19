@@ -47,3 +47,13 @@ test('take-home puts missing closes first without hiding action planning or amou
   assert.match(result.text,/Gap to \$2,400: Not established/);
   assert.match(result.text,/recorded owner cash · not verified/);
 });
+
+test('monthly review omits the earlier-month button at the minimum supported date',async()=>{
+  const earliest=await monthly({month:'1900-01',accounts:[]},'mp:o:1900-01');
+  const controls=earliest.keyboard.inline_keyboard.flat();
+  assert.match(earliest.text,/No eligible accounts/);
+  assert.ok(!controls.some(b=>b.text==='Earlier month'));
+  assert.ok(controls.some(b=>b.text==='Later month'&&b.callback_data==='mp:o:1900-02'));
+  const following=await monthly({month:'1900-02',accounts:[]},'mp:o:1900-02');
+  assert.ok(following.keyboard.inline_keyboard.flat().some(b=>b.text==='Earlier month'&&b.callback_data==='mp:o:1900-01'));
+});

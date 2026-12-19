@@ -67,6 +67,7 @@ export class TelegramApi {
   async setCommands(ownerId) {
     const customerCommands = [
       { command: 'start', description: 'Open the customer menu' },
+      { command: 'recover', description: 'Recreate the menu after clearing chat' },
       { command: 'shop', description: 'Browse product categories' },
       { command: 'cart', description: 'Review your cart' },
       { command: 'myorders', description: 'Check your orders' },
@@ -76,7 +77,6 @@ export class TelegramApi {
     const ownerCommands = [
       ...customerCommands,
       { command: 'menu', description: 'Open Builda owner menu' },
-      { command: 'recover', description: 'Recreate the owner dashboard after clearing chat' },
       { command: 'orders', description: 'Customer order inbox' },
       { command: 'orderhistory', description: 'Prior customer orders' },
       { command: 'orderfulfill', description: 'Record settled order fulfillment' },

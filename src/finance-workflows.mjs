@@ -222,7 +222,7 @@ export const financeWorkflows=[
   command('finance-credit-adjust','Reduce customer credit',[choice('credit','Credit balance',select('customerCredits',x=>x.remaining>0,x=>(x.customer??'Customer')+' · '+usd(x.remaining))),money('amount','Amount to remove'),reasons],'creditadjust',v=>[v.credit,v.amount,v.reason]),
   command('finance-reward-value','Approve fixed loyalty reward',[money('amount','Reward amount'),reasons],'rewardvalue',v=>[v.amount,v.reason],'settings'),
   command('finance-reward-issue','Issue an earned reward',[choice('reward','Earned reward',select('loyaltyEntitlements',x=>x.status==='unissued',x=>x.customer+' · '+x.earnedDate))],'rewardissue',v=>[v.reward]),
-  command('finance-reward-audit','Review a loyalty exception',[choice('reward','Reward entitlement',select('loyaltyEntitlements',undefined,x=>x.customer+' · '+x.earnedDate)),reasons],'loyaltyadjust',v=>[v.reward,v.reason]),
+  command('finance-reward-audit','Review a loyalty exception',[choice('reward','Unresolved loyalty exception',select('loyaltyExceptions',x=>!x.acknowledged,x=>x.customer+' · '+x.date+' · Qualifying order corrected','entitlementId')),reasons],'loyaltyadjust',v=>[v.reward,v.reason]),
   {id:'finance-correction',title:'Review and correct an entry',section:'finances',fields:[reviewedEntry,choice('action','Correction type',choices('replace amount','void')),money('amount','New amount',{when:v=>v.action==='replace amount'}),reasons],async preview(ctx,v){
     const {event,rows,original}=await prepareCorrection(ctx,v);
     const before=replay(rows,ctx.today);

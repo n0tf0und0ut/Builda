@@ -87,3 +87,22 @@ test('interest payment uses the debt domain, posts exact cash expense and preser
  assert.equal(state.monthly[0].expenses,215);
  assert.equal(rows[3].event.note,'Interest paid on Stock loan');
 });
+
+test('loyalty exception review offers only unresolved exceptions and sends the entitlement ID',async()=>{
+  const commands=[];
+  const state={
+    loyaltyEntitlements:[{id:'regular',customer:'Rae',earnedDate:'2026-12-01'}],
+    loyaltyExceptions:[
+      {entitlementId:'pending',customer:'Cam',date:'2026-12-02',acknowledged:false},
+      {entitlementId:'resolved',customer:'Dee',date:'2026-12-03',acknowledged:true},
+    ],
+  };
+  const ctx={store:{state:async()=>({state})},execute:async cmd=>{commands.push(cmd);return 'Recorded.';}};
+  const form=by('finance-reward-audit');
+  const options=await form.fields[0].options(ctx);
+  assert.deepEqual(options,[{value:'pending',label:'Cam · 2026-12-02 · Qualifying order corrected'}]);
+  await form.submit(ctx,{reward:options[0].value,reason:'Checked records'});
+  assert.deepEqual(commands,['/loyaltyadjust pending | Checked records']);
+  state.loyaltyExceptions[0].acknowledged=true;
+  assert.deepEqual(await form.fields[0].options(ctx),[]);
+});

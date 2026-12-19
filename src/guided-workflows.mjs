@@ -207,9 +207,13 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
         if(!d.parent)extras.push(btn('Start another','gw:n:'+w.id));
         if(extras.length)rows.push(extras);
       }
-      const shown=await present(text,rows);
-      if(f?.directText&&f.kind==='text')await focus(record,'text');
-      return shown;
+      if(f?.directText&&f.kind==='text'){
+        let armed=false;
+        try {armed=Boolean(await focus(record,'text'));} catch {}
+        if(!armed)text=text.replace('Send '+f.label.toLowerCase()+' here, or tap Enter '+f.label.toLowerCase()+' to retry.',
+          'Input is not ready. Tap Enter '+f.label.toLowerCase()+' to retry.');
+      }
+      return present(text,rows);
     }
     async function sendReceipt(r,page=0){
       if(!r)return present('No current receipt.',[[btn('Saved drafts','gw:drafts')]]);
@@ -242,6 +246,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       let step=nextFields.findIndex(x=>x.key===f.key)+1;
       if(step<=0)step=Math.min(d.step,nextFields.length);
       const next=await swap(record,{...d,values,labels,step,digits:'',options:[],optionKey:null,page:0,search:'',month:null,more:false});
+      if(!next&&notice)throw Error('Parent draft changed during confirmation.');
       return screen(next,notice);
     }
     if(typed){
@@ -329,10 +334,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
         if(!claimed){await screen(await db.read(storageFor(d)));return true;}
         record=claimed;
       }
+      let confirmed=false;
       try{
         const posted=d.posting&&await store.findRecordedRequest?.(ownerId,ctx.requestKey);
         const result=posted?(w.resumePosted?await w.resumePosted(ctx):'Already recorded. No duplicate entry was posted.'):await w.submit(ctx,d.values);
-        await db.update(storageFor(d),record.token,null);
+        confirmed=true;
         if(d.parent&&index.has(slotName(d.parent))){
           const parent=await db.read(prefix+d.parent);
           if(parent){
@@ -341,9 +347,12 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
             const field=parentFields[parent.data.step], created=result?.created;
             if(created && field?.kind==='choice' && field.create===created.kind){
               const choice=(await choicesFor(field,parentCtx,parent.data.values)).find(o=>o.value===created.id);
-              if(choice){await assign(parent,parentFields,field,choice.value,choice.label,choice.label+' saved and selected.');return true;}
+              if(choice){await assign(parent,parentFields,field,choice.value,choice.label,choice.label+' saved and selected.');await db.update(storageFor(d),record.token,null);return true;}
             }
-            await screen(await swap(parent,{...parent.data,optionKey:null,page:0}),'Record saved. Continue your previous form.');
+            const refreshed=await swap(parent,{...parent.data,optionKey:null,page:0});
+            if(!refreshed)throw Error('Parent draft changed during confirmation.');
+            await screen(refreshed,'Record saved. Continue your previous form.');
+            await db.update(storageFor(d),record.token,null);
             return true;
           }
         }
@@ -351,9 +360,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
         const prior=await db.read(receiptKey);
         const details={text:receipt,section:w.section,...(idOk.test(result?.catalogProduct??'')?{catalogProduct:result.catalogProduct}:{})};
         const r=prior?await db.update(receiptKey,prior.token,details):await db.start(receiptKey,details);
-        await sendReceipt(r??await db.read(receiptKey));
+        if(!r)throw Error('Receipt changed during confirmation.');
+        await sendReceipt(r);
+        await db.update(storageFor(d),record.token,null);
       }catch(error){
-        if(error instanceof BuildaError){
+        if(!confirmed&&error instanceof BuildaError){
           await screen(await swap(record,{...d,posting:false,step:Math.max(0,fields.length-1),optionKey:null}),clean(error.message).split(' Use /')[0]);
         }else await screen(record,'Builda could not verify the result.');
       }

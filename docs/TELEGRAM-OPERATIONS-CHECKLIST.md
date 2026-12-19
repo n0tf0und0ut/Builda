@@ -81,8 +81,7 @@ live inputs for automated acceptance, or redeploy as part of the GitHub review.
 ### Recovering the owner dashboard after clearing Telegram history
 
 Open Builda in the private owner chat. If Start does not show the dashboard
-after clearing chat history, choose **Recreate the owner dashboard after
-clearing chat** from the bot's command menu or send `/recover` once. Builda
+after clearing chat history, choose **Recreate the menu after clearing chat** from the bot's command menu or send `/recover` once. Builda
 creates a fresh dashboard rather than editing one that may still exist on
 Telegram's side. This does not delete ledger entries, drafts, receipts, or
 backup files. If Telegram does not confirm delivery, follow the recovery
@@ -96,3 +95,7 @@ Telegram message; no Reply gesture is needed. If a product needs a new
 category, create it within that form and Builda selects it after you confirm.
 Review and confirm each record before it is saved. New products are not
 published; use the receipt shortcuts to add a price or opening stock.
+
+Customers can also use **Recreate the menu after clearing chat** (or `/recover`)
+from their private chat. This replaces only their tracked shop screen; it
+does not change their cart, orders, receipts, or the owner's dashboard.
