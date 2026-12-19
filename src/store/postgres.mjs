@@ -1,3 +1,5 @@
+import { OWNER_FORM_SCHEMA } from '../owner-form-store.mjs';
+import { migrateAccountingDrafts } from '../accounting-drafts.mjs';
 const INITIAL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS builda_ledger_heads (
   owner_id TEXT PRIMARY KEY,
@@ -34,6 +36,7 @@ CREATE TABLE IF NOT EXISTS builda_restore_previews (
   archive TEXT
 );
 `;
+import { checkPeriodWrite, periodEnd, periodStatus } from '../period-close.mjs';
 import { readSettlement } from '../settlement-draft.mjs';
 const OWNER_DASHBOARD_SCHEMA = `
 CREATE TABLE IF NOT EXISTS builda_owner_dashboard (
@@ -149,6 +152,8 @@ export class PostgresStore {
       await client.query(INITIAL_SCHEMA);
       await client.query(RESTORE_PREVIEW_SCHEMA);
       await client.query(OWNER_DASHBOARD_SCHEMA);
+      await client.query(OWNER_FORM_SCHEMA);
+      await migrateAccountingDrafts(client);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -249,7 +254,35 @@ export class PostgresStore {
     return { version: revision, state, rows };
   }
 
-  async append(ownerId, event, { requestKey = crypto.randomUUID(), id = crypto.randomUUID(), created = Date.now() } = {}) {
+  async monthStatus(ownerId, month) {
+    const today=dayAt(Date.now());
+    const snapshot=await this.state(ownerId,today);
+    return periodStatus(snapshot.rows,month,today);
+  }
+
+  async reconcileMonthAccount(ownerId, month, accountName, statementCents, expectedRevision, statementRef) {
+    const today=dayAt(Date.now()), date=periodEnd(month,today);
+    if(!Number.isSafeInteger(statementCents) || Math.abs(statementCents)>99_999_999_999 ||
+       typeof statementRef!=='string' || !statementRef.trim() || statementRef.length>120)
+      throw new BuildaError('Enter a valid statement balance and a short statement reference.');
+    return this.append(ownerId,{kind:'reconcile',date,account:accountName,
+      amount:(statementCents/100).toFixed(2),note:'Month-end statement checked',
+      statementRef:statementRef.trim(),managedPeriod:true},{expectedRevision});
+  }
+
+  async closeMonth(ownerId, month, expectedRevision) {
+    return this.append(ownerId,{kind:'monthClose',date:dayAt(Date.now()),period:month,
+      managedPeriod:true,note:'Owner confirmed completed month'},{expectedRevision});
+  }
+
+  async reopenMonth(ownerId, month, reason, expectedRevision) {
+    if(typeof reason!=='string'||!reason.trim()||reason.length>100)
+      throw new BuildaError('Enter a short reason for reopening.');
+    return this.append(ownerId,{kind:'monthReopen',date:dayAt(Date.now()),period:month,
+      managedPeriod:true,note:reason.trim()},{expectedRevision});
+  }
+
+  async append(ownerId, event, { requestKey = crypto.randomUUID(), id = crypto.randomUUID(), created = Date.now(), expectedRevision } = {}) {
     const owner = String(ownerId);
     const client = await this.pool.connect();
     try {
@@ -275,6 +308,25 @@ export class PostgresStore {
       if (current.length !== Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const validatedEvent = validateNewEvent(event, id);
       const today = dayAt(Date.now());
+      const isPeriodAction = validatedEvent.managedPeriod===true;
+      if (expectedRevision!==undefined || isPeriodAction) {
+        if (!Number.isSafeInteger(expectedRevision) || expectedRevision!==seq-1)
+          throw new BuildaError('The ledger changed. Refresh the period before confirming.');
+      }
+      checkPeriodWrite(current,validatedEvent);
+      if(isPeriodAction && validatedEvent.kind==='reconcile') {
+        const status=periodStatus(current,validatedEvent.date.slice(0,7),today);
+        const account=status.accounts.find(a=>a.name===validatedEvent.account);
+        const amount=String(validatedEvent.amount);
+        const statement=amount.startsWith('-')?-cents(amount.slice(1)):cents(amount);
+        if(!account || account.ledgerCents!==statement)
+          throw new BuildaError('Statement balance differs. Record a documented correction before reconciling.');
+      }
+      if(isPeriodAction && validatedEvent.kind==='monthClose') {
+        const status=periodStatus(current,validatedEvent.period,today);
+        if(!status.accounts.length || status.accounts.some(a=>!a.reconciled))
+          throw new BuildaError('Reconcile each cash account at month-end before closing.');
+      }
       if (validatedEvent.kind === 'rewardValueApproved') {
         if (validatedEvent.date !== today) throw new BuildaError('Fixed reward-value approval must be recorded on the current business date.');
         const currentState = replay(current, today);
@@ -367,6 +419,7 @@ export class PostgresStore {
       const current=await this.events(owner,client);
       if(current.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const today=dayAt(Date.now());
+      checkPeriodWrite(current,{kind:'sale',date:today});
       const state=replay(current,today);
       // Telegram identity is immutable. Never merge two Telegram users merely
       // because their display names match an existing customer record.

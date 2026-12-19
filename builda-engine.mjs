@@ -146,6 +146,7 @@ export const kinds = [
   'assetAdjustment',
   'settings',
   'monthClose',
+  'monthReopen',
   'payable',
   'openingReceivable',
   'payPayable',
@@ -168,6 +169,7 @@ const nonfinancial = new Set([
   'resolveFeedback',
   'loyaltyAdjustment',
   'monthClose',
+  'monthReopen',
   'time',
   'reconcile',
   'product',
@@ -887,7 +889,8 @@ export function applyRow(books, { event: e, id, seq }, today) {
       closeLoyaltyOrder(order);
       break;
     }
-    case 'monthClose': {
+    case 'monthClose':
+    case 'monthReopen': {
       check(
         typeof e.period === 'string' &&
           /^\d{4}-\d{2}$/.test(e.period) &&
@@ -914,8 +917,13 @@ export function applyRow(books, { event: e, id, seq }, today) {
     }
     case 'reconcile': {
       const a = account(e.account),
-        c = money(e.amount, true);
+        c = e.managedPeriod===true && typeof e.amount==='string' && e.amount.startsWith('-')
+          ? -money(e.amount.slice(1), true) : money(e.amount, true);
       name(e.note);
+      if (e.managedPeriod===true && a.balance!==c) {
+        if (a.statementPeriod===period) { delete a.statementPeriod; m.statementMatched=(m.statementMatched??1)-1; }
+        break; // Preserved historical verification no longer matches corrected books.
+      }
       check(a.balance === c, 'Balance differs; record a documented correction before reconciling.');
       if (optional(e, 'statementRef')) {
         check(monthEnd(), 'Statement reconciliation must use the last calendar day of the month.');
@@ -1180,8 +1188,8 @@ export function effectiveEvent(raw, originalId) {
   return edit.replacement;
 }
 
-export function replay(rows, today) {
-  check(validDate(today), 'Invalid as-of date.');
+export function replay(rows, today, {asOf=today} = {}) {
+  check(validDate(today) && validDate(asOf) && asOf<=today, 'Invalid as-of date.');
   const originals = new Map(),
     revisions = new Map(),
     revisionSeq = new Map(),
@@ -1239,8 +1247,9 @@ export function replay(rows, today) {
     );
   active.sort((a, b) => a.event.date.localeCompare(b.event.date) || a.seq - b.seq);
   const books = newBooks();
-  for (const row of active) applyRow(books, row, today);
-  return reportBooks(books, today, { active, revisionSeq, closures, changedMonths });
+  const cutoff = asOf===today ? active : active.filter(r=>r.event.date<=asOf);
+  for (const row of cutoff) applyRow(books, row, asOf);
+  return reportBooks(books, asOf, { active:cutoff, revisionSeq, closures, changedMonths });
 }
 export const monthSummary = (x) => ({
   ...x,
@@ -1395,7 +1404,8 @@ export function reportBooks(
   // No employment income, interest or speculative estimates. A conservative indicator,
   // not an exit-readiness assessment. Incomplete months cannot qualify.
   for (const r of active)
-    if (r.event.kind === 'monthClose') {
+    if (r.event.kind === 'monthReopen') closures.delete(r.event.period);
+    else if (r.event.kind === 'monthClose') {
       const approval = revisionSeq.get(r.id) ?? r.seq;
       closures.set(r.event.period, Math.max(closures.get(r.event.period) ?? 0, approval));
     }
