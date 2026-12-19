@@ -1,3 +1,4 @@
+import { TAKE_HOME_ACTION_METRIC } from './take-home-tracking.mjs';
 import {BuildaError, correctionEdits, replay, validDate} from '../builda-engine.mjs';
 
 export function periodEnd(month, today) {
@@ -54,6 +55,14 @@ export function checkPeriodWrite(rows,event) {
   const affected=edits?edits.flatMap(edit=>[effective.get(edit.target),edit.replacement]):[event];
   if(edits && affected.some(e=>e && (e.managedPeriod===true || ['monthClose','monthReopen'].includes(e.kind))))
     throw new BuildaError('Period audit entries are immutable. Use the guided reopen workflow.');
+  // A take-home result amends an observation, never measured ledger balances.
+  // Still prohibit period/provision edits and any mixed financial correction.
+  if(edits?.length===1){
+    const prior=effective.get(edits[0].target), replacement=edits[0].replacement;
+    const plan=effective.get(prior?.decision);
+    if(prior?.kind==='strategyOutcome'&&replacement?.kind==='strategyOutcome'&&
+      replacement.decision===prior.decision&&plan?.kind==='strategyDecision'&&plan.metric===TAKE_HOME_ACTION_METRIC)return;
+  }
   if(newest && affected.some(e=>e?.date?.slice(0,7)<=newest))
     throw new BuildaError('This activity affects closed books. Reopen the latest affected month first.');
 }

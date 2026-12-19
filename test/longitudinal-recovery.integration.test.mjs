@@ -290,3 +290,50 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   assert.equal(state.summary.liquidity.protections.scheduledDebt,42000);
   assert.equal(state.summary.deployable,188000);
 });
+
+test('owner can plan, rank and review a take-home action in Telegram without moving money', {skip:!enabled},async t=>{
+  const f=await fixture(t),pool=await f.poolFor(await f.createDatabase());
+  const store=new PostgresStore(pool,ledgerKey),owner='take-home-telegram';
+  await store.migrate();await new OrderService(store).migrate();
+  let now='2026-01-15T17:00:00Z';
+  t.mock.method(Date,'now',()=>Date.parse(now));
+  await store.append(owner,{kind:'account',date:'2026-01-01',name:'Operating',domain:'business',amount:'3000'});
+  await store.append(owner,{kind:'settings',date:'2026-01-01',businessReserve:'500',monthlyTax:'120',monthlyWorkingCapital:'80',
+    personalReserve:'0',monthlyBusinessExpenses:'0',monthlyPersonalExpenses:'0'});
+  const bot=telegram(store,owner);
+  const input=async(label,text)=>{await bot.click('Type '+label);await bot.say(text);};
+  await bot.callback('owner:open');await bot.click('Business insights');await bot.click('Path to $2,400');
+  assert.match(bot.last().text,/Gap to \$2,400: Not established/);
+  await bot.click('Plan action');
+  await input('Action or proposal','Reduce packaging costs');await bot.click('Recurring costs');
+  await bot.digits('45');await bot.click('Use amount');
+  await bot.digits('20');await bot.click('Use amount');
+  await bot.click('Checked against records or a current quote');
+  await input('Evidence or assumptions behind the estimate','Written recurring supplier quote');
+  await input('Largest risk or trade-off','Price changes after trial');
+  await input('Measure to check during review','Paid monthly packaging invoices');
+  await bot.click('Later');await bot.click('Later');await bot.click('31');
+  assert.match(bot.last().text,/Estimate per month: \$45\.00/);
+  await bot.click('Confirm');
+  assert.match(bot.last().text,/No financial transaction was posted/);
+  await bot.callback('take-home:path');
+  assert.match(bot.last().text,/Reduce packaging costs · est\. \$45\.00\/month/);
+  assert.match(bot.last().text,/Cash up front: \$20\.00/);
+
+  now='2026-03-02T17:00:00Z';
+  await store.reconcileMonthAccount(owner,'2026-02','Operating',300000,(await store.state(owner)).version,'Synthetic February bank statement');
+  await store.closeMonth(owner,'2026-02',(await store.state(owner)).version);
+  await bot.callback('take-home:path');await bot.click('Review result');await bot.click(/Reduce packaging costs/);
+  await bot.click('2026-02');await bot.click('Observed monthly change');
+  await bot.digits('35');await bot.click('Use amount');
+  await input('Review evidence and other factors','Compared paid invoices with the prior month');
+  assert.match(bot.last().text,/Expected: \$45\.00.*Observed: \$35\.00/s);
+  await bot.click('Confirm');
+  const {state}=await store.state(owner);
+  assert.equal(state.summary.businessCash,300000);
+  assert.equal(state.decisions[0].outcome.result,'partly met');
+  await bot.callback('take-home:path');
+  assert.doesNotMatch(bot.last().text,/Reduce packaging costs · est/);
+  await bot.click('Action history');await bot.click('Show result');
+  assert.match(bot.last().text,/Observed 2026-02: \$35\.00/);
+});

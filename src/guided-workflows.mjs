@@ -23,7 +23,7 @@ const fixed={
   inventory:[['Record opening stock','gw:o:opening-stock'],['Stock and carrying cost','stock'],['Replenishment','replenish']],
   customers:[['Customer links','il:list:0'],['Customer history','customers'],['Credits','creditbalance'],['Loyalty','loyalty']],
   finances:[['Financial summary','report'],['Monthly close','monthly'],['Quick accounting','acct']],
-  insights:[['Recommendations','recommend'],['Cash scenarios','simulate'],['Decision history','decisions']],
+  insights:[['Path to $2,400','take-home:path'],['Recommendations','recommend'],['Cash scenarios','simulate'],['Decision history','decisions']],
   settings:[['Set up Builda','gw:s:setup'],['Saved drafts','gw:drafts'],['System status','owner:diagnostics'],['Backups','owner:backup-help']],
 };
 const ack=(api,id)=>{Promise.resolve().then(()=>api.answerCallback(id)).catch(()=>{});};

@@ -1,3 +1,4 @@
+import { TAKE_HOME_ACTION_METRIC } from './take-home-tracking.mjs';
 import { quantityInNanograms, inventoryUnitsAvailable, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
 import { randomUUID } from 'node:crypto';
 import { dayAt, BuildaError, simulate } from '../builda-engine.mjs';
@@ -898,7 +899,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
     }
     case 'decisions': {
       const { state } = await stateResult();
-      const rows = (state.decisions ?? []).slice().sort((a,b) => b.date.localeCompare(a.date));
+      const rows = (state.decisions ?? []).filter(d=>d.metric!==TAKE_HOME_ACTION_METRIC).sort((a,b) => b.date.localeCompare(a.date));
       return { text: rows.length ? 'DECISION HISTORY\n' + rows.map(d => [d.title, 'ID: ' + d.id, 'Recorded: ' + d.date + ' · Review: ' + d.reviewDate, 'Metric: ' + d.metric + ' · baseline ' + d.baseline + ' · target ' + d.target, d.trackedMetric ? 'Recorded baseline: ' + d.recordedBaseline + ' · current value is shown at outcome entry' : 'No linked financial measure', 'Reason: ' + d.reason, d.outcome ? 'Outcome: ' + d.outcome.result + ' · ' + d.outcome.date + ' · actual: ' + d.outcome.actual + (d.outcome.recordedActual === null ? '' : ' · tracked actual: ' + d.outcome.recordedActual) + ' · ' + d.outcome.note : 'Outcome: pending · record with /outcome ' + d.id + ' | result | actual | review note'].join('\n')).join('\n\n') : 'No decisions recorded. Use /decisionhelp to record a decision.', keyboard: { inline_keyboard: [[{ text: 'Record decision', callback_data: 'decisionhelp' }, { text: 'Main menu', callback_data: 'menu' }]] } };
     }
     case 'outcome': {
@@ -906,6 +907,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
       const { state } = await stateResult();
       const decision = (state.decisions ?? []).find(item => item.id === values[0]);
       if (!decision) throw new BuildaError('Decision ID not found.');
+      if (decision.metric===TAKE_HOME_ACTION_METRIC)throw new BuildaError('Open Path to $2,400 and choose Review result.');
       if (decision.outcome) throw new BuildaError('This decision already has an outcome. Use an auditable correction rather than overwriting it.');
       if (today < decision.reviewDate) throw new BuildaError('This decision is not due for review until ' + decision.reviewDate + '.');
       const result = values[1].toLowerCase();

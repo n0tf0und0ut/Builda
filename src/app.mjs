@@ -1,3 +1,5 @@
+import { takeHomeDashboard } from './take-home-dashboard.mjs';
+import { takeHomeTrackingWorkflows } from './take-home-tracking.mjs';
 import { customerAliasWorkflows } from './customer-alias-workflows.mjs';
 import { handleCustomerIdentity, handleOwnerIdentity } from './identity-telegram.mjs';
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
@@ -13,7 +15,7 @@ import { handleOwnerSupport } from './owner-support.mjs';
 import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from './order-telegram.mjs';
 
-const handleGuidedUpdate=createGuidedWorkflows([...catalogWorkflows,...financeWorkflows,...operationsWorkflows,...customerAliasWorkflows,...routineWorkflows]);
+const handleGuidedUpdate=createGuidedWorkflows([...catalogWorkflows,...financeWorkflows,...operationsWorkflows,...customerAliasWorkflows,...routineWorkflows,...takeHomeTrackingWorkflows]);
 const legacyGuides={
   categoryaddhelp:'category-create',productaddhelp:'product-create',productcategory:'product-create',
   categoryfieldshelp:'category-edit-field',categoryarchiveid:'category-archive',categoryrestoreid:'category-restore',
@@ -116,6 +118,14 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
     }
   }
   const renderWorkflow = (text, keyboard) => renderDashboard(text, keyboard, callback?.message);
+  if(callback?.data==='take-home:path'&&store.pool){
+    await api.answerCallback(callback.id);
+    const today=dayAt(Date.now());
+    const {state,rows}=await store.state(ownerId,today);
+    const result=takeHomeDashboard(state,rows,today);
+    await renderWorkflow(result.text,result.keyboard);
+    return;
+  }
   if(callback&&await handleOwnerIdentity(callback,{api,store,ownerId,render:renderWorkflow}))return;
   const guided=callback?{...update,callback_query:{...callback,data:workflowRoute(callback.data)}}:update;
   if(store.pool&&await handleGuidedUpdate(guided,{api,store,orders,ownerId,render:renderWorkflow}))return;

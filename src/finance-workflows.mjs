@@ -1,3 +1,4 @@
+import { TAKE_HOME_ACTION_METRIC } from './take-home-tracking.mjs';
 import { debtCoverageHorizon } from '../builda-liquidity.mjs';
 import { BuildaError, correctionEdits, replay } from '../builda-engine.mjs';
 import { checkPeriodWrite } from './period-close.mjs';
@@ -154,7 +155,7 @@ export const financeWorkflows=[
   command('finance-assumptions','Set reserves and monthly costs',settingsFields.map(([k,l])=>money(k,l)), 'settings',v=>settingsFields.map(([k])=>v[k]),'settings'),
   command('finance-scenario','Model a cash scenario',[field('months','Months','integer'),...['Monthly surplus','Debt repayment','Reinvestment','Reserve allocation','Personal draw','Monthly cash shock','One-time cash shock'].map((l,i)=>money('m'+i,l))],'simulate',v=>[v.months,...Array.from({length:7},(_,i)=>v['m'+i])],'insights'),
   command('finance-decision','Record a business decision',[field('name','Decision'),field('metric','Measure'),field('baseline','Starting point'),field('target','Target'),field('due','Review date','date'),choice('tracked','Automatic measure',decisionMeasures,{optional:true}),reasons],'decision',v=>[v.name,v.metric,v.baseline,v.target,v.due,v.tracked,v.reason],'insights'),
-  command('finance-outcome','Record a decision outcome',[choice('decision','Decision',select('decisions',x=>!x.outcome,x=>x.title)),choice('result','Outcome',choices('met','partly met','not met','inconclusive')),field('actual','Actual result'),reasons],'outcome',v=>[v.decision,v.result,v.actual,v.reason],'insights'),
+  command('finance-outcome','Record a decision outcome',[choice('decision','Decision',select('decisions',x=>!x.outcome&&x.metric!==TAKE_HOME_ACTION_METRIC,x=>x.title)),choice('result','Outcome',choices('met','partly met','not met','inconclusive')),field('actual','Actual result'),reasons],'outcome',v=>[v.decision,v.result,v.actual,v.reason],'insights'),
   {id:'finance-credit',title:'Issue customer credit',section:'finances',fields:[person,choice('type','Kind of credit',choices('goodwill','sale')),choice('sale','Original receipt',async(ctx,v)=>(await snapshot(ctx)).state.sales.filter(x=>x.customerId===v.customer&&x.remainingSaleCredit>0).map(x=>({value:x.id,label:x.date+' · '+x.product+' · up to '+usd(x.remainingSaleCredit)})),{when:v=>v.type==='sale'}),money('amount','Credit amount'),reasons],async submit(ctx,v){
     const {state}=await snapshot(ctx);
     const c=state.customers.find(x=>x.id===v.customer);
