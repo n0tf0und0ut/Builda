@@ -77,3 +77,13 @@ Keep the current EthioDeploy PostgreSQL background worker. Configure the existin
 ledger key and bot token as runtime-only variables. `BUILDA_RELEASE_SHA` may be
 supplied by the host for the private status screen. Do not expose secrets, use
 live inputs for automated acceptance, or redeploy as part of the GitHub review.
+
+### Recovering the owner dashboard after clearing Telegram history
+
+Open Builda in the private owner chat. If Start does not show the dashboard
+after clearing chat history, choose **Recreate the owner dashboard after
+clearing chat** from the bot's command menu or send `/recover` once. Builda
+creates a fresh dashboard rather than editing one that may still exist on
+Telegram's side. This does not delete ledger entries, drafts, receipts, or
+backup files. If Telegram does not confirm delivery, follow the recovery
+instructions instead of repeatedly resending.

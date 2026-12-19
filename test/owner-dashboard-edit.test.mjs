@@ -230,3 +230,49 @@ test('owner order inbox stays on the persisted dashboard and stale order control
   assert.equal(transitions,0);
   assert.match(acknowledgements.at(-1),/no longer current/);
 });
+
+test('owner can recover a dashboard hidden by clearing Telegram history', async (t) => {
+  const db=dashboardStoreDb(); db.row.messageId=68;
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async(url, options)=>{
+    const method=new URL(url).pathname.split('/').at(-1);
+    const body=JSON.parse(options.body);
+    calls.push([method,body]);
+    // Telegram can still see and edit message 68; the owner cannot.
+    return Response.json({ok:true,result:method==='sendMessage'?{message_id:72}:true});
+  });
+  const run=(text,message_id)=>handleUpdate({
+    update_id:message_id,message:{...command.message,text,message_id},
+  },{api:new TelegramApi('test'),store:db.connect(),orders:{},ownerId:String(id)});
+  await run('/start',70);
+  assert.deepEqual(calls.map(([m,b])=>[m,b.message_id]),[['editMessageText',68],['deleteMessage',70]]);
+  calls.length=0;
+  await run('/recover',71);
+  assert.deepEqual(calls.map(([m,b])=>[m,b.message_id]),[
+    ['sendMessage',undefined],['editMessageText',72],['deleteMessage',68],['deleteMessage',71],
+  ]);
+  assert.equal(db.row.messageId,72);
+  assert.equal(db.row.pending,false);
+  calls.length=0;
+  await run('/start',73);
+  assert.deepEqual(calls.map(([m,b])=>[m,b.message_id]),[['editMessageText',72],['deleteMessage',73]]);
+});
+
+test('rejected replacement preserves the old dashboard and never deletes it', async () => {
+  const db=dashboardStoreDb(); db.row.messageId=68;
+  const deletions=[];
+  let sent=0;
+  const api={
+    async sendMessage(){
+      if(++sent===1)throw Object.assign(new Error('Rejected'),{code:'TELEGRAM_API_ERROR',status:400});
+      return {message_id:72};
+    },
+    async deleteMessage(_chat,id){deletions.push(id);},
+  };
+  await handleUpdate({update_id:71,message:{...command.message,text:'/recover',message_id:71}},
+    {api,store:db.connect(),orders:{},ownerId:String(id)});
+  assert.deepEqual(deletions,[71]);
+  assert.equal(sent,2);
+  assert.equal(db.row.messageId,68);
+  assert.equal(db.row.pending,false);
+});

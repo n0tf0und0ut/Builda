@@ -28,7 +28,7 @@ export async function recoverOwnerDashboard({ api, store, ownerId, callback, mai
   return true;
 }
 
-export async function showOwnerDashboard({ api, store, ownerId, chat, source, text, keyboard, kind = 'owner' }) {
+export async function showOwnerDashboard({ api, store, ownerId, chat, source, text, keyboard, kind = 'owner', replace = false }) {
   const shop=kind==='shop';
   const sourceId = messageIdOf(source);
   // Lightweight adapters predating the PostgreSQL dashboard state retain legacy behavior.
@@ -59,7 +59,7 @@ export async function showOwnerDashboard({ api, store, ownerId, chat, source, te
     }
     return;
   }
-  if (dashboard.messageId !== null) {
+  if (dashboard.messageId !== null && !replace) {
     try { await api.editMessage(chat.id, dashboard.messageId, text, keyboard); return; }
     catch (error) { if (error?.editOutcome !== 'missing-target') return; }
   }
@@ -73,11 +73,20 @@ export async function showOwnerDashboard({ api, store, ownerId, chat, source, te
     // An explicit Telegram 4xx rejection other than timeout is non-application.
     // A socket failure, gateway failure or timeout cannot prove no message exists.
     if (error?.code === 'TELEGRAM_API_ERROR' && error.status >= 400 && error.status < 500 && error.status !== 408)
-      await store.finishDashboard(ownerId, ticket, null);
+      await store.finishDashboard(ownerId, ticket, replace ? dashboard.messageId : null);
+    if (replace) await api.sendMessage(chat.id,
+      'I couldn’t confirm a new dashboard. If one arrived, tap Resume dashboard. If not, try /recover again in two minutes.').catch(() => {});
     return;
   }
   const sentId = messageIdOf(sent);
   if (sentId === null) return;
   const committed = await store.finishDashboard(ownerId, ticket, sentId);
-  if (committed) await api.editMessage(chat.id, sentId, text, keyboard).catch(() => {});
+  if (committed) {
+    await api.editMessage(chat.id, sentId, text, keyboard).catch(() => {});
+    // Never remove the old dashboard until the new one is confirmed and saved.
+    if (replace && dashboard.messageId !== null && dashboard.messageId !== sentId &&
+        typeof api.deleteMessage === 'function') {
+      await api.deleteMessage(chat.id, dashboard.messageId).catch(() => {});
+    }
+  }
 }

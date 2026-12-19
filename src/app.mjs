@@ -4,6 +4,7 @@ import { takeHomeTrackingWorkflows } from './take-home-tracking.mjs';
 import { customerAliasWorkflows } from './customer-alias-workflows.mjs';
 import { handleCustomerIdentity, handleOwnerIdentity } from './identity-telegram.mjs';
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
+import { ownerHomeText } from './owner-navigation.mjs';
 import { handleAccountingUpdate, dismissAccountingText } from './accounting-telegram.mjs';
 import { handleMonthUpdate, dismissMonthText } from './month-telegram.mjs';
 import { recoverOwnerDashboard, showOwnerDashboard } from './owner-dashboard.mjs';
@@ -104,6 +105,15 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
   if (callback && await handleOwnerSupport({api,store,orders,ownerId,callback,mainMenu})) return;
   const renderDashboard = (text, keyboard = mainMenu, source = null) =>
     showOwnerDashboard({ api, store, ownerId, chat, source, text, keyboard });
+  // The owner may have cleared Telegram history only on their device. An
+  // ordinary edit can then succeed on Telegram's side without showing it again.
+  // This explicit recovery entry point replaces only the tracked dashboard.
+  if (message && /^\/recover$/i.test(String(message.text ?? '').trim())) {
+    await showOwnerDashboard({
+      api,store,ownerId,chat,source:null,text:ownerHomeText,keyboard:mainMenu,replace:true,
+    });
+    return;
+  }
   const restore = callback && restoreAction.exec(String(callback.data ?? ''));
   if (restore) {
     await api.answerCallback(callback.id).catch(()=>{});
