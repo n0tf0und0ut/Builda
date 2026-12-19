@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { replay, financialMonth } from '../builda-engine.mjs';
+import { catalogTree } from '../src/catalog-presentation.mjs';
 
 const date='2026-12-18';
 const category=(id,name)=>({kind:'categoryCreate',categoryId:id,name});
@@ -57,4 +58,20 @@ test('groups with visible or hidden children cannot be deleted; empty group tomb
 test('organization history cannot be overwritten by ledger corrections and does not leak across replays',()=>{
   assert.throws(()=>run(...base,tier,{kind:'correct',target:'event-6',reason:'History edit',replacement:null}),/dedicated workflow/);
   assert.deepEqual(run().catalogOrganization,[]);
+});
+
+const reorder=(targetId,neighborId,direction)=>({kind:'catalogOrganization',action:'reorder',targetId,neighborId,direction});
+test('one reorder handles legacy and tied ranks without changing IDs, metadata, inventory or other branches',()=>{
+  const initial=[...base,org('cat-a','category',null,{position:10}),org('cat-b','category',null,{position:10}),org('prod-b','product','cat-a',{descriptor:'Gift-ready'})];
+  const before=run(...initial);
+  const after=run(...initial,reorder('cat-b','cat-a','up'),reorder('prod-a','prod-b','down'));
+  const {catalogOrganization,...rest}=after;
+  const {catalogOrganization:unused,...unchanged}=before;
+  assert.deepEqual(rest,unchanged);
+  assert.deepEqual(catalogOrganization.find(x=>x.id==='prod-b'),{id:'prod-b',kind:'product',parentId:'cat-a',descriptor:'Gift-ready',position:0});
+  assert.deepEqual(catalogTree(after,catalogOrganization)[0].children.map(x=>x.id),['prod-b','prod-a']);
+  assert.deepEqual(catalogOrganization.filter(x=>x.kind==='category').map(x=>[x.id,x.position]),[['cat-a',1],['cat-b',0]]);
+  assert.throws(()=>run(...initial,reorder('prod-b','cat-a','up')),/order changed/);
+  assert.throws(()=>run(...initial,reorder('prod-a','prod-b','up')),/order changed/);
+  assert.throws(()=>run(...initial,reorder('prod-a','prod-b','down'),reorder('prod-a','prod-b','down')),/order changed/);
 });

@@ -202,12 +202,14 @@ inventory category, historical snapshots, order records, price, or stock.
 
 - **Add tier** and **Add brand or collection** create independent groups.
 - **Edit one field** changes a title, description, emoji, descriptor, status,
-  divider or numeric position without reentering the other fields. Lower
-  positions appear first. Clearing a custom display name or description
-  restores the base record's wording where one exists.
-- **Hide or show item** changes customer visibility, including descendants of
+  or divider without reentering the other fields. Clearing a custom display
+  name or description restores the base record's wording where one exists.
+- **Reorder items** moves the selected item up or down within its group.
+  Review the named neighbour before confirming; no position numbers needed.
+  Use **Move item** to switch groups instead.
+- Under **Visibility & recovery**, **Hide or show item** changes customer visibility, including descendants of
   hidden groups. This is separate from publishing the product itself.
-- **Remove or restore groups** deletes an empty tier or collection from the
+- **Remove empty group** deletes an empty tier or collection from the
   display and can restore it with the same ID. Move children out before
   deleting; there is no cascade. Base products and categories use archive
   and restore, which keep the underlying business records.

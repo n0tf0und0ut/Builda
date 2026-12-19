@@ -9,9 +9,42 @@ const textLimits = { name: 100, description: 1000, emoji: 32, descriptor: 160, s
 const idValid = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(value);
 const fields = new Set(['id', 'kind', 'parentId', 'visible', 'position', ...Object.keys(textLimits)]);
 
+// Mirror the renderer's insertion order for equally ranked items, including
+// legacy items that have no explicit position. Hidden items retain their place.
+export function catalogDisplayRecords({categories=[],products=[],catalogOrganization=[]}) {
+  const configured=new Map(catalogOrganization.filter(x=>!x.deleted).map(x=>[x.id,x]));
+  const root=configured.get('catalog')??{id:'catalog',kind:'catalog',parentId:null};
+  return [
+    {...root,baseName:'Catalog'},
+    ...categories.filter(x=>!x.archived).map(x=>({id:x.id,kind:'category',parentId:null,baseName:x.name,...configured.get(x.id)})),
+    ...[...configured.values()].filter(x=>x.kind==='tier'||x.kind==='collection'),
+    ...products.filter(x=>x.active!==false&&!x.archived).map(x=>({id:x.id,kind:'product',parentId:x.categoryId??null,baseName:x.name,...configured.get(x.id)})),
+  ];
+}
+export const compareCatalogPosition=(a,b)=>(a.position??Infinity)-(b.position??Infinity);
+export function catalogSiblings(all,item) {
+  if(!item||item.kind==='catalog'||(item.kind==='product'&&item.parentId===null))return [];
+  return all.filter(x=>x.kind!=='catalog'&&x.parentId===item.parentId&&
+    (item.parentId!==null||x.kind==='category')).sort(compareCatalogPosition);
+}
+function applyReorder(books,{targetId,neighborId,direction},check) {
+  check(idValid(targetId)&&idValid(neighborId)&&(direction==='up'||direction==='down'),'Invalid catalog reorder.');
+  const entries=books.catalogOrganization;
+  const all=catalogDisplayRecords({categories:[...books.categories.values()],products:[...books.products.values()],
+    catalogOrganization:[...entries.values()]});
+  const siblings=catalogSiblings(all,all.find(x=>x.id===targetId));
+  const index=siblings.findIndex(x=>x.id===targetId), adjacent=index+(direction==='up'?-1:1);
+  check(index>=0&&siblings[adjacent]?.id===neighborId,'The display order changed. Choose a move again.');
+  [siblings[index],siblings[adjacent]]=[siblings[adjacent],siblings[index]];
+  // All ranks for this parent change together in one ledger write. This also
+  // handles tied, sparse and unset legacy ranks without a floating-point rank.
+  siblings.forEach(({id,kind,parentId},position)=>entries.set(id,{id,kind,parentId,...entries.get(id),position}));
+}
+
 // The reducer passes its own assert function to avoid a dependency cycle.
 export function applyCatalogOrganization(books, event, check) {
   const { action, record } = event;
+  if(action==='reorder')return applyReorder(books,event,check);
   check(action === 'upsert' || action === 'delete', 'Choose a supported catalog organization action.');
   check(record && typeof record === 'object' && !Array.isArray(record) &&
     idValid(record.id) && kinds.has(record.kind) &&

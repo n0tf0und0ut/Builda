@@ -37,3 +37,19 @@ test('metadata retains sibling attributes and passes revision and request identi
   await byId('cat-org-delete').submit(ctx,{target:'boxed'});
   assert.deepEqual(writes[2][1].record,{id:'boxed',kind:'collection',parentId:'shelf'});
 });
+
+test('reorder offers only reachable directions and rejects a stale selected neighbour',async()=>{
+  const {ctx,writes,state}=fixture(), form=byId('cat-org-reorder');
+  assert.deepEqual((await form.fields[0].options(ctx,{})).map(x=>x.value),['shelf','mug']);
+  assert.deepEqual(await form.fields[1].options(ctx,{target:'mug'}),[
+    {label:'Move up · before Tier: Shelf',value:'up:shelf'}]);
+  const values={target:'mug',step:'up:shelf'};
+  assert.match(await form.preview(ctx,values),/Blue mug before Tier: Shelf/);
+  assert.equal(writes.length,0);
+  await form.submit(ctx,values);
+  assert.deepEqual(writes[0],['owner',{kind:'catalogOrganization',date:'2026-12-19',action:'reorder',
+    targetId:'mug',neighborId:'shelf',direction:'up'},{requestKey:'request',expectedRevision:7}]);
+  state.catalogOrganization[0].deleted=true;
+  await assert.rejects(form.submit(ctx,values),/order changed/);
+  assert.equal(writes.length,1);
+});

@@ -51,10 +51,11 @@ const screens={
   'catalog-org':screen('Catalog layout',[
     [form('Add tier','cat-org-tier'),form('Add brand or collection','cat-org-collection')],
     [form('Edit one field','cat-org-edit'),form('Move item','cat-org-move')],
-    [form('Hide or show item','cat-org-visibility'),section('Remove or restore groups','catalog-org-history')],
+    [form('Reorder items','cat-org-reorder'),section('Visibility & recovery','catalog-org-history')],
     [['Preview customer catalog','co:preview:0']],
   ],'product-edit'),
-  'catalog-org-history':screen('Catalog display groups',[
+  'catalog-org-history':screen('Visibility & recovery',[
+    [form('Hide or show item','cat-org-visibility')],
     [form('Remove empty group','cat-org-delete'),form('Restore removed group','cat-org-restore')],
   ],'catalog-org'),
   categories:screen('Category settings',[

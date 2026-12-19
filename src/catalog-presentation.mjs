@@ -1,3 +1,5 @@
+import { compareCatalogPosition } from '../builda-catalog-organization.mjs';
+
 const clean=(v)=>typeof v==='string'?v.replace(/[\u0000-\u001f\u007f]/g,' ').trim():'';
 const groups=new Set(['catalog','category','tier','collection']);
 
@@ -32,7 +34,7 @@ export function catalogTree(state, organization=[], {publicOnly=true,sellableIds
       if(parent&&groups.has(parent.kind))parent.children.push(node);
     }
   }
-  const visit=(list)=>list.sort((a,b)=>a.position-b.position).flatMap(node=>{
+  const visit=(list)=>list.sort(compareCatalogPosition).flatMap(node=>{
     node.children=visit(node.children);
     return node.kind==='product'||node.children.length?[node]:[];
   });

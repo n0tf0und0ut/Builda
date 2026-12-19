@@ -1,4 +1,5 @@
 import { BuildaError } from '../builda-engine.mjs';
+import { catalogDisplayRecords as records, catalogSiblings } from '../builda-catalog-organization.mjs';
 
 // Presentation changes only. Accounting and stock retain their original IDs.
 const option=(label,value)=>({label,value});
@@ -6,21 +7,10 @@ const choice=(key,label,options,extra={})=>({key,label,kind:'choice',options,...
 const input=(key,label,extra={})=>({key,label,kind:'text',directText:true,...extra});
 const EDIT_FIELDS=[
   ['name','Title or name'],['description','Description'],['emoji','Emoji'],
-  ['descriptor','Descriptor'],['status','Status'],['separator','Separator'],['position','Position'],
+  ['descriptor','Descriptor'],['status','Status'],['separator','Separator'],
 ];
 const isGroup=x=>x.kind==='tier'||x.kind==='collection';
 const kinds={catalog:'Catalog',category:'Category',tier:'Tier',collection:'Collection',product:'Product'};
-function records(state){
-  const configured=(state.catalogOrganization??[]).filter(x=>!x.deleted);
-  const get=(kind,id)=>configured.find(x=>x.kind===kind&&x.id===id);
-  const root=configured.find(x=>x.kind==='catalog')??{id:'catalog',kind:'catalog',parentId:null};
-  return [
-    {...root,baseName:'Catalog'},
-    ...(state.categories??[]).filter(x=>!x.archived).map(x=>({id:x.id,kind:'category',parentId:null,baseName:x.name,...get('category',x.id)})),
-    ...configured.filter(isGroup),
-    ...(state.products??[]).filter(x=>x.active!==false&&!x.archived).map(x=>({id:x.id,kind:'product',parentId:x.categoryId??null,baseName:x.name,...get('product',x.id)})),
-  ];
-}
 const label=x=>kinds[x.kind]+': '+(x.name||x.baseName||'Untitled')+(x.visible===false?' (hidden)':'');
 async function current(ctx){return ctx.store.state(ctx.ownerId,ctx.today);}
 async function fromForm(ctx,values){
@@ -61,13 +51,14 @@ function fullRecord(item,changes={}){
   }
   return next;
 }
-async function mutate(ctx,version,action,record){
-  const result=await ctx.store.append(ctx.ownerId,{kind:'catalogOrganization',date:ctx.today,action,record},
+async function mutation(ctx,version,payload){
+  const result=await ctx.store.append(ctx.ownerId,{kind:'catalogOrganization',date:ctx.today,...payload},
     {requestKey:ctx.requestKey,expectedRevision:version});
   return result?.duplicate?'This catalog change was already saved.':'Catalog display updated.';
 }
+const mutate=(ctx,version,action,record)=>mutation(ctx,version,{action,record});
 function workflow(id,title,fields,preview,submit){
-  return {id,section:'catalog-org',title,fields,preview,submit};
+  return {id,section:'catalog-org',catalogAction:true,title,fields,preview,submit};
 }
 function createGroup(kind){
   return workflow('cat-org-'+kind,'Create '+kind,
@@ -82,19 +73,28 @@ const metadata=choice('property','Display field',EDIT_FIELDS.map(([key,title])=>
 const metadataMode=choice('mode','Action',async(ctx,v)=>{
   const {selected}=await fromForm(ctx,v);
   return [option('Set value','set'),...(v.property==='name'&&selected&&isGroup(selected)?[]:[option('Clear custom value','clear')])];
-},
-  {when:v=>v.property!=='position'});
-const valueText=input('text','New value',{maxLength:1000,when:v=>v.property!=='position'&&v.mode==='set'});
-const valuePosition={key:'position',label:'Position',kind:'integer',min:0,when:v=>v.property==='position'};
+});
+const valueText=input('text','New value',{maxLength:1000,when:v=>v.mode==='set'});
+function adjacentChoices(all,item) {
+  const siblings=catalogSiblings(all,item), index=siblings.findIndex(x=>x.id===item?.id);
+  if(index<0)return [];
+  return [['up',siblings[index-1]],['down',siblings[index+1]]].filter(([,x])=>x)
+    .map(([direction,neighbor])=>({direction,neighbor,value:direction+':'+neighbor.id}));
+}
+function currentMove(all,selected,value) {
+  const move=adjacentChoices(all,selected).find(x=>x.value===value);
+  if(!move)throw new BuildaError('The display order changed. Choose a move again.');
+  return move;
+}
 export const catalogOrganizationWorkflows=[
   createGroup('tier'),createGroup('collection'),
   workflow('cat-org-edit','Edit catalog display',
-    [nodes(x=>x.kind!=='product'||x.parentId!==null),metadata,metadataMode,valueText,valuePosition],
+    [nodes(x=>x.kind!=='product'||x.parentId!==null),metadata,metadataMode,valueText],
     async(ctx,v)=>'Change '+EDIT_FIELDS.find(([key])=>key===v.property)?.[1]+' for '+label(required((await fromForm(ctx,v)).selected))+'.',
     async(ctx,v)=>{
       const {version,selected}=await fromForm(ctx,v), item=required(selected);
       return mutate(ctx,version,'upsert',fullRecord(item,{
-        [v.property]:v.property==='position'?Number(v.position):v.mode==='clear'?null:v.text}));
+        [v.property]:v.mode==='clear'?null:v.text}));
     }),
   workflow('cat-org-move','Move a display item',
     [nodes(x=>isGroup(x)||x.kind==='product'),destination()],
@@ -102,6 +102,32 @@ export const catalogOrganizationWorkflows=[
     async(ctx,v)=>{
       const {version,selected}=await fromForm(ctx,v), item=required(selected);
       return mutate(ctx,version,'upsert',fullRecord(item,{parentId:v.parent}));
+    }),
+  workflow('cat-org-reorder','Reorder items',
+    [choice('target','Item to reorder',async ctx=>{
+      const all=records((await current(ctx)).state);
+      const counts=new Map();
+      for(const x of all){
+        if(x.kind==='catalog'||(x.kind==='product'&&x.parentId===null))continue;
+        counts.set(x.parentId,(counts.get(x.parentId)??0)+1);
+      }
+      return all.filter(x=>x.kind!=='catalog'&&!(x.kind==='product'&&x.parentId===null)&&counts.get(x.parentId)>1)
+        .map(x=>option(label(x),x.id));
+    }),
+    choice('step','Move within the same group',async(ctx,v)=>{
+      const {all,selected}=await fromForm(ctx,v);
+      return adjacentChoices(all,selected).map(({direction,neighbor,value})=>option(
+        direction==='up'?'Move up · before '+label(neighbor):'Move down · after '+label(neighbor),value));
+    })],
+    async(ctx,v)=>{
+      const {all,selected}=await fromForm(ctx,v);
+      const {direction,neighbor}=currentMove(all,selected,v.step);
+      return 'Move '+label(selected)+(direction==='up'?' before ':' after ')+label(neighbor)+'. Only the display order will change.';
+    },
+    async(ctx,v)=>{
+      const {version,all,selected}=await fromForm(ctx,v);
+      const {direction,neighbor}=currentMove(all,selected,v.step);
+      return mutation(ctx,version,{action:'reorder',targetId:selected.id,neighborId:neighbor.id,direction});
     }),
   workflow('cat-org-visibility','Show or hide a display item',
     [nodes(x=>x.kind!=='product'||x.parentId!==null),chooseVisibility],
