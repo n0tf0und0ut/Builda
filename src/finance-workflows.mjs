@@ -179,7 +179,7 @@ export const financeWorkflows=[
   entry('finance-account','Open cash account',[field('name','Account name'),domain,money('amount','Opening balance')],v=>({kind:'account',...v}),'setup'),
   entry('finance-debt','Record existing debt',[field('name','Debt name'),domain,money('amount','Outstanding principal')],v=>({kind:'debt',...v}),'setup'),
   debtViewWorkflow,
-  {id:'debt-payment-review',title:'Review near-term debt payments',section:'finances',
+  {id:'debt-payment-review',title:'Record debt payment coverage',section:'finances',
     fields:[selectedDebt,
       field('through','Statement coverage through','date',{future:true,validate:(value,ctx)=>value>=debtCoverageHorizon(ctx.today)||
         'Choose a date at least 30 calendar days from today.'}),
@@ -209,7 +209,7 @@ export const financeWorkflows=[
   entry('finance-asset-buy','Record asset purchase',[field('name','Asset name'),account,money('amount','Cost paid')],v=>({kind:'assetPurchase',...v})),
   entry('finance-asset-sell','Record asset disposal',[assets,account,money('amount','Proceeds received')],v=>({kind:'assetDisposal',name:v.asset,account:v.account,amount:v.amount})),
   command('finance-assumptions','Set reserves and monthly costs',settingsFields.map(([k,l])=>money(k,l)), 'settings',v=>settingsFields.map(([k])=>v[k]),'settings'),
-  command('finance-scenario','Model a cash scenario',[field('months','Months','integer'),...['Monthly surplus','Debt repayment','Reinvestment','Reserve allocation','Personal draw','Monthly cash shock','One-time cash shock'].map((l,i)=>money('m'+i,l))],'simulate',v=>[v.months,...Array.from({length:7},(_,i)=>v['m'+i])],'insights'),
+  {...command('finance-scenario','Model a cash scenario',[field('months','Months','integer'),...['Monthly surplus','Debt repayment','Reinvestment','Reserve allocation','Personal draw','Monthly cash shock','One-time cash shock'].map((l,i)=>money('m'+i,l))],'simulate',v=>[v.months,...Array.from({length:7},(_,i)=>v['m'+i])],'insights'),readOnly:true,resultLabel:'Run scenario'},
   command('finance-decision','Record a business decision',[field('name','Decision'),field('metric','Measure'),field('baseline','Starting point'),field('target','Target'),field('due','Review date','date'),choice('tracked','Automatic measure',decisionMeasures,{optional:true}),reasons],'decision',v=>[v.name,v.metric,v.baseline,v.target,v.due,v.tracked,v.reason],'insights'),
   command('finance-outcome','Record a decision outcome',[choice('decision','Decision',select('decisions',x=>!x.outcome&&x.metric!==TAKE_HOME_ACTION_METRIC,x=>x.title)),choice('result','Outcome',choices('met','partly met','not met','inconclusive')),field('actual','Actual result'),reasons],'outcome',v=>[v.decision,v.result,v.actual,v.reason],'insights'),
   {id:'finance-credit',title:'Issue customer credit',section:'finances',fields:[person,choice('type','Kind of credit',choices('goodwill','sale')),choice('sale','Original receipt',async(ctx,v)=>(await snapshot(ctx)).state.sales.filter(x=>x.customerId===v.customer&&x.remainingSaleCredit>0).map(x=>({value:x.id,label:x.date+' · '+x.product+' · up to '+usd(x.remainingSaleCredit)})),{when:v=>v.type==='sale'}),money('amount','Credit amount'),reasons],async submit(ctx,v){
@@ -222,7 +222,7 @@ export const financeWorkflows=[
   command('finance-credit-adjust','Reduce customer credit',[choice('credit','Credit balance',select('customerCredits',x=>x.remaining>0,x=>(x.customer??'Customer')+' · '+usd(x.remaining))),money('amount','Amount to remove'),reasons],'creditadjust',v=>[v.credit,v.amount,v.reason]),
   command('finance-reward-value','Approve fixed loyalty reward',[money('amount','Reward amount'),reasons],'rewardvalue',v=>[v.amount,v.reason],'settings'),
   command('finance-reward-issue','Issue an earned reward',[choice('reward','Earned reward',select('loyaltyEntitlements',x=>x.status==='unissued',x=>x.customer+' · '+x.earnedDate))],'rewardissue',v=>[v.reward]),
-  command('finance-reward-audit','Review a loyalty exception',[choice('reward','Unresolved loyalty exception',select('loyaltyExceptions',x=>!x.acknowledged,x=>x.customer+' · '+x.date+' · Qualifying order corrected','entitlementId')),reasons],'loyaltyadjust',v=>[v.reward,v.reason]),
+  command('finance-reward-audit','Acknowledge loyalty exception',[choice('reward','Unresolved loyalty exception',select('loyaltyExceptions',x=>!x.acknowledged,x=>x.customer+' · '+x.date+' · Qualifying order corrected','entitlementId')),reasons],'loyaltyadjust',v=>[v.reward,v.reason]),
   {id:'finance-correction',title:'Review and correct an entry',section:'finances',fields:[reviewedEntry,choice('action','Correction type',choices('replace amount','void')),money('amount','New amount',{when:v=>v.action==='replace amount'}),reasons],async preview(ctx,v){
     const {event,rows,original}=await prepareCorrection(ctx,v);
     const before=replay(rows,ctx.today);

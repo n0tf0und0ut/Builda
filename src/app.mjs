@@ -48,6 +48,14 @@ const keepOwnerInput = Symbol('keepOwnerInput');
 const maxRestoreBytes = 16 * 1024 * 1024;
 const restoreError = 'Restore could not be completed. No unverified backup can be applied. Check the ledger before trying again.';
 
+const largeLedgerBackup = 'This ledger is too large for Telegram recovery. Use the full encrypted database backup and restore guide (docs/BACKUP-AND-RESTORE.md) instead; no ledger file was sent.';
+async function sendLedgerBackup(api, store, ownerId, chatId) {
+  const backup = JSON.stringify(await store.backup(ownerId));
+  if (new TextEncoder().encode(backup).length > maxRestoreBytes) return false;
+  await api.sendDocument(chatId, `builda-backup-${new Date().toISOString().slice(0,10)}.json`, backup);
+  return true;
+}
+
 async function showRestoreResult(api, chat, callback, text) {
   try { await api.editMessage(chat.id, callback.message.message_id, text, { inline_keyboard: [] }); }
   catch (error) {
@@ -180,8 +188,8 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
         store, orders, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
       });
       if (result.action === 'backup') {
-        const backup = await store.backup(ownerId);
-        await api.sendDocument(chat.id, `builda-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(backup));
+        if (!await sendLedgerBackup(api,store,ownerId,chat.id))
+          await renderDashboard(largeLedgerBackup,mainMenu,callback.message);
       } else {
         await renderDashboard(result.text, result.keyboard ?? mainMenu, callback.message);
       }
@@ -220,8 +228,8 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
       store, orders, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
     });
     if (result.action === 'backup') {
-      const backup = await store.backup(ownerId);
-      await api.sendDocument(chat.id, `builda-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(backup));
+      if (!await sendLedgerBackup(api,store,ownerId,chat.id))
+        await renderDashboard(largeLedgerBackup,mainMenu);
     } else {
       await renderDashboard(result.text, result.keyboard ?? mainMenu);
     }
@@ -252,7 +260,12 @@ export async function runBot({ api, store, orders, ownerId, signal }) {
   await api.call('deleteWebhook', { drop_pending_updates: false });
   await api.setCommands(ownerId);
   let offset = 0;
+  let nextRestoreSweep = 0;
   while (!signal?.aborted) {
+    if (Date.now() >= nextRestoreSweep && typeof store.purgeExpiredRestorePreviews === 'function') {
+      nextRestoreSweep = Date.now() + 60_000;
+      await store.purgeExpiredRestorePreviews(ownerId).catch(() => {});
+    }
     await orders.expire(ownerId).catch(() => []);
     await orders.deliverNotifications(api, ownerId).catch(() => {});
     let updates;

@@ -20,7 +20,7 @@ A notification is not a financial event. Enqueueing, retrying, or failing a noti
 
 ## Operational recovery
 
-The owner-only Telegram menu includes **Notifications**. Permanently failed messages are listed with order, recipient role, attempt count, and sanitized failure code. The owner can retry a failed notification using its inline retry button. This resets its retry counter and returns it to the pending queue; it does not repeat an order transition or financial event.
+The owner-only Telegram menu includes **Failed notifications**, with paging when needed. Permanently failed messages are listed with order, recipient role, attempt count, and sanitized failure code. The owner can retry a failed notification using its inline retry button. This resets its retry counter and returns it to the pending queue; it does not repeat an order transition or financial event.
 
 Both runtimes drain the outbox during normal operation. The polling runtime checks it on each poll cycle. The webhook runtime drains it after an update and from the scheduled expiry job. A process restart does not discard pending notifications.
 

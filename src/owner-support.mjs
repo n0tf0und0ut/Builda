@@ -4,6 +4,7 @@ import { executeCallback } from './commands.mjs';
 import { showOwnerDashboard } from './owner-dashboard.mjs';
 
 const allowed = new Set(['owner:open','owner:diagnostics','owner:notifications','owner:backup-help']);
+const notificationPage = /^owner:notifications:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 const row = (text,callback_data)=>[{text,callback_data}];
 const home = row('Home','owner:open');
 export const ownerNotificationKeyboard = {inline_keyboard:[
@@ -17,7 +18,8 @@ function configuredVersion() {
 }
 
 export async function handleOwnerSupport({ api,store,orders,ownerId,callback,mainMenu }) {
-  if (!allowed.has(callback?.data)) return false;
+  const page = notificationPage.exec(callback?.data ?? '');
+  if (!allowed.has(callback?.data) && !page) return false;
   const chat=callback?.message?.chat;
   if(chat?.type!=='private'||String(chat.id)!==String(ownerId)||String(callback?.from?.id)!==String(ownerId)) return false;
   // Stateless shortcuts from receipts are intentionally never allowed to adopt a dashboard.
@@ -26,9 +28,22 @@ export async function handleOwnerSupport({ api,store,orders,ownerId,callback,mai
   let text,keyboard;
   if(callback.data==='owner:open') {
     text=ownerHomeText;keyboard=mainMenu;
-  } else if(callback.data==='owner:notifications') {
+  } else if(callback.data==='owner:notifications' || page) {
     try {
-      ({text,keyboard}=await executeCallback('notifications',{store,orders,ownerId}));
+      if (typeof orders?.failedNotificationPage !== 'function') {
+        ({text,keyboard}=await executeCallback('notifications',{store,orders,ownerId}));
+      } else {
+        const {items,next}=await orders.failedNotificationPage(ownerId,{before:page?.[1]??null});
+        text=items.length ? 'FAILED NOTIFICATIONS\n'+items.map(item =>
+          `${item.recipient_role==='customer'?'Customer':'Owner'} delivery · ${item.attempts}/${item.max_attempts} attempts · ${String(item.created_at instanceof Date ? item.created_at.toISOString() : item.created_at??'').slice(0,10) || 'date unknown'}`
+        ).join('\n') : page ? 'No more failed notifications on this page.' : 'No permanently failed notifications.';
+        keyboard={inline_keyboard:[
+          ...items.map((item,index)=>row('Retry delivery '+(index+1),'notificationretry '+item.id)),
+          ...(next?[row('Older failed deliveries','owner:notifications:'+next)]:[]),
+          ...(page?[row('Newest failed deliveries','owner:notifications')]:[]),
+          home,
+        ]};
+      }
     }catch{
       text='Delivery status is unavailable. Open it again to retry.';
       keyboard={inline_keyboard:[row('Try again','owner:notifications'),home]};

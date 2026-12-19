@@ -63,7 +63,7 @@ export const operationsWorkflows=[
     fields:[field('name','Name','text',{validate:async(v,c)=>
       !(await snapshot(c)).customers.some(x=>nameKey(x.name)===nameKey(v))||'That customer name already exists. Select the existing record.'}),text('contact','Contact',true),text('note','Note',true)],
     submit:async(c,v)=>{await append(c,{kind:'customer',customerId:crypto.randomUUID(),name:v.name,contact:v.contact??'',note:v.note??''});return 'Customer saved.';}},
-  {id:'customer-summary',section:'customers',title:'Find a customer',readOnly:true,
+  {id:'customer-summary',section:'customers',title:'Find a customer',readOnly:true,lookup:true,
     fields:[choice('customer','Customer',customers,'new-customer')],
     preview:(c,v)=>customerSummary(c,v.customer),
     submit:(c,v)=>customerSummary(c,v.customer)},

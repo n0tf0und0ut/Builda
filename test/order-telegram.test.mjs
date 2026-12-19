@@ -9,7 +9,7 @@ function harness(catalog, callbackData) {
     answerCallback: async (...args) => answers.push(args),
     sendMessage: async (...args) => sent.push(args),
   };
-  const orders = { catalog: async () => catalog };
+  const orders = { catalog: async () => catalog, cart: async () => [] };
   const update = {
     update_id: 9001,
     callback_query: {
@@ -86,6 +86,7 @@ test('customer order history opens details instead of cancelling an order', asyn
 test('customer cancellation requires an explicit confirmation callback', async () => {
   const orderId = '22222222-2222-4222-8222-222222222222';
   const h = harness([], 'cocancelask:' + orderId);
+  h.orders.customerDetail = async () => ({order:{status:'pending'}});
   let cancelled = false;
   h.orders.cancelCustomer = async () => { cancelled = true; };
   await handleCustomerOrderUpdate(h.update, { api: h.api, orders: h.orders, ownerId: '1001' });
@@ -263,4 +264,56 @@ test('no-credit settlement confirms exactly the full amount in the named account
   await tap('of:'+order);
   await tap(h.sent.at(-1)[2].inline_keyboard.flat().find(b=>b.text==='No credit').callback_data);
   assert.match(h.sent.at(-1)[1],/Business account: Bank account[\s\S]*Method: delivery[\s\S]*Cash received: \$30\.00/);
+});
+
+test('cart hides checkout for a zero-cent line even when other lines have a positive total', async () => {
+  const h = harness([
+    {id:'a',unit:'unit',name:'Discounted',pricing:{unitPrices:{unit:'0.01'},quantityDiscounts:[{unit:'unit',minQuantity:2,percent:99}]}},
+    {id:'b',unit:'unit',name:'Regular',pricing:{unitPrices:{unit:'10.00'}}},
+  ], 'ccart');
+  h.orders.cart = async () => [{product_id:'a',unit:'unit',quantity:'2'},{product_id:'b',unit:'unit',quantity:'1'}];
+  await handleCustomerOrderUpdate(h.update,{api:h.api,orders:h.orders,ownerId:'1001'});
+  assert.match(h.sent[0][1],/Review unavailable items/);
+  assert(!h.sent[0][2].inline_keyboard.flat().some(x=>x.callback_data.startsWith('ccheckout:')));
+  assert(h.sent[0][2].inline_keyboard.flat().some(x=>x.callback_data==='cremove:a'));
+});
+
+test('cart stock cap hides increments at capacity and checkout when above capacity', async () => {
+  for(const quantity of ['1','2','3']){
+    const h = harness([{id:'a',unit:'unit',name:'Stocked',availableNanograms:'2000000000',pricing:{unitPrices:{unit:'10.00'}}}], 'ccart');
+    h.orders.cart = async () => [{product_id:'a',unit:'unit',quantity}];
+    await handleCustomerOrderUpdate(h.update,{api:h.api,orders:h.orders,ownerId:'1001'});
+    const buttons=h.sent[0][2].inline_keyboard.flat();
+    assert.equal(buttons.some(x=>x.callback_data.startsWith('cinc:')),quantity==='1');
+    assert.equal(buttons.some(x=>x.callback_data.startsWith('ccheckout:')),quantity!=='3');
+    assert(buttons.some(x=>x.callback_data==='cdec:a'));
+  }
+});
+
+test('product does not offer additions for a conflicting unit or a line already at capacity', async () => {
+  const h = harness([
+    {id:'a',unit:'g',name:'Stocked',availableNanograms:'28000000000',price:'1.00'},
+    {id:'a',unit:'oz',name:'Stocked',availableNanograms:'28000000000',price:'25.00'},
+  ], 'cview:a');
+  h.orders.cart=async()=>[{product_id:'a',unit:'g',quantity:'27'}];
+  await handleCustomerOrderUpdate(h.update,{api:h.api,orders:h.orders,ownerId:'1001'});
+  assert.deepEqual(h.sent.at(-1)[2].inline_keyboard.flat().filter(x=>x.callback_data.startsWith('cadd:')).map(x=>x.callback_data),['cadd:a:g']);
+  h.orders.cart=async()=>[{product_id:'a',unit:'g',quantity:'28'}];
+  await handleCustomerOrderUpdate(h.update,{api:h.api,orders:h.orders,ownerId:'1001'});
+  assert(!h.sent.at(-1)[2].inline_keyboard.flat().some(x=>x.callback_data.startsWith('cadd:')));
+  assert.match(h.sent.at(-1)[1],/No more can be added/);
+});
+
+test('past-deadline pending details and cancellation previews offer no consequential actions', async () => {
+  const id='11111111-1111-4111-8111-111111111111';
+  const detail=async()=>({order:{status:'pending',payment_status:'unpaid',expires_at:'2000-01-01T00:00:00Z',total_cents:1000},lines:[]});
+  for(const [data,owner] of [['o:'+id,true],['oask:'+id+':declined',true],['corder:'+id,false],['cocancelask:'+id,false]]){
+    const h=harness([],data);
+    h.orders.detail=detail; h.orders.customerDetail=detail;
+    const handle=owner?handleOwnerOrderUpdate:handleCustomerOrderUpdate;
+    const who=h.update.callback_query.from.id;
+    await handle(h.update,{api:h.api,orders:h.orders,ownerId:String(owner?who:1001)});
+    assert.match(h.sent[0][1],/expired|no longer/i);
+    assert(!h.sent[0][2].inline_keyboard.flat().some(x=>/^(oa:|oask:|ocf:|cocancelask:|cocancel:)/.test(x.callback_data)));
+  }
 });

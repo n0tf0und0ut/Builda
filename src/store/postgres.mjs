@@ -665,6 +665,14 @@ export class PostgresStore {
     return rowCount === 1;
   }
 
+  async purgeExpiredRestorePreviews(ownerId) {
+    const {rowCount} = await this.pool.query(`
+      UPDATE builda_restore_previews SET token=NULL,expires_at=NULL,archive=NULL
+      WHERE owner_id=$1 AND archive IS NOT NULL AND expires_at <= clock_timestamp()
+    `,[String(ownerId)]);
+    return rowCount;
+  }
+
   async confirmRestore(ownerId, token) {
     const owner = String(ownerId);
     return this.restoreTransaction(async client => {

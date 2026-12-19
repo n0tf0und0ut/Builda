@@ -100,6 +100,7 @@ export default {
         const { store, orders } = createWorkerServices(pool, configured.key, configured.expiryMinutes);
         await store.migrate();
         await orders.migrate();
+        await store.purgeExpiredRestorePreviews(configured.ownerId).catch(() => {});
         await notifyExpiredOrders(orders, configured.api, configured.ownerId);
       } finally {
         await pool.end();
