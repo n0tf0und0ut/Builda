@@ -46,7 +46,17 @@ const screens={
     [form('Description','product-description'),form('Category & attributes','product-classify')],
     [form('Publish or unpublish','product-publish'),form('Stock measurement','product-measure')],
     [section('Category settings','categories'),section('Prices & discounts','product-pricing')],
+    [section('Catalog layout','catalog-org')],
   ],'products'),
+  'catalog-org':screen('Catalog layout',[
+    [form('Add tier','cat-org-tier'),form('Add brand or collection','cat-org-collection')],
+    [form('Edit one field','cat-org-edit'),form('Move item','cat-org-move')],
+    [form('Hide or show item','cat-org-visibility'),section('Remove or restore groups','catalog-org-history')],
+    [['Preview customer catalog','co:preview:0']],
+  ],'product-edit'),
+  'catalog-org-history':screen('Catalog display groups',[
+    [form('Remove empty group','cat-org-delete'),form('Restore removed group','cat-org-restore')],
+  ],'catalog-org'),
   categories:screen('Category settings',[
     [form('Rename category','category-rename'),section('Category fields','category-fields')],
   ],'product-edit'),

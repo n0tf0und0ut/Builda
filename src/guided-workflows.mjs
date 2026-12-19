@@ -15,7 +15,7 @@ const home={text:'Home',callback_data:'menu'};
 const btn=(text,data)=>({text:String(text).slice(0,61),callback_data:data});
 const grouped=(rows,n)=>Array.from({length:Math.ceil(rows.length/n)},(_,i)=>rows.slice(i*n,i*n+n));
 const clean=x=>String(x??'').replace(/[\u0000-\u001F\u007F]/g,' ').trim();
-const chapters={setup:'Set up Builda',record:'Record activity',products:'Products',inventory:'Inventory',customers:'Customers',finances:'Finances',insights:'Business insights',settings:'Settings'};
+const chapters={'catalog-org':'Catalog layout',setup:'Set up Builda',record:'Record activity',products:'Products',inventory:'Inventory',customers:'Customers',finances:'Finances',insights:'Business insights',settings:'Settings'};
 const readOnly=new Set(['finance-summary','finance-insights','finance-replenish','finance-reward-review','finance-loyalty','finance-credit-history','product-quote','inventory-summary','customer-summary']);
 const isReadOnly=w=>Boolean(w.readOnly||readOnly.has(w.id));
 const ack=(api,id)=>{Promise.resolve().then(()=>api.answerCallback(id)).catch(()=>{});};
