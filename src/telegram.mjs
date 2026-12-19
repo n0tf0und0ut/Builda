@@ -76,6 +76,7 @@ export class TelegramApi {
     const ownerCommands = [
       ...customerCommands,
       { command: 'menu', description: 'Open Builda owner menu' },
+      { command: 'recover', description: 'Recreate the owner dashboard after clearing chat' },
       { command: 'orders', description: 'Customer order inbox' },
       { command: 'orderhistory', description: 'Prior customer orders' },
       { command: 'orderfulfill', description: 'Record settled order fulfillment' },
