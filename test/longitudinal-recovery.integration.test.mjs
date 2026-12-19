@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -30,7 +31,12 @@ async function fixture(t) {
   t.after(async()=>{
     try {
       for(const pool of pools)await pool.end();
-      for(const name of databases)await admin.query('DROP DATABASE '+name+' WITH (FORCE)');
+      // A pool has sent Terminate, but the server may still be closing its
+      // last backend. Retry normal cleanup without forcibly killing a client.
+      for(const name of databases)for(let attempt=0;;attempt++){
+        try{await admin.query('DROP DATABASE '+name);break;}
+        catch(error){if(error.code!=='55006'||attempt===5)throw error;await delay(25*(attempt+1));}
+      }
     } finally {
       await admin.end();
       await rm(directory,{recursive:true,force:true});
