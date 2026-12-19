@@ -89,9 +89,9 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         const [, productId, productPage, categoryPage] = data.split(':');
         await api.answerCallback(callback.id);
         await showProduct(api,chat.id,orders,ownerId,productId,Number(productPage||1),Number(categoryPage||1));
-      } else if(data==='ccart'){
+      } else if(data==='ccart'||/^ccart:[1-9]\d{0,5}$/.test(data)){
         await api.answerCallback(callback.id);
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(api,chat.id,orders,ownerId,customerId,Number(data.split(':')[1]??1));
       } else if(data==='ccheckout'){
         await api.answerCallback(callback.id);
         await showCart(api,chat.id,orders,ownerId,customerId);
@@ -207,7 +207,7 @@ async function showProduct(api,chatId,orders,ownerId,productId,productPage=1,cat
   const rows=items.map(x=>[{text:'Add 1 '+x.unit+' · $'+x.price,callback_data:'cadd:'+x.id+':'+x.unit}]);
   await api.sendMessage(chatId,text,kb([...rows,[{text:'Back to products',callback_data:'cshop:c:'+product.categoryId+':'+productPage+':'+categoryPage}],[{text:'View cart',callback_data:'ccart'}]]));
 }
-async function showCart(api,chatId,orders,ownerId,customerId){
+async function showCart(api,chatId,orders,ownerId,customerId,page=1){
   const cart=await orders.cart(ownerId,customerId);
   if(!cart.length){await api.sendMessage(chatId,'Your cart is empty.',kb([[{text:'Browse products',callback_data:'cshop'}],customerHome]));return;}
   const catalog=await orders.catalog(ownerId);
@@ -221,14 +221,20 @@ async function showCart(api,chatId,orders,ownerId,customerId){
   });
   const totalCents=lines.reduce((sum,line)=>sum+(line.quote?.totalCents??0),0);
   const hasUnavailable=lines.some(line=>!line.p||!line.quote);
-  const text='YOUR CART\n'+lines.map(({x,p,quote})=>{
+  const perPage=8, pages=Math.ceil(lines.length/perPage);
+  const current=Math.min(pages,Math.max(1,page));
+  const shown=lines.slice((current-1)*perPage,current*perPage);
+  const text='YOUR CART\n'+(pages>1?'Items · '+current+' of '+pages+'\n':'')+shown.map(({x,p,quote})=>{
     if(!p||!quote) return clean(p?.name??'Unavailable product')+' — '+x.quantity+' '+x.unit+' — price or availability changed';
     return clean(p.name)+' — '+x.quantity+' '+x.unit+' — '+dollars(quote.totalCents)+
       (quote.discountPercent>0?' ('+quote.discountPercent+'% quantity discount)':'');
   }).join('\n')+'\n\n'+(hasUnavailable?'Review unavailable items before submitting.':'Estimated total: '+dollars(totalCents))+'\nPrices and availability are revalidated at checkout.';
-  const rows=lines.flatMap(({x,p})=>[
-    [{text:'−',callback_data:'cdec:'+x.product_id},{text:'+',callback_data:'cinc:'+x.product_id+':'+x.unit},{text:'Remove '+clean(p?.name??'Unavailable item').slice(0,35),callback_data:'cremove:'+x.product_id}],
-  ]);
+  const rows=shown.map(({x,p})=>
+    [{text:'−',callback_data:'cdec:'+x.product_id},{text:'+',callback_data:'cinc:'+x.product_id+':'+x.unit},{text:'Remove '+clean(p?.name??'Unavailable item').slice(0,35),callback_data:'cremove:'+x.product_id}]);
+  const nav=[];
+  if(current>1)nav.push({text:'Previous items',callback_data:'ccart:'+(current-1)});
+  if(current<pages)nav.push({text:'Next items',callback_data:'ccart:'+(current+1)});
+  if(nav.length)rows.push(nav);
   if(!hasUnavailable && totalCents>0){
     const token=checkoutFingerprint(ownerId,customerId,lines.map(({x,quote})=>({
       productId:x.product_id,unit:x.unit,quantity:x.quantity,pricing:quote,
@@ -265,21 +271,36 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId,renderOw
       await api.answerCallback(callback.id);
       await ownerView.sendMessage(callback.message.chat.id,text,kb(rows));return true;
     }
-    if(data.startsWith('oask:')||(data.startsWith('oa:')&&/:(declined|cancelled)$/.test(data))){
+    if(data.startsWith('oask:')||data.startsWith('oconfirm:')||(data.startsWith('oa:')&&/:(declined|cancelled)$/.test(data))){
       const [,id,next]=data.split(':');
       const {order}=await orders.detail(ownerId,id);
-      const action=next==='declined'?'Decline':next==='cancelled'?'Cancel':null;
-      if(!action||!['pending','accepted','processing','ready'].includes(order.status)) throw new BuildaError('This order is no longer active.');
+      const action=next==='declined'&&order.status==='pending'?'Decline':
+        next==='cancelled'&&['accepted','processing','ready'].includes(order.status)?'Cancel':null;
       await api.answerCallback(callback.id);
-      await ownerView.sendMessage(callback.message.chat.id,action+' this order? Reserved stock will be released.',kb([
-        [{text:'Confirm '+action.toLowerCase(),callback_data:'oconfirm:'+id+':'+next}],
+      if(!action){
+        await ownerView.sendMessage(callback.message.chat.id,'This action is no longer available. Open the order to check its status.',
+          kb([[{text:'Open order',callback_data:'o:'+id}],ownerHome]));return true;
+      }
+      await ownerView.sendMessage(callback.message.chat.id,action+' this order?\n'+clean(order.customer_name)+' · '+
+        statusLabel(order.status)+' · '+dollars(order.total_cents)+'\nReserved stock will be released.',kb([
+        [{text:'Confirm '+action.toLowerCase(),callback_data:'ocf:'+id+':'+next+':'+order.status}],
         [{text:'Keep order',callback_data:'o:'+id}],ownerHome,
       ]));return true;
     }
-    if(data.startsWith('oa:')||data.startsWith('oconfirm:')){
-      const [,id,next]=data.split(':');
-      const result=await orders.transition(ownerId,id,next,String(update.update_id));
-      await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+next);
+    const confirmation=/^ocf:([0-9a-f-]{36}):(declined|cancelled):(pending|accepted|processing|ready)$/i.exec(data);
+    if(confirmation||data.startsWith('oa:')){
+      const [,id,next,expectedStatus]=confirmation??data.split(':');
+      let result;
+      try{
+        result=await orders.transition(ownerId,id,next,String(update.update_id),{expectedStatus});
+      }catch(error){
+        if(!confirmation||!(error instanceof BuildaError))throw error;
+        await api.answerCallback(callback.id);
+        await ownerView.sendMessage(callback.message.chat.id,error.message,
+          kb([[{text:'Open order',callback_data:'o:'+id}],ownerHome]));
+        return true;
+      }
+      await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+statusLabel(next));
       await showOwnerOrders(ownerView,callback.message.chat.id,orders,ownerId);return true;
     }
     if(data.startsWith('of:')||data.startsWith('os:')){

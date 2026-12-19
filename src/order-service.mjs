@@ -353,7 +353,7 @@ export class OrderService {
     const lines=await this.pool.query('SELECT * FROM builda_order_lines WHERE order_id=$1 ORDER BY line_no',[id]);
     return {order:o.rows[0],lines:lines.rows};
   }
-  async transition(ownerId,id,next,updateKey) {
+  async transition(ownerId,id,next,updateKey,{expectedStatus}={}) {
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN');
@@ -363,6 +363,7 @@ export class OrderService {
       const r=await client.query('SELECT status,customer_id FROM builda_orders WHERE owner_id=$1 AND id=$2 FOR UPDATE',[String(ownerId),id]);
       if(!r.rowCount) throw new BuildaError('Order not found.');
       const old=r.rows[0].status;
+      if(expectedStatus!==undefined&&old!==expectedStatus)throw new BuildaError('The order changed after your review. Nothing was canceled or declined.');
       if(!TRANSITIONS[old]?.has(next)) throw new BuildaError('That order status transition is not allowed.');
       if(next==='declined'||next==='cancelled'){
         await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[id]);
