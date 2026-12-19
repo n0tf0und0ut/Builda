@@ -1,4 +1,6 @@
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
+import { handleAccountingUpdate } from './accounting-telegram.mjs';
+import { handleMonthUpdate } from './month-telegram.mjs';
 import { recoverOwnerDashboard, showOwnerDashboard } from './owner-dashboard.mjs';
 import { dayAt } from '../builda-engine.mjs';
 import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from './order-telegram.mjs';
@@ -64,6 +66,10 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
   if (await handleOwnerOrderUpdate(update, { api, orders, ownerId,
     renderOwner: typeof store.ownerDashboard === 'function' ? renderOrder : null,
   })) return;
+
+  const renderWorkflow = (text, keyboard) => renderDashboard(text, keyboard, callback?.message);
+  if (await handleMonthUpdate(update, {api, store, ownerId, render:renderWorkflow})) return;
+  if (await handleAccountingUpdate(update, {api, store, ownerId, render:renderWorkflow})) return;
 
   if (callback) {
     // Catalog navigation is read-only; clear Telegram's spinner before replaying the ledger.

@@ -1,3 +1,5 @@
+import { OWNER_FORM_SCHEMA } from '../owner-form-store.mjs';
+import { migrateAccountingDrafts } from '../accounting-drafts.mjs';
 const INITIAL_SCHEMA = `
 CREATE TABLE IF NOT EXISTS builda_ledger_heads (
   owner_id TEXT PRIMARY KEY,
@@ -34,6 +36,7 @@ CREATE TABLE IF NOT EXISTS builda_restore_previews (
   archive TEXT
 );
 `;
+import { checkPeriodWrite, periodEnd, periodStatus } from '../period-close.mjs';
 import { readSettlement } from '../settlement-draft.mjs';
 const OWNER_DASHBOARD_SCHEMA = `
 CREATE TABLE IF NOT EXISTS builda_owner_dashboard (
@@ -149,6 +152,8 @@ export class PostgresStore {
       await client.query(INITIAL_SCHEMA);
       await client.query(RESTORE_PREVIEW_SCHEMA);
       await client.query(OWNER_DASHBOARD_SCHEMA);
+      await client.query(OWNER_FORM_SCHEMA);
+      await migrateAccountingDrafts(client);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -228,7 +233,7 @@ export class PostgresStore {
     })));
   }
 
-  async state(ownerId, today = dayAt(Date.now())) {
+  async state(ownerId, today = dayAt(Date.now()), {asOf=today}={}) {
     // A single PostgreSQL statement sees one MVCC snapshot. Separate pool
     // reads can pair a committed head with pre-commit events or vice versa.
     const { rows: snapshot } = await this.pool.query(
@@ -245,11 +250,54 @@ export class PostgresStore {
         eventRows.some((row, index) => Number(row.seq) !== index + 1))
       throw new Error('Ledger revision does not match its event history.');
     const rows = await this.decodeRows(eventRows);
-    const state = replay(rows, today);
+    const state = replay(rows, today, {asOf});
     return { version: revision, state, rows };
   }
 
-  async append(ownerId, event, { requestKey = crypto.randomUUID(), id = crypto.randomUUID(), created = Date.now() } = {}) {
+  async monthStatus(ownerId, month) {
+    const today=dayAt(Date.now());
+    const snapshot=await this.state(ownerId,today);
+    return periodStatus(snapshot.rows,month,today);
+  }
+
+  async reconcileMonthAccount(ownerId, month, accountName, statementCents, expectedRevision, statementRef) {
+    const today=dayAt(Date.now()), date=periodEnd(month,today);
+    if(!Number.isSafeInteger(statementCents) || Math.abs(statementCents)>99_999_999_999 ||
+       typeof statementRef!=='string' || !statementRef.trim() || statementRef.length>120)
+      throw new BuildaError('Enter a valid statement balance and a short statement reference.');
+    return this.append(ownerId,{kind:'reconcile',date,account:accountName,
+      amount:(statementCents/100).toFixed(2),note:'Month-end statement checked',
+      statementRef:statementRef.trim(),managedPeriod:true},{expectedRevision});
+  }
+
+  async closeMonth(ownerId, month, expectedRevision) {
+    return this.append(ownerId,{kind:'monthClose',date:dayAt(Date.now()),period:month,
+      managedPeriod:true,note:'Owner confirmed completed month'},{expectedRevision});
+  }
+
+  async reopenMonth(ownerId, month, reason, expectedRevision) {
+    if(typeof reason!=='string'||!reason.trim()||reason.length>100)
+      throw new BuildaError('Enter a short reason for reopening.');
+    return this.append(ownerId,{kind:'monthReopen',date:dayAt(Date.now()),period:month,
+      managedPeriod:true,note:reason.trim()},{expectedRevision});
+  }
+
+  async protectedOrderSaleIds(ownerId, candidates, client=this.pool) {
+    const ids=[...new Set(candidates.filter(id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))];
+    if(!ids.length)return new Set();
+    const table=await client.query("SELECT to_regclass('builda_orders') IS NOT NULL AS available");
+    if(!table.rows[0]?.available)return new Set();
+    const {rows}=await client.query(`
+      SELECT DISTINCT line.sale_id::text
+      FROM builda_orders AS orders
+      CROSS JOIN LATERAL unnest(orders.sale_event_ids) AS line(sale_id)
+      WHERE orders.owner_id=$1 AND (orders.status='completed' OR orders.payment_status='paid')
+        AND orders.sale_event_ids && $2::uuid[] AND line.sale_id=ANY($2::uuid[])
+    `,[String(ownerId),ids]);
+    return new Set(rows.map(row=>row.sale_id));
+  }
+
+  async append(ownerId, event, { requestKey = crypto.randomUUID(), id = crypto.randomUUID(), created = Date.now(), expectedRevision } = {}) {
     const owner = String(ownerId);
     const client = await this.pool.connect();
     try {
@@ -275,6 +323,29 @@ export class PostgresStore {
       if (current.length !== Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const validatedEvent = validateNewEvent(event, id);
       const today = dayAt(Date.now());
+      const isPeriodAction = validatedEvent.managedPeriod===true;
+      if (expectedRevision!==undefined || isPeriodAction) {
+        if (!Number.isSafeInteger(expectedRevision) || expectedRevision!==seq-1)
+          throw Object.assign(new BuildaError('The ledger changed. Review the latest records before confirming.'),{code:'STALE_LEDGER_REVISION'});
+      }
+      checkPeriodWrite(current,validatedEvent);
+      const edits=correctionEdits(validatedEvent);
+      if(edits && (await this.protectedOrderSaleIds(owner,edits.map(edit=>edit.target),client)).size)
+        throw new BuildaError('This sale settles a completed order. Generic corrections cannot reverse it.');
+
+      if(isPeriodAction && validatedEvent.kind==='reconcile') {
+        const status=periodStatus(current,validatedEvent.date.slice(0,7),today);
+        const account=status.accounts.find(a=>a.name===validatedEvent.account);
+        const amount=String(validatedEvent.amount);
+        const statement=amount.startsWith('-')?-cents(amount.slice(1)):cents(amount);
+        if(!account || account.ledgerCents!==statement)
+          throw new BuildaError('Statement balance differs. Record a documented correction before reconciling.');
+      }
+      if(isPeriodAction && validatedEvent.kind==='monthClose') {
+        const status=periodStatus(current,validatedEvent.period,today);
+        if(!status.accounts.length || status.accounts.some(a=>!a.reconciled))
+          throw new BuildaError('Reconcile each cash account at month-end before closing.');
+      }
       if (validatedEvent.kind === 'rewardValueApproved') {
         if (validatedEvent.date !== today) throw new BuildaError('Fixed reward-value approval must be recorded on the current business date.');
         const currentState = replay(current, today);
@@ -367,6 +438,7 @@ export class PostgresStore {
       const current=await this.events(owner,client);
       if(current.length!==Number(head.rows[0].revision)) throw new Error('Ledger revision does not match its event history.');
       const today=dayAt(Date.now());
+      checkPeriodWrite(current,{kind:'sale',date:today});
       const state=replay(current,today);
       // Telegram identity is immutable. Never merge two Telegram users merely
       // because their display names match an existing customer record.

@@ -53,6 +53,7 @@ const inventoryQuantityLabel = (p) => (p.inventoryUnit??'g')==='unit' ? gramsStr
 
 
 const menu = [
+  [{ text: 'Record activity', callback_data: 'acct' }, { text: 'Monthly close', callback_data: 'monthly' }],
   [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Cash scenarios', callback_data: 'simulate' }],
   [{ text: 'Products & categories', callback_data: 'catalog' }],
   [{ text: 'Inventory', callback_data: 'stock' }],
