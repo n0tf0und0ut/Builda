@@ -80,7 +80,7 @@ test('owner commands and navigation after a runtime restart reuse one dashboard'
   let sent=0;
   const api={
     async sendMessage(){sent++;return {message_id:68};},
-    async editMessage(_chat,messageId){edits.push(messageId);},
+    async editMessage(_chat,messageId,text,keyboard){edits.push({messageId,text,keyboard});},
     async answerCallback(){},
   };
   const run=(input)=>handleUpdate(input,{api,store:db.connect(),orders:{},ownerId:String(id)});
@@ -89,7 +89,8 @@ test('owner commands and navigation after a runtime restart reuse one dashboard'
   await run(callbackFrom(68));
   await run(callbackFrom(24));
   assert.equal(sent,1);
-  assert.deepEqual(edits,[68,68,68]);
+  assert.deepEqual(edits.map(e=>e.messageId),[68,68,68,24]);
+  assert.deepEqual(edits.at(-1).keyboard.inline_keyboard.flat().map(b=>b.callback_data),['owner:open']);
   assert.equal(db.row.messageId,68);
 });
 

@@ -32,6 +32,7 @@ function renderPeriod(render,status,page=0) {
 function renderDraft(render,d) {
   const b=(label,tag,digit)=>button(label,'mo:'+tag+':'+d.token+(digit===undefined?'':':'+digit));
   const s=d.data, rows=[];
+  if(s.posting) return show(render,'Confirmation pending · '+s.month+'\nRetry to verify whether this action was recorded. Retrying cannot post it twice.',[[b('Verify confirmation','y')]]);
   let text;
   if(s.kind==='verify') {
     const cents=Number(s.digits||0)*(s.negative?-1:1);
@@ -39,18 +40,28 @@ function renderDraft(render,d) {
     for(let n=1;n<10;n+=3)rows.push([n,n+1,n+2].map(i=>b(String(i),'d',i)));
     rows.push([b('+/−','s'),b('0','d',0),b('Delete digit','b')]);
     if(s.digits!==''&&cents===s.expected){
-      text+='\n'+(s.statementRef?'Statement reference: '+s.statementRef:'Reply to this dashboard with a short reference for the statement.');
+      text+='\n'+(s.statementRef?'Statement reference: '+s.statementRef:s.textUntil>Date.now()?'Send your statement reference now.':'Tap Type reference to enter a short statement reference.');
+      if(!s.statementRef&&!(s.textUntil>Date.now()))rows.push([b('Type reference','t')]);
       if(s.statementRef)rows.push([b('Verify matching balance','y')]);
     }
   }else if(s.kind==='close') {
     text='CLOSE MONTH · '+s.month+'\nAll '+s.count+' account statements match. Closing prevents financial changes to this period until it is reopened with a reason.';
     rows.push([b('Confirm monthly close','y')]);
   }else {
-    text='REOPEN MONTH · '+s.month+'\n'+(s.reason?'Reason: '+s.reason:'Reply to this dashboard with the reason you need to reopen the month.');
+    text='REOPEN MONTH · '+s.month+'\n'+(s.reason?'Reason: '+s.reason:s.textUntil>Date.now()?'Send your reason now.':'Tap Type reason to explain why the month needs reopening.');
     if(s.reason)rows.push([b('Confirm reopen','y')]);
+    else if(!(s.textUntil>Date.now()))rows.push([b('Type reason','t')]);
   }
   rows.push([b('Cancel','x')]);
   return show(render,text,rows);
+}
+
+export async function dismissMonthText(store,ownerId){
+  if(!store.pool)return;
+  const record=await readOwnerForm(store,ownerId,workflow);
+  if(!record?.data.textUntil)return;
+  const data={...record.data};delete data.textUntil;delete data.textAfter;
+  await changeOwnerForm(store,ownerId,workflow,record.token,data);
 }
 
 export async function handleMonthUpdate(update,{api,store,ownerId,render,today=dayAt(Date.now())}) {
@@ -58,21 +69,25 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
   const chat=callback?.message?.chat??m?.chat, actor=callback?.from??m?.from;
   if (chat?.type!=='private'||String(chat.id)!==String(ownerId)||String(actor?.id)!==String(ownerId)) return false;
   const isEntry=raw==='monthly', draft=raw.startsWith('mo:')?draftAction.exec(raw):null, period=monthAction.exec(raw);
-  const reply=typeof m?.text==='string'&&!m.text.trim().startsWith('/')&&m.reply_to_message?.message_id;
-  if(!isEntry&&!draft&&!period&&!reply)return false;
-  if(reply){
-    const dashboard=await store.ownerDashboard?.(ownerId);
-    if(dashboard?.messageId!==m.reply_to_message.message_id)return false;
+  const ordinary=typeof m?.text==='string'&&!m.text.trim().startsWith('/');
+  const reply=ordinary&&m.reply_to_message?.message_id;
+  if(!isEntry&&!draft&&!period&&!(ordinary&&(reply||store.pool)))return false;
+  if(ordinary){
     const data=await readOwnerForm(store,ownerId,workflow);
     const form=data?.data;
     const field=form?.kind==='reopen'?'reason':form?.kind==='verify'&&form.digits!==''&&Number(form.digits)*(form.negative?-1:1)===form.expected?'statementRef':null;
-    if(!field)return false;
-    const header=field==='reason'?'REOPEN MONTH · ':'VERIFY STATEMENT · ';
-    if(!String(m.reply_to_message.text??'').startsWith(header+form.month+'\n'))return false;
+    if(!field||form.posting)return false;
+    if(reply){
+      const dashboard=await store.ownerDashboard?.(ownerId);
+      if(dashboard?.messageId!==m.reply_to_message.message_id)return false;
+      const header=field==='reason'?'REOPEN MONTH · ':'VERIFY STATEMENT · ';
+      if(!String(m.reply_to_message.text??'').startsWith(header+form.month+'\n'))return false;
+    }else if(!(form.textUntil>Date.now()&&Number.isSafeInteger(update.update_id)&&update.update_id>form.textAfter))return false;
     const value=m.text.trim();
     const max=field==='reason'?100:120;
     if(!value||value.length>max){await show(render,'Enter 1 to '+max+' characters.',[[button('Resume monthly close','monthly')]]);return true;}
-    const next=await changeOwnerForm(store,ownerId,workflow,data.token,{...form,[field]:value});
+    const saved={...form,[field]:value};delete saved.textUntil;delete saved.textAfter;
+    const next=await changeOwnerForm(store,ownerId,workflow,data.token,saved);
     if(next)await renderDraft(render,next);
     return true;
   }
@@ -105,23 +120,42 @@ export async function handleMonthUpdate(update,{api,store,ownerId,render,today=d
     const current=await readOwnerForm(store,ownerId,workflow);
     if(current?.token!==token)throw new BuildaError('This button is out of date. Open Monthly close to resume.');
     const v=current.data;
-    if(action==='x') {
+    if(v.posting&&action!=='y')return true;
+    if(action==='t'){
+      const verified=v.kind==='verify'&&v.digits!==''&&Number(v.digits)*(v.negative?-1:1)===v.expected;
+      if(v.kind!=='reopen'&&!verified)throw new BuildaError('Enter the matching statement balance first.');
+      const next=await changeOwnerForm(store,ownerId,workflow,token,{...v,textUntil:Date.now()+120000,textAfter:update.update_id});
+      if(next)await renderDraft(render,next);
+    }else if(action==='x') {
       if(await changeOwnerForm(store,ownerId,workflow,token,null))await renderPeriod(render,await store.monthStatus(ownerId,v.month));
     }else if(action==='y') {
       const amount=Number(v.digits||0)*(v.negative?-1:1);
       if((v.kind==='verify'&&(v.digits===''||amount!==v.expected||!v.statementRef))||(v.kind==='reopen'&&!v.reason))
         throw new BuildaError('Finish reviewing this step before confirming.');
-      if(!await changeOwnerForm(store,ownerId,workflow,token,null))return true;
-      if(v.kind==='verify')await store.reconcileMonthAccount(ownerId,v.month,v.account,amount,v.revision,v.statementRef);
-      if(v.kind==='close')await store.closeMonth(ownerId,v.month,v.revision);
-      if(v.kind==='reopen')await store.reopenMonth(ownerId,v.month,v.reason,v.revision);
+      const posting=v.posting?current:await changeOwnerForm(store,ownerId,workflow,token,{...v,posting:'month-telegram:'+token});
+      if(!posting)return true;
+      const requestKey=posting.data.posting;
+      try{
+        if(v.kind==='verify')await store.reconcileMonthAccount(ownerId,v.month,v.account,amount,v.revision,v.statementRef,requestKey);
+        if(v.kind==='close')await store.closeMonth(ownerId,v.month,v.revision,requestKey);
+        if(v.kind==='reopen')await store.reopenMonth(ownerId,v.month,v.reason,v.revision,requestKey);
+      }catch(error){
+        if(error instanceof BuildaError){
+          const data={...v};delete data.posting;
+          const saved=await changeOwnerForm(store,ownerId,workflow,posting.token,data);
+          await show(render,error.message,saved?[[button('Resume reviewed step','monthly')],[button('Discard outdated review','mo:x:'+saved.token)]]:[[button('Monthly close','monthly')]]);
+          return true;
+        }
+        throw error;
+      }
+      await changeOwnerForm(store,ownerId,workflow,posting.token,null);
       await renderPeriod(render,await store.monthStatus(ownerId,v.month));
     }else if(v.kind==='verify'){
       if(action==='d'&&/^[0-9]$/.test(digit??'')&&v.digits.length<11)v.digits=(v.digits+digit).replace(/^0+(?=.)/,'');
       else if(action==='s')v.negative=!v.negative;
       else if(action==='b')v.digits=v.digits.slice(0,-1);
       else throw new BuildaError('Use the statement keypad to enter an amount.');
-      delete v.statementRef;
+      delete v.statementRef;delete v.textUntil;delete v.textAfter;
       const next=await changeOwnerForm(store,ownerId,workflow,token,v);
       if(next)await renderDraft(render,next);
     }

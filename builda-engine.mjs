@@ -1,5 +1,6 @@
+import { debtCoverageHorizon, liquidityReview } from './builda-liquidity.mjs';
 import { parseCategoryFields, validateProductAttributes, validatePricing, quantityInNanograms, quotePrice } from './builda-catalog.mjs';
-import { progressHistory, forecast } from './builda-progression.mjs';
+import { progressHistory, forecast, monthlyOwnerCashCapacity } from './builda-progression.mjs';
 import { beginEntry } from './builda-journal.mjs';
 import { strategyState, capitalPlan } from './builda-strategy.mjs';
 // Builda: deterministic, replayable USD/weight ledger. No external financial actions.
@@ -93,6 +94,7 @@ const monthRow = (months, date) => {
       cogs: 0,
       expenses: 0,
       businessCashFlow: 0,
+      assetDisposalProceeds: 0,
       debtRepaid: 0,
       minutes: 0,
     });
@@ -111,12 +113,13 @@ const sum = (rows, fn) => rows.reduce((a, r) => add(a, fn(r)), 0);
 const fraction = (c, q, total) => rounded(BigInt(c) * BigInt(q), BigInt(total));
 export const kinds = [
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','supplierTerms',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','productPresentation','categoryFieldRemove','categoryFieldRename','supplierTerms',
   'account',
   'inflow',
   'expense',
   'transfer',
   'debt',
+  'debtPaymentReview',
   'repay',
   'product',
   'customer',
@@ -153,11 +156,14 @@ export const kinds = [
   'refund',
   'returnStock',
   'customerFeedback',
+  'customerProfile',
+  'customerAlias',
   'resolveFeedback',
   'strategyDecision',
   'strategyOutcome',
 ];
 const nonfinancial = new Set([
+  'debtPaymentReview',
   'order',
   'demand',
   'decision',
@@ -166,6 +172,8 @@ const nonfinancial = new Set([
   'strategyDecision',
   'strategyOutcome',
   'customerFeedback',
+  'customerProfile',
+  'customerAlias',
   'resolveFeedback',
   'loyaltyAdjustment',
   'monthClose',
@@ -174,7 +182,7 @@ const nonfinancial = new Set([
   'reconcile',
   'product',
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','supplierTerms',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','productPresentation','categoryFieldRemove','categoryFieldRename','supplierTerms',
 ]);
 export const financialMonth = (e) =>
   e && validDate(e.date) && (!nonfinancial.has(e.kind) ||
@@ -193,6 +201,7 @@ export function newBooks() {
     customers = new Map(),
     customerIndex = new Map(),
     customerIds = new Map(),
+    customerAliases = new Map(),
     credits = new Map(),
     creditApplications = new Map(),
     creditAdjustments = new Map(),
@@ -230,6 +239,7 @@ export function newBooks() {
     customers,
     customerIndex,
     customerIds,
+    customerAliases,
     credits,
     creditApplications,
     creditAdjustments,
@@ -329,6 +339,40 @@ export function applyRow(books, { event: e, id, seq }, today) {
     books.customerIds.set(stableId, n);
     return value;
   };
+  // Customer group metadata must not start a financial month or alter its verification.
+  if (e.kind === 'customerAlias') {
+    const aliasId = record(e, 'aliasId'), primaryId = record(e, 'primaryId');
+    name(e.reason);
+    const aliases = books.customerAliases;
+    check(aliasId && primaryId && aliasId !== primaryId && books.customerIds.has(aliasId) && books.customerIds.has(primaryId),
+      'Choose two distinct existing customer profiles.');
+    if (e.operation === 'remove') {
+      check(aliases.get(aliasId)?.primaryId === primaryId &&
+        aliases.get(aliasId)?.linkId === e.linkId, 'This profile grouping changed. Select it again.');
+      aliases.delete(aliasId);
+      return;
+    }
+    check(e.operation === 'add', 'Choose whether to group or separate profiles.');
+    check(!aliases.has(aliasId) && !aliases.has(primaryId) &&
+      ![...aliases.values()].some(link => link.primaryId === aliasId),
+      'Group only a standalone profile under a main profile. Separate it from its current group first.');
+    aliases.set(aliasId, { aliasId, primaryId, linkId: id });
+    return;
+  }
+  if (e.kind === 'debtPaymentReview') {
+    const debt=entity(debts,e.name,'Debt');
+    check(debt.balance>0,'Choose an outstanding debt.');
+    check(validDate(e.through)&&e.through>=debtCoverageHorizon(e.date),'Verify payments covering at least the next 30 days.');
+    const amount=money(e.amount,true);
+    const nextDue=e.nextDue??null;
+    check(nextDue===null||(validDate(nextDue)&&(amount===0?nextDue>e.through:nextDue<=e.through)),
+      'The next due date must agree with the amount due inside the reviewed dates.');
+    // Stale forms and historical corrections cannot silently attach a review to a different balance.
+    if (money(e.reviewedPrincipal,true)===debt.balance)
+      debt.paymentReview={id,amount,through:e.through,source:name(e.note),...(nextDue?{nextDue}:{})};
+    else debt.paymentReview=null;
+    return;
+  }
   const m = monthRow(months, e.date);
   const period = m.month;
   const monthEnd = () => new Date(Date.parse(e.date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 7) !== period;
@@ -408,6 +452,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
       check(c <= d.balance, 'Repayment exceeds debt.');
       cash(account(e.account, d.domain), -c);
       d.balance -= c;
+      d.paymentReview = null;
       if (d.domain === 'business') m.debtRepaid = add(m.debtRepaid, c);
       break;
     }
@@ -421,6 +466,14 @@ export function applyRow(books, { event: e, id, seq }, today) {
         contact: optional(e, 'contact') || '', note: optional(e, 'note') || '' });
       if (!books.customerIndex.has(key)) books.customerIndex.set(key, n);
       books.customerIds.set(stableId, n);
+      break;
+    }
+    case 'customerProfile': {
+      const existing=books.customerIds.get(e.customerId);
+      check(existing&&customers.has(existing),'Choose an existing customer.');
+      const profile=customers.get(existing);
+      if(Object.hasOwn(e,'contact'))profile.contact=optional(e,'contact');
+      if(Object.hasOwn(e,'note'))profile.note=optional(e,'note');
       break;
     }
     case 'categoryCreate': {
@@ -476,6 +529,8 @@ export function applyRow(books, { event: e, id, seq }, today) {
         categoryId: category?.id ?? null,
         attributes: category ? validateProductAttributes(category.fields, e.attributes) : {},
         active: true,
+        ...(e.description!==undefined ? {description:record(e,'description')} : {}),
+        ...(e.published!==undefined ? {published:e.published===true} : {}),
         inventoryUnit: e.inventoryUnit === 'unit' ? 'unit' : 'g',
         pricing: { unitPrices: {}, quantityDiscounts: [] },
         weight: 0,
@@ -497,6 +552,28 @@ export function applyRow(books, { event: e, id, seq }, today) {
         'A product with this normalized name already exists.');
       p.categoryId = category.id;
       p.attributes = validateProductAttributes(category.fields, e.attributes);
+      break;
+    }
+    case 'productPresentation': {
+      const p = entity(products,e.product,'Product');
+      if(e.description!==undefined) p.description=record(e,'description');
+      if(e.published!==undefined) {check(typeof e.published==='boolean','Choose publish or unpublish.');p.published=e.published;}
+      break;
+    }
+    case 'categoryFieldRemove':
+    case 'categoryFieldRename': {
+      const category=entity(books.categories,e.categoryId,'Category');
+      const selected=category.fields.find(f=>f.name===e.field);
+      check(selected,'Category field is no longer available.');
+      const rename=e.kind==='categoryFieldRename';
+      const fields=parseCategoryFields(category.fields.flatMap(f=>f!==selected?[f]:rename?[{...f,name:e.name}]:[]));
+      for(const p of products.values())if(p.categoryId===category.id){
+        const attributes={...p.attributes};
+        const old=attributes[selected.name];delete attributes[selected.name];
+        if(rename&&old!==undefined) attributes[fields[category.fields.indexOf(selected)].name]=old;
+        p.attributes=validateProductAttributes(fields,attributes);
+      }
+      category.fields=fields;
       break;
     }
     case 'productArchive':
@@ -958,6 +1035,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
       check(debt.domain === a.domain, 'Choose an account in the debt domain.');
       debt.original = add(debt.original, c);
       debt.balance = add(debt.balance, c);
+      debt.paymentReview = null;
       cash(a, c);
       break;
     }
@@ -989,6 +1067,9 @@ export function applyRow(books, { event: e, id, seq }, today) {
       asset.disposed = true;
       if (a.domain === 'business') {
         m.businessCashFlow = add(m.businessCashFlow, c);
+        // Disclose proceeds separately so the recurring-income screen cannot treat them as operating receipts.
+        if (m.assetDisposalProceeds !== undefined)
+          m.assetDisposalProceeds = add(m.assetDisposalProceeds, c);
         m.assetGain = add(m.assetGain ?? 0, gain);
       }
       break;
@@ -1212,6 +1293,10 @@ export function replay(rows, today, {asOf=today} = {}) {
       for (const { target, replacement } of edits) {
         check(originals.has(target), 'Correction target does not exist.');
         const targetEvent = originals.get(target).event;
+        check(targetEvent.kind !== 'customerAlias' && replacement?.kind !== 'customerAlias',
+          'Change a profile grouping through its dedicated workflow, not a ledger correction.');
+        check(targetEvent.kind!=='debtPaymentReview'&&replacement?.kind!=='debtPaymentReview',
+          'Record a new debt-payment review rather than changing the previous review.');
         check(!['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(targetEvent.kind),
           'Credit and loyalty liability events require an explicit, reasoned adjustment; they cannot be voided or replaced directly.');
         check(!replacement || !['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(replacement.kind),
@@ -1404,6 +1489,11 @@ export function reportBooks(
       add(add(businessCash, inventory), businessReceivables),
       add(businessAssets, -add(add(add(businessDebt, businessPayables), books.customerCreditLiability ?? 0), books.loyaltyRewardPayable ?? 0)),
     );
+  const liquidity=liquidityReview({today,settings,businessCash,businessDebt,businessPayables,
+    businessAccountKnown:totals?!!totals.businessAccounts:a.some(x=>x.domain==='business'),debts:d,
+    customerCreditLiability:books.customerCreditLiability??0,loyaltyRewardPayable:books.loyaltyRewardPayable??0,
+    unpricedLoyalty:books.rewardValue==null&&[...books.loyaltyEntitlements.values()].some(x=>x.status==='unissued'),
+  });
   const monthly = [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).map(monthSummary);
   const lastSix = Array.from({ length: 6 }, (_, i) => {
     const date = new Date(today + 'T00:00:00Z');
@@ -1430,33 +1520,17 @@ export function reportBooks(
     settings &&
     firstDate &&
     lastSix.every((k) => verifiedMonths.includes(k) && monthly.some((m) => m.month === k));
-  const sustainable = qualifying
-    ? Math.max(
-        0,
-        Math.min(
-          ...lastSix.map((k) => {
-            const m = monthly.find((x) => x.month === k);
-            return (
-              Math.min(m.netProfit - Math.max(0, m.assetGain ?? 0), m.businessCashFlow) -
-              m.debtRepaid -
-              settings.monthlyTax -
-              settings.monthlyWorkingCapital
-            );
-          }),
-          businessCash - settings.businessReserve - businessPayables,
-        ),
-      )
-    : null;
-  const deployable = settings
-    ? Math.max(
-        0,
-        businessCash -
-          settings.businessReserve -
-          settings.monthlyTax -
-          businessPayables -
-          settings.monthlyWorkingCapital,
-      )
-    : null;
+  const verifiedCapacity=qualifying
+    ? lastSix.map(k=>monthlyOwnerCashCapacity(monthly.find(m=>m.month===k),settings))
+    : [];
+  const sustainable=liquidity.available!==null&&verifiedCapacity.length===6&&verifiedCapacity.every(n=>n!==null)
+    ?Math.max(0,Math.min(liquidity.available,...verifiedCapacity)):null;
+  // Only the reward-pricing review may evaluate a proposed price against
+  // otherwise verified capacity; an unpriced promise still locks all live draws.
+  const sustainableBeforeUnpricedLoyalty=sustainable===null&&liquidity.readyExceptUnpricedLoyalty&&
+    verifiedCapacity.length===6&&verifiedCapacity.every(n=>n!==null)
+      ?Math.max(0,Math.min(liquidity.remainingAfterKnownProtections,...verifiedCapacity)):null;
+  const deployable = liquidity.available;
   const debt = add(personalDebt, businessDebt),
     originalDebt = totals ? (totals.originalDebt ?? 0) : sum(d, (x) => x.original);
   const insights = [];
@@ -1553,6 +1627,7 @@ export function reportBooks(
     customerExperience,
     suppliers: [...suppliers.values()],
     customers: [...customers.values()],
+    customerAliases: [...books.customerAliases.values()],
     customerCredits: [...books.credits.values()],
     creditApplications: [...books.creditApplications.values()],
     creditAdjustments: [...books.creditAdjustments.values()],
@@ -1587,7 +1662,9 @@ export function reportBooks(
       debt,
       originalDebt,
       deployable,
+      liquidity,
       sustainable,
+      sustainableBeforeUnpricedLoyalty,
       delivery,
       pickup,
       personalRunway: settings?.monthlyPersonalExpenses
@@ -1639,7 +1716,7 @@ export function simulate(
     invest = money(reinvestment, true),
     reserve = money(reserves, true),
     income = money(personalIncome, true);
-  check(state.summary.deployable !== null, 'Set capital provisions first.');
+  check(state.summary.deployable !== null, 'Verify the current cash protections and debt payment coverage before allocating funds.');
   check(
     repay + invest + reserve + income <= state.summary.deployable,
     'Allocation exceeds deployable business capital.',
@@ -1651,6 +1728,12 @@ export function simulate(
   const stressStart = int(base - one),
     stressMonthly = int(surplus - shock),
     stressEnd = int(stressStart + stressMonthly * n);
+  const firstBreach=(initial,end)=>initial<0?0:
+    stressMonthly<0&&end<0?Math.floor(initial/-stressMonthly)+1:null;
+  const protectionCents=state.summary.liquidity?.cashAfterProtections==null?
+    state.summary.businessCash-state.summary.deployable:
+    state.summary.businessCash-state.summary.liquidity.cashAfterProtections;
+  const headroomStart=int(stressStart-protectionCents),headroomEnd=int(stressEnd-protectionCents);
   const firstShortfall =
     stressStart < 0
       ? 0
@@ -1673,10 +1756,15 @@ export function simulate(
       name: ['Conservative', 'Baseline', 'Optimistic'][i],
       factor: f,
       endingUnallocatedCash: int(base + Math.round(surplus * f) * n),
+      endingBankCash:int(base+reserve+Math.round(surplus*f)*n),
+      endingProtectionHeadroom:int(base-protectionCents+Math.round(surplus*f)*n),
     })),
     stress: {
       endingUnallocatedCash: stressEnd,
       firstShortfallMonth: firstShortfall,
+      endingBankCash:int(stressEnd+reserve),
+      endingProtectionHeadroom:headroomEnd,
+      firstProtectionBreachMonth:firstBreach(headroomStart,headroomEnd),
       reserveFloorBreached: Math.min(stressStart, stressEnd) + reserve < state.settings.businessReserve,
     },
     alternatives: {
@@ -1685,6 +1773,6 @@ export function simulate(
       cashCommitted: repay + invest + reserve + income,
       personalCashAfterDraw: add(state.summary.personalCash, income),
     },
-    note: 'Illustrative retained cash only; reserves remain owned, reinvestment returns are not assumed. Stress uses your entered monthly reduction and one-time cost, not a prediction.',
+    note: 'Illustration, not a prediction. Existing protections remain ring-fenced at their current amounts throughout this scenario; actual liability timing and later provisions may change. New reserves are still owned and reinvestment returns are not assumed.',
   };
 }

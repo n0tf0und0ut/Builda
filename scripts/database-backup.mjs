@@ -20,6 +20,8 @@ const REQUIRED_TABLES=[
   'builda_notification_outbox','builda_application_schema_migrations',
 ];
 
+const OPTIONAL_WORKFLOW_TABLES=['builda_owner_dashboard','builda_restore_previews','builda_accounting_drafts','builda_owner_forms','builda_settlement_drafts','builda_customer_identity_requests'];
+
 function required(name) {
   const value=process.env[name]?.trim();
   if(!value) throw new Error('Missing required environment variable: '+name);
@@ -166,10 +168,35 @@ async function databaseSchema(client) {
     throw new Error('Database schema migration versions are incomplete or unsupported by this application revision.');
   return {names,schemaVersions};
 }
-async function captureSnapshot(client,store,asOfDate) {
+// Authenticate older archives against the summary definition used to create
+// them. This legacy projection is never used for advice or live reporting.
+function backupFinancialSummary(state,asOfDate,version){
+  if(version===2)return state.summary;
+  const {liquidity,sustainableBeforeUnpricedLoyalty,...legacy}=state.summary;
+  const c=state.settings;
+  if(!c)return legacy;
+  const dt=new Date(asOfDate+'T00:00:00Z');
+  dt.setUTCDate(1);
+  const lastSix=Array.from({length:6},()=>{
+    dt.setUTCMonth(dt.getUTCMonth()-1);
+    return dt.toISOString().slice(0,7);
+  });
+  legacy.deployable=Math.max(0,legacy.businessCash-c.businessReserve-c.monthlyTax-legacy.businessPayables-c.monthlyWorkingCapital);
+  const verified=lastSix.map(k=>state.verifiedMonths.includes(k)?state.monthly.find(m=>m.month===k):null);
+  legacy.sustainable=verified.every(Boolean)
+    ?Math.max(0,Math.min(legacy.businessCash-c.businessReserve-legacy.businessPayables,...verified.map(m=>
+      Math.min(m.netProfit-Math.max(0,m.assetGain??0),m.businessCashFlow)-m.debtRepaid-c.monthlyTax-c.monthlyWorkingCapital)))
+    :null;
+  return legacy;
+}
+
+async function captureSnapshot(client,store,asOfDate,{manifestTables=null,financialSummaryVersion=2}={}) {
   const {names,schemaVersions}=await databaseSchema(client);
   const tableCounts={};
-  for(const name of REQUIRED_TABLES) {
+  // Older authenticated manifests did not list workflow tables. Preserve compatibility.
+  const workflowTables=OPTIONAL_WORKFLOW_TABLES.filter(name=>manifestTables?manifestTables.includes(name):names.includes(name));
+  if(workflowTables.some(name=>!names.includes(name)))throw new Error('An expected workflow table is missing from the archive.');
+  for(const name of [...REQUIRED_TABLES,...workflowTables]) {
     const count=await client.query('SELECT COUNT(*)::text AS count FROM '+name);
     tableCounts[name]=Number(count.rows[0].count);
   }
@@ -205,6 +232,10 @@ async function captureSnapshot(client,store,asOfDate) {
     const notifications=(await client.query(`SELECT notification_key,order_id,recipient_role,kind,payload::text,
       status,attempts,max_attempts,next_attempt_at::text,lease_until::text,failure_code,delivered_at::text
       FROM builda_notification_outbox WHERE owner_id=$1 ORDER BY notification_key`,[ownerId])).rows;
+    const identityEvidence=workflowTables.includes('builda_customer_identity_requests')
+      ?{customerIdentityHash:stableHash((await client.query(`SELECT id,ledger_customer_id,
+        telegram_actor,consented_at::text,approved_at::text,revoked_at::text,cancelled_at::text
+        FROM builda_customer_identity_requests WHERE owner_id=$1 ORDER BY id`,[ownerId])).rows)}:{};
     const inventory=(state.products??[]).map(p=>({
       id:p.id,weight:p.weight,cost:p.cost,inventoryUnit:p.inventoryUnit??'g',
       active:p.active,categoryId:p.categoryId,attributes:p.attributes??{},pricing:p.pricing??null
@@ -227,6 +258,7 @@ async function captureSnapshot(client,store,asOfDate) {
       inventoryHash:stableHash(inventory),
       lotProvenanceHash:stableHash(state.batches??[]),
       customerBalancesHash:stableHash(customerBalances),
+      ...identityEvidence,
       customerCreditsHash:stableHash(credits),
       loyaltyStateHash:stableHash(loyalty),
       activeReservationsHash:stableHash(reservations),
@@ -238,7 +270,7 @@ async function captureSnapshot(client,store,asOfDate) {
       notificationStateHash:stableHash(notifications),
       customerCreditLiability:state.summary?.customerCreditLiability??null,
       loyaltyRewardPayable:state.summary?.loyaltyRewardPayable??null,
-      financialSummaryHash:stableHash(state.summary??null),
+      financialSummaryHash:stableHash(backupFinancialSummary(state,asOfDate,financialSummaryVersion)),
     });
   }
   return {schemaVersions,tableCounts,owners:ownerSnapshots};
@@ -302,7 +334,7 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
       postgresMajor:major,pgDumpVersion,
       encryptedFile:path.basename(absolute),encryptedBytes:encryptedStat.size,
       ciphertextSha256:await hashFile(encryptedPath),encryption,
-      ...snapshotData,
+      ...snapshotData,financialSummaryVersion:2,
     };
     manifest.hmac=manifestMac(manifest,backupKey);
     const manifestTemp=path.join(temporary,'manifest.json');
@@ -334,6 +366,8 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
   if(JSON.stringify(manifest.schemaVersions?.ledger)!==JSON.stringify([1])||
       JSON.stringify(manifest.schemaVersions?.application)!==JSON.stringify([1,2]))
     throw new Error('Backup schema migration versions are unsupported by this application revision.');
+  const financialSummaryVersion=manifest.financialSummaryVersion??1;
+  if (![1,2].includes(financialSummaryVersion))throw new Error('Unsupported backup financial summary version.');
   if(databaseFingerprint(databaseUrl)===manifest.sourceDatabaseFingerprint)
     throw new Error('Restore target resolves to the source database. A separate database is required.');
   if(await hashFile(backupPath)!==manifest.ciphertextSha256)
@@ -359,7 +393,7 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     const client=await pool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const restored=await captureSnapshot(client,store,manifest.asOfDate);
+      const restored=await captureSnapshot(client,store,manifest.asOfDate,{manifestTables:Object.keys(manifest.tableCounts),financialSummaryVersion});
       await client.query('COMMIT');
       if(JSON.stringify(restored.schemaVersions)!==JSON.stringify(manifest.schemaVersions))
         throw new Error('Restored database schema versions do not match the backup manifest.');
@@ -367,6 +401,8 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
         throw new Error('Restored database table counts do not match the backup manifest.');
       if(JSON.stringify(restored.owners)!==JSON.stringify(manifest.owners))
         throw new Error('Restored ledger, inventory, reservation, order, customer-credit, loyalty, or financial integrity checks do not match the backup.');
+      if(Object.hasOwn(restored.tableCounts,'builda_customer_identity_requests'))
+        await client.query('UPDATE builda_customer_identity_requests SET cancelled_at=clock_timestamp() WHERE approved_at IS NULL AND cancelled_at IS NULL');
       return {restored:true,owners:restored.owners.length,tableCounts:restored.tableCounts};
     } finally { client.release(); }
   } catch(error) {

@@ -4,7 +4,7 @@
 
 - Node.js 22+ long-polling Telegram bot.
 - PostgreSQL is the sole durable production ledger.
-- Telegram private chat is the only user interface. The runtime may use a Telegram webhook on Cloudflare Workers or the legacy long-polling worker; there is no website, dashboard, or Mini App.
+- Telegram private chat is the only user interface. The production runtime is the EthioDeploy PostgreSQL background worker with long polling; the Cloudflare webhook runtime is compatibility-only. There is no website dashboard or Mini App.
 - One active polling process is enforced with a PostgreSQL advisory lock.
 - The bot accepts only the configured Telegram user ID in a private chat.
 
@@ -85,3 +85,5 @@ Opening-stock and purchase events create lots with receipt date, supplier, origi
 ## Batch accounting boundary
 
 FIFO lot depletion supports inventory age and supplier provenance only. The ledger's weighted-average COGS calculation remains unchanged and authoritative. The two representations must not be added together or treated as separate inventory balances.
+
+Guided forms reuse encrypted owner-form persistence, a rotating opaque callback, an owner-specific ledger request key, and a single canonical Telegram message. Do not put sensitive values in callbacks or turn the workflow layer into a second ledger.

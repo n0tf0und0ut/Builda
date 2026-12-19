@@ -1,3 +1,4 @@
+import { TAKE_HOME_ACTION_METRIC } from './take-home-tracking.mjs';
 import { quantityInNanograms, inventoryUnitsAvailable, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
 import { randomUUID } from 'node:crypto';
 import { dayAt, BuildaError, simulate } from '../builda-engine.mjs';
@@ -53,16 +54,11 @@ const inventoryQuantityLabel = (p) => (p.inventoryUnit??'g')==='unit' ? gramsStr
 
 
 const menu = [
-  [{ text: 'Record activity', callback_data: 'acct' }, { text: 'Monthly close', callback_data: 'monthly' }],
-  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Cash scenarios', callback_data: 'simulate' }],
-  [{ text: 'Products & categories', callback_data: 'catalog' }],
-  [{ text: 'Inventory', callback_data: 'stock' }],
-  [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Decisions', callback_data: 'decisions' }],
-  [{ text: 'Customers', callback_data: 'customers' }],
-  [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
-  [{ text: 'Orders', callback_data: 'orders' }, { text: 'Loyalty', callback_data: 'loyalty' }],
-  [{ text: 'Notifications', callback_data: 'notifications' }],
-  [{ text: 'Help', callback_data: 'help' }],
+  [{ text:'Record activity', callback_data:'gw:s:record' }, { text:'Orders', callback_data:'orders' }],
+  [{ text:'Products', callback_data:'gw:s:products' }, { text:'Inventory', callback_data:'gw:s:inventory' }],
+  [{ text:'Customers', callback_data:'gw:s:customers' }, { text:'Finances', callback_data:'gw:s:finances' }],
+  [{ text:'Business insights', callback_data:'gw:s:insights' }, { text:'Settings', callback_data:'gw:s:settings' }],
+  [{ text:'Help', callback_data:'help' }],
 ];
 
 export const mainMenu = { inline_keyboard: menu };
@@ -717,10 +713,10 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
       const recentPeriods = periods.slice(-3);
       return { text: [
         'FINANCIAL SUMMARY',
-        'Latest recorded period: ' + (latestPeriod?.month ?? 'Not established'),
-        'Operating profit (recorded period): ' + (latestPeriod ? dollars(latestPeriod.netProfit) : 'Not established'),
-        'Business cash flow (recorded period): ' + (latestPeriod ? dollars(latestPeriod.businessCashFlow) : 'Not established'),
-        'Profit and cash flow are different measures; this period reflects recorded ledger activity only.',
+        'Latest ledger period (may still be open): ' + (latestPeriod?.month ?? 'Not established'),
+        'Recorded net profit (includes gains or losses on asset sales): ' + (latestPeriod ? dollars(latestPeriod.netProfit) : 'Not established'),
+        'Recorded operating and investing cash activity: ' + (latestPeriod ? dollars(latestPeriod.businessCashFlow) : 'Not established'),
+        'Cash activity here excludes financing and owner transfers; it is not the change in bank balance.',
         'Recent recorded profitability and cash flow:',
         ...(recentPeriods.length ? recentPeriods.map(period =>
           `${period.month}: revenue ${dollars(period.revenue)}; COGS ${dollars(period.cogs)}; gross profit ${dollars(period.grossProfit)}; gross margin ${period.revenue > 0 ? (period.grossProfit / period.revenue * 100).toFixed(1) + '%' : 'not established'}; operating expenses ${dollars(period.expenses)}; net profit ${dollars(period.netProfit)}; business cash flow ${dollars(period.businessCashFlow)}; profit/hour ${period.profitPerHour == null ? 'not established (time data missing)' : dollars(period.profitPerHour)}`
@@ -738,6 +734,12 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
         `Business equity: ${dollars(s.businessEquity)}`,
         `Personal net worth: ${dollars(s.personalWorth)}`,
         `Deployable capital: ${s.deployable === null ? 'Not established' : dollars(s.deployable)}`,
+        ...(s.liquidity?[
+          'Protected debt payments: '+(s.liquidity.protections.scheduledDebt===null?'Not verified through '+s.liquidity.coverageThrough:dollars(s.liquidity.protections.scheduledDebt)),
+          ...s.liquidity.blockers.map(x=>'Missing: '+x),
+          ...(s.deployable===null&&s.liquidity.remainingAfterKnownProtections!==null?
+            ['Cash after known protections only (not safe to allocate): '+dollars(s.liquidity.remainingAfterKnownProtections)]:[]),
+        ]:[]),
         `Sustainable monthly amount: ${s.sustainable === null ? 'Not established' : dollars(s.sustainable)}`,
         'Unknown figures are not treated as zero.',
       ].join('\n'), keyboard: mainMenu };
@@ -838,12 +840,14 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
         'Personal draw: ' + dollars(result.assumptions.personalIncome),
         'Monthly cash shock: ' + dollars(result.assumptions.monthlyShock),
         'One-time cash shock: ' + dollars(result.assumptions.oneTimeShock),
-        ...result.scenarios.map((scenario) => scenario.name + ' ending unallocated cash: ' + dollars(scenario.endingUnallocatedCash)),
-        'Stress ending unallocated cash: ' + dollars(result.stress.endingUnallocatedCash),
-        'First shortfall month: ' + (result.stress.firstShortfallMonth === null ? 'None within the selected horizon' : result.stress.firstShortfallMonth),
+        ...result.scenarios.map((scenario) => scenario.name + ' ending bank cash: ' + dollars(scenario.endingBankCash)+'; after protections: '+dollars(scenario.endingProtectionHeadroom)),
+        'Stress ending bank cash: ' + dollars(result.stress.endingBankCash),
+        'Stress headroom after protections: '+dollars(result.stress.endingProtectionHeadroom),
+        'First protection breach: '+(result.stress.firstProtectionBreachMonth===null?'None within horizon':result.stress.firstProtectionBreachMonth===0?'Immediate':'Month '+result.stress.firstProtectionBreachMonth),
+        'First shortfall after new allocations: ' + (result.stress.firstShortfallMonth === null ? 'None within the selected horizon' : result.stress.firstShortfallMonth),
         'Business reserve floor breached: ' + (result.stress.reserveFloorBreached ? 'Yes' : 'No'),
         'Retain all ending cash: ' + dollars(result.alternatives.retainAllEndingCash),
-        'Selected allocation ending cash: ' + dollars(result.alternatives.selectedEndingCash),
+        'Cash after new allocations, before existing protections: ' + dollars(result.alternatives.selectedEndingCash),
         'Cash committed: ' + dollars(result.alternatives.cashCommitted),
         'Personal cash after draw: ' + dollars(result.alternatives.personalCashAfterDraw),
         result.note,
@@ -895,7 +899,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
     }
     case 'decisions': {
       const { state } = await stateResult();
-      const rows = (state.decisions ?? []).slice().sort((a,b) => b.date.localeCompare(a.date));
+      const rows = (state.decisions ?? []).filter(d=>d.metric!==TAKE_HOME_ACTION_METRIC).sort((a,b) => b.date.localeCompare(a.date));
       return { text: rows.length ? 'DECISION HISTORY\n' + rows.map(d => [d.title, 'ID: ' + d.id, 'Recorded: ' + d.date + ' · Review: ' + d.reviewDate, 'Metric: ' + d.metric + ' · baseline ' + d.baseline + ' · target ' + d.target, d.trackedMetric ? 'Recorded baseline: ' + d.recordedBaseline + ' · current value is shown at outcome entry' : 'No linked financial measure', 'Reason: ' + d.reason, d.outcome ? 'Outcome: ' + d.outcome.result + ' · ' + d.outcome.date + ' · actual: ' + d.outcome.actual + (d.outcome.recordedActual === null ? '' : ' · tracked actual: ' + d.outcome.recordedActual) + ' · ' + d.outcome.note : 'Outcome: pending · record with /outcome ' + d.id + ' | result | actual | review note'].join('\n')).join('\n\n') : 'No decisions recorded. Use /decisionhelp to record a decision.', keyboard: { inline_keyboard: [[{ text: 'Record decision', callback_data: 'decisionhelp' }, { text: 'Main menu', callback_data: 'menu' }]] } };
     }
     case 'outcome': {
@@ -903,6 +907,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
       const { state } = await stateResult();
       const decision = (state.decisions ?? []).find(item => item.id === values[0]);
       if (!decision) throw new BuildaError('Decision ID not found.');
+      if (decision.metric===TAKE_HOME_ACTION_METRIC)throw new BuildaError('Open Path to $2,400 and choose Review result.');
       if (decision.outcome) throw new BuildaError('This decision already has an outcome. Use an auditable correction rather than overwriting it.');
       if (today < decision.reviewDate) throw new BuildaError('This decision is not due for review until ' + decision.reviewDate + '.');
       const result = values[1].toLowerCase();

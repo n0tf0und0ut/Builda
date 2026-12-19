@@ -1,3 +1,6 @@
+import { resolveLedgerCustomer } from './customer-identity.mjs';
+import { enqueueOrderNotice } from './order-outbox.mjs';
+import { ownerNotificationKeyboard } from './owner-support.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { readSettlement, sealSettlement } from './settlement-draft.mjs';
@@ -10,6 +13,12 @@ export function checkoutFingerprint(ownerId, customerId, lines, cartGeneration =
     pricing.discountCents, pricing.discountPercent, pricing.totalCents,
   ]).sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
   return createHash('sha256').update(JSON.stringify([String(ownerId),String(customerId),cartGeneration,canonical])).digest('base64url');
+}
+
+export function checkoutCredits(state, customerId, total, lineCount) {
+  return (state.customerCredits??[]).filter(x=>x.customerId===customerId&&x.remaining>0&&
+    (x.type!=='reward'||(lineCount===1&&x.remaining===x.original&&x.remaining<=total)))
+    .map(x=>({id:x.id,type:x.type,amount:Math.min(total,x.remaining)}));
 }
 
 const TRANSITIONS = {
@@ -28,7 +37,7 @@ const subtractDecimal = (a,b) => { const result=decimalUnits(a)-decimalUnits(b);
 async function enqueueExpiryNotifications(client,ownerId,orderId,customerId) {
   const notifications=[
     {role:'customer',recipient:String(customerId),key:'order-expired:'+orderId+':customer',
-      text:'Your pending order '+orderId+' expired. Its inventory reservation has been released.'},
+      text:'Your pending order expired. Its reserved inventory has been released.'},
     {role:'owner',recipient:String(ownerId),key:'order-expired:'+orderId+':owner',
       text:'CUSTOMER ORDER EXPIRED\\nOrder: '+orderId+'\\nCustomer Telegram ID: '+customerId+'\\nInventory reservation released.'},
   ];
@@ -177,14 +186,14 @@ export class OrderService {
     const reserved=await this.pool.query("SELECT product_id,COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active' GROUP BY product_id",[String(ownerId)]);
     const held=new Map(reserved.rows.map(x=>[x.product_id,BigInt(x.quantity)]));
     const factors=RETAIL_UNITS;
-    return state.products.filter(p=>p.active!==false).flatMap(p=>{
+    return state.products.filter(p=>p.active!==false&&p.published!==false).flatMap(p=>{
       const category=state.categories.find(x=>x.id===p.categoryId);
       if(!category||category.archived) return [];
       const available=BigInt(p.weight??0)-(held.get(p.id)??0n);
       if(available<=0n) return [];
       const pricing=p.pricing??{unitPrices:{}};
       return Object.entries(pricing.unitPrices??{}).filter(([unit,price])=>factors[unit]&&((p.inventoryUnit??'g')==='unit'?unit==='unit':unit!=='unit')&&available>=BigInt(factors[unit])&&Number(price)>0).map(([unit,price])=>({
-        id:p.id,name:p.name,categoryId:category.id,category:category.name,attributes:p.attributes??{},pricing,unit,price,
+        id:p.id,name:p.name,description:p.description??'',categoryId:category.id,category:category.name,attributes:p.attributes??{},pricing,unit,price,
       }));
     });
   }
@@ -205,7 +214,7 @@ export class OrderService {
       const state=await this.#lockedState(ownerId,client);
       const prior=await client.query('SELECT 1 FROM builda_cart_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
       if(prior.rowCount){await client.query('COMMIT');return this.cart(ownerId,customerId);}
-      const p=state.products.find(x=>x.id===productId&&x.active!==false);
+      const p=state.products.find(x=>x.id===productId&&x.active!==false&&x.published!==false);
       const category=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
       if(!p||!category) throw new BuildaError('That product is no longer available.');
       if((p.inventoryUnit??'g')!==(unit==='unit'?'unit':'g'))throw new BuildaError((p.inventoryUnit??'g')==='unit'?'This product is sold by count. Choose unit.':'This product is sold by weight. Choose a weight unit.');
@@ -277,7 +286,7 @@ export class OrderService {
       if(!cart.rowCount) throw new BuildaError('Your cart is empty.');
       const lines=[];let total=0;
       for(const line of cart.rows){
-        const p=state.products.find(x=>x.id===line.product_id&&x.active!==false);
+        const p=state.products.find(x=>x.id===line.product_id&&x.active!==false&&x.published!==false);
         const c=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
         if(!p||!c) throw new BuildaError('A product in your cart is no longer published.');
         if((p.inventoryUnit??'g')!==(line.unit==='unit'?'unit':'g'))throw new BuildaError('Product inventory measure mismatch. Remove it and add it again.');
@@ -308,6 +317,8 @@ export class OrderService {
         await client.query(`INSERT INTO builda_inventory_reservations(owner_id,order_id,product_id,quantity_nanograms,status) VALUES($1,$2,$3,$4,'active')`,
           [owner,id,x.productId,x.nanograms]);
       }
+      await enqueueOrderNotice(client,{owner,orderId:id,key:'order-submitted:'+id,recipient:owner,role:'owner',kind:'order_submitted',
+        text:'NEW ORDER\nCustomer: '+(safe(customerName)||'Telegram customer')+'\nOpen Orders to review.'});
       await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2',[owner,customer]);
       await this.#bumpCart(client,owner,customer);
       await client.query('COMMIT');
@@ -349,7 +360,7 @@ export class OrderService {
       await this.#lockedState(ownerId,client);
       const prior=await client.query('SELECT 1 FROM builda_order_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
       if(prior.rowCount){await client.query('COMMIT');return {duplicate:true};}
-      const r=await client.query('SELECT status FROM builda_orders WHERE owner_id=$1 AND id=$2 FOR UPDATE',[String(ownerId),id]);
+      const r=await client.query('SELECT status,customer_id FROM builda_orders WHERE owner_id=$1 AND id=$2 FOR UPDATE',[String(ownerId),id]);
       if(!r.rowCount) throw new BuildaError('Order not found.');
       const old=r.rows[0].status;
       if(!TRANSITIONS[old]?.has(next)) throw new BuildaError('That order status transition is not allowed.');
@@ -358,6 +369,9 @@ export class OrderService {
       }
       await client.query('UPDATE builda_orders SET status=$3,updated_at=NOW() WHERE owner_id=$1 AND id=$2',[String(ownerId),id,next]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),id,next]);
+      await enqueueOrderNotice(client,{owner:ownerId,orderId:id,key:'order-transition:'+id+':'+next,
+        recipient:r.rows[0].customer_id,role:'customer',kind:'order_status',
+        text:'Your order is now '+next+'.'+(['declined','cancelled'].includes(next)?' Reserved items were released.':'')});
       await client.query('COMMIT');return {duplicate:false,status:next};
     }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
   }
@@ -374,6 +388,8 @@ export class OrderService {
       await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[orderId]);
       await client.query("UPDATE builda_orders SET status='cancelled',updated_at=NOW() WHERE owner_id=$1 AND id=$2",[String(ownerId),orderId]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),orderId,'cancelled']);
+      await enqueueOrderNotice(client,{owner:ownerId,orderId,key:'order-cancelled-by-customer:'+orderId,
+        recipient:ownerId,role:'owner',kind:'order_cancelled',text:'A customer cancelled an order. Its reserved inventory was released.'});
       await client.query('COMMIT');return {duplicate:false};
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
@@ -381,18 +397,23 @@ export class OrderService {
     const lookup=await this.pool.query(`SELECT d.* FROM builda_settlement_drafts d
       JOIN builda_orders o ON o.id=d.order_id AND o.owner_id=d.owner_id
       WHERE d.owner_id=$1 AND d.order_id=$2 AND o.status='ready' AND o.payment_status='unpaid'`,[String(ownerId),orderId]);
-    if(lookup.rowCount)return {...lookup.rows[0],selection:await readSettlement(this.secret,lookup.rows[0])};
-    const {order}=await this.detail(ownerId,orderId);
+    if(lookup.rowCount){
+      const old=lookup.rows[0],selection=await readSettlement(this.secret,old);
+      if(selection.creditRules===1)return {...old,selection};
+      await this.pool.query('DELETE FROM builda_settlement_drafts WHERE owner_id=$1 AND order_id=$2 AND token=$3',
+        [String(ownerId),orderId,old.token]);
+    }
+    const {order,lines}=await this.detail(ownerId,orderId);
     const total=Number(order.total_cents);
     if(order.status!=='ready'||order.payment_status!=='unpaid'||!Number.isSafeInteger(total)||total<=0)
       throw new BuildaError('This order is no longer ready for settlement.');
     const {state}=await this.store.state(ownerId);
     const accounts=state.accounts.filter(x=>x.domain==='business').map(x=>x.name);
-    const credits=(state.customerCredits??[]).filter(x=>x.customerId==='telegram:'+order.customer_id&&x.remaining>0)
-      .map(x=>({id:x.id,type:x.type,amount:Math.min(total,x.remaining)}));
+    const effectiveCustomer=await resolveLedgerCustomer(this.pool,ownerId,order.customer_id);
+    const credits=checkoutCredits(state,effectiveCustomer,total,lines.length);
     if(!accounts.length)throw new BuildaError('Add a business cash account before completing this order.');
     const token=randomUUID();
-    const selection=await sealSettlement(this.secret,ownerId,orderId,token,{total,accounts,credits});
+    const selection=await sealSettlement(this.secret,ownerId,orderId,token,{total,accounts,credits,customerId:effectiveCustomer,creditRules:1});
     const result=await this.pool.query(`INSERT INTO builda_settlement_drafts(owner_id,order_id,token,selection)
       SELECT $1,$2,$3,$4 FROM builda_orders WHERE owner_id=$1 AND id=$2 AND status='ready' AND payment_status='unpaid' FOR UPDATE
       ON CONFLICT(owner_id,order_id) DO UPDATE SET token=builda_settlement_drafts.token RETURNING *`,
@@ -410,11 +431,13 @@ export class OrderService {
       if(!removed.rowCount)throw new BuildaError('This settlement screen is no longer current. Reopen the order.');
       return null;
     }
+    if(s.creditRules!==1)throw new BuildaError('Settlement rules were updated. Reopen the order to review current options.');
     if(action==='p')return {...draft,selection:s};
     if(action==='a'&&s.account===undefined&&Object.hasOwn(s.accounts,index)) s.account=s.accounts[index];
     else if(action==='m'&&s.account&&s.method===undefined&&index<2) s.method=['pickup','delivery'][index];
     else if(action==='c'&&s.method&&s.credit===undefined&&s.selectedCredit===undefined&&(index===0||Object.hasOwn(s.credits,index-1))) {
       if(index===0)s.credit=null;
+      else if(s.credits[index-1].type==='reward')s.credit={...s.credits[index-1]};
       else {s.selectedCredit=s.credits[index-1];s.amountDigits='';}
     }else if(['d','r','f','v'].includes(action)&&s.selectedCredit&&s.credit===undefined){
       if(action==='d'&&index<10&&s.amountDigits.length<12)s.amountDigits=(s.amountDigits+index).replace(/^0+/,'');
@@ -515,7 +538,12 @@ export class OrderService {
       if(!item) break;
       result.claimed++;
       try {
-        await api.sendMessage(item.recipient_id,String(item.payload?.text ?? 'Builda notification'));
+        const body=String(item.payload?.text ?? 'Builda notification');
+        if(item.recipient_role==='owner'&&String(item.recipient_id)===String(ownerId)) {
+          await api.sendMessage(item.recipient_id,body,ownerNotificationKeyboard);
+        } else {
+          await api.sendMessage(item.recipient_id,body);
+        }
         if(await this.markNotificationDelivered(item.id)) result.delivered++;
       } catch(error) {
         const state=await this.markNotificationFailed(item.id,error);

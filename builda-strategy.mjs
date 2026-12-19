@@ -101,7 +101,7 @@ export function strategyState(state, demandCount) {
 export function capitalPlan(state, today, recordedDraw) {
   const s = state.summary,
     c = state.settings;
-  if (!c) return null;
+  if (!c || s.deployable===null) return null;
   const previous = new Date(today + 'T00:00:00Z');
   previous.setUTCDate(0);
   const period = previous.toISOString().slice(0, 7);
@@ -109,8 +109,11 @@ export function capitalPlan(state, today, recordedDraw) {
     ? state.monthly.find((m) => m.month === period)
     : null;
   let remaining = s.deployable;
-  const debtRepayment = Math.min(remaining, s.businessDebt);
-  remaining -= debtRepayment;
+  const scheduledService=s.liquidity?.protections.scheduledDebt??0;
+  // A blended scheduled payment is not a principal balance. Keep the excess
+  // in the business until the lender confirms what can safely be paid early.
+  const debtRepayment=scheduledService>0&&s.businessDebt>0?null:Math.min(remaining,s.businessDebt);
+  remaining-=debtRepayment??0;
   const replacementNeed = reference
     ? Math.max(0, reference.cogs - s.inventory - c.monthlyWorkingCapital)
     : null;
@@ -128,13 +131,13 @@ export function capitalPlan(state, today, recordedDraw) {
   return {
     available: s.deployable,
     debtRepayment,
-    remainingAfterDebt: s.deployable - debtRepayment,
+    remainingAfterDebt: s.deployable - (debtRepayment??0),
     reinvestment,
     personalIncome: income,
     additionalReserves: remaining - income,
     referencePeriod: reference ? period : null,
     replacementNeed,
     verifiedIncomeLimit: s.sustainable,
-    note: 'Protect stated provisions and payables first. Use remaining capital for business debt, one closed month of stock replacement and sustainable owner income. Retain the balance.',
+    note: debtRepayment===null?'Scheduled debt service combines principal and interest. Confirm the lender’s early-payoff amount before committing any additional debt payment.':'Protect stated provisions, payables, credits, rewards and scheduled debt service first. Retain the balance after verified allocations.',
   };
 }

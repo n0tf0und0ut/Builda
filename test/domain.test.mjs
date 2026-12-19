@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {replay,weight,simulate,dayAt} from '../builda-engine.mjs';
 const date='2026-12-01';
 const row=(kind,fields,i)=>({seq:i,id:'id-'+i,event:{kind,date,...fields}});
+const verifiedDebt=row('debtPaymentReview',{name:'Debt',reviewedPrincipal:'150',amount:'0',through:'2027-01-02',note:'No amounts due on fixture statement'},10);
 const entries=[
  row('account',{name:'Cash',domain:'business',amount:'1000'},1),
  row('account',{name:'Personal',domain:'personal',amount:'100'},2),
@@ -30,7 +31,7 @@ test('correction replays all downstream costs and rejects impossible history',()
  assert.throws(()=>replay([...entries,row('sale',{product:'Product',quantity:'2',unit:'oz',amount:'10',received:'0',method:'delivery'},9)],date),/inventory/);
 });
 test('scenario is read-only and constrained by cash and debt',()=>{
- const state=replay([...entries,row('settings',{businessReserve:'100',personalReserve:'50',monthlyTax:'25',monthlyWorkingCapital:'10',monthlyPersonalExpenses:'50',monthlyBusinessExpenses:'100'},9)],date);
+ const state=replay([...entries,row('settings',{businessReserve:'100',personalReserve:'50',monthlyTax:'25',monthlyWorkingCapital:'10',monthlyPersonalExpenses:'50',monthlyBusinessExpenses:'100'},9),verifiedDebt],date);
  const before=JSON.stringify(state);const r=simulate(state,{months:'12',monthlySurplus:'100',repayment:'100',reinvestment:'100',reserves:'100'});
  assert.equal(r.remainingBusinessDebt,5000);assert.equal(JSON.stringify(state),before);assert.throws(()=>simulate(state,{months:'12',monthlySurplus:'100',repayment:'200',reinvestment:'0',reserves:'0'}),/debt/);
 });
@@ -81,7 +82,7 @@ test('strategy objectives prioritize service and record accountable outcomes wit
  const s=replay(rows,date);assert.equal(s.strategy.objectives[0].id,'service');assert.equal(s.decisions[0].outcome.actual,'1');assert.deepEqual(s.summary,replay(entries,date).summary);
 });
 test('stress simulation explicitly models a cash shortfall and never mutates records',()=>{
- const s=replay([...entries,row('settings',{businessReserve:'100',personalReserve:'50',monthlyTax:'25',monthlyWorkingCapital:'10',monthlyPersonalExpenses:'50',monthlyBusinessExpenses:'100'},9)],date);
+ const s=replay([...entries,row('settings',{businessReserve:'100',personalReserve:'50',monthlyTax:'25',monthlyWorkingCapital:'10',monthlyPersonalExpenses:'50',monthlyBusinessExpenses:'100'},9),verifiedDebt],date);
  const before=JSON.stringify(s);const r=simulate(s,{months:'12',monthlySurplus:'100',repayment:'0',reinvestment:'0',reserves:'0',monthlyShock:'300',oneTimeShock:'100'});
  assert.equal(r.stress.endingUnallocatedCash,-163000);assert.equal(r.stress.firstShortfallMonth,4);assert.equal(r.stress.reserveFloorBreached,true);assert.equal(JSON.stringify(s),before);
 });
@@ -111,7 +112,7 @@ test('backdating a customer observation leaves verified financial history intact
 });
 
 test('private scenario keeps earmarked reserves owned and owner draws out of operating cash',()=>{
- const state=replay([...entries,row('settings',{businessReserve:'100',personalReserve:'0',monthlyTax:'0',monthlyWorkingCapital:'0',monthlyPersonalExpenses:'0',monthlyBusinessExpenses:'0'},9)],date);
+ const state=replay([...entries,row('settings',{businessReserve:'100',personalReserve:'0',monthlyTax:'0',monthlyWorkingCapital:'0',monthlyPersonalExpenses:'0',monthlyBusinessExpenses:'0'},9),verifiedDebt],date);
  const r=simulate(state,{months:'1',monthlySurplus:'0',repayment:'0',reinvestment:'0',reserves:'700',personalIncome:'20',oneTimeShock:'60'});
  assert.equal(r.stress.endingUnallocatedCash,9000);
  assert.equal(r.stress.reserveFloorBreached,false);
@@ -221,11 +222,13 @@ test('accounting parity: closed-month income qualification, debt reversals and c
   add('2026-08-02', 'debt', { name: 'Debt', domain: 'business', amount: '10' });
   add('2026-08-03', 'repay', { name: 'Debt', domain: 'business', amount: '10', account: 'Cash' });
   add('2026-08-04', 'borrow', { name: 'Debt', account: 'Cash', amount: '5' });
+  assert.equal(replay(rows,'2026-08-10').allocation,null,'Never propose extra payments until the new borrowing is reviewed');
+  add('2026-08-05', 'debtPaymentReview', { name: 'Debt', reviewedPrincipal:'5',amount:'0',through:'2026-10-01',note:'No payments due on fixture statement' });
 
   const state = replay(rows, '2026-08-10');
   assert.equal(state.summary.sustainable, 10000);
   assert.deepEqual(
-    state.achievements.filter((item) => item.metric === 'monthly income 350000').map((item) => [item.date, item.status]),
+    state.achievements.filter((item) => item.metric === 'historical monthly cash capacity before all obligations 350000').map((item) => [item.date, item.status]),
     [['2026-07-01', 'achieved'], ['2026-08-01', 'lost']],
   );
   assert.deepEqual(

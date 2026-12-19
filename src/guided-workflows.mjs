@@ -1,0 +1,393 @@
+import { dayAt, BuildaError } from '../builda-engine.mjs';
+import { executeText } from './commands.mjs';
+import { beginOwnerForm, changeOwnerForm, readOwnerForm } from './owner-form-store.mjs';
+
+const prefix='guided:';
+const focusKey='guided-focus';
+const receiptKey='guided-receipt';
+const keyOk=/^[a-z][a-z0-9-]{0,24}$/;
+const slotName=x=>String(x??'').split('~')[0];
+const slotOf=d=>d.slot??d.id;
+const storageFor=d=>prefix+slotOf(d);
+const idOk=/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const home={text:'Home',callback_data:'menu'};
+const btn=(text,data)=>({text:String(text).slice(0,61),callback_data:data});
+const grouped=(rows,n)=>Array.from({length:Math.ceil(rows.length/n)},(_,i)=>rows.slice(i*n,i*n+n));
+const clean=x=>String(x??'').replace(/[\u0000-\u001F\u007F]/g,' ').trim();
+const chapters={setup:'Set up Builda',record:'Record activity',products:'Products',inventory:'Inventory',customers:'Customers',finances:'Finances',insights:'Business insights',settings:'Settings'};
+const readOnly=new Set(['finance-summary','finance-insights','finance-replenish','finance-reward-review','finance-loyalty','finance-credit-history','product-quote','inventory-summary','customer-summary']);
+const fixed={
+  setup:[['Opening inventory','gw:o:opening-stock'],['Create category','gw:o:category-create'],['Create product','gw:o:product-create'],['Reserve settings','gw:o:finance-assumptions'],['Monthly close','monthly']],
+  record:[['Quick accounting','acct'],['Transactions and corrections','gw:o:finance-ledger-history']],
+  products:[['Browse catalog','catalog'],['Price previews','pricing']],
+  inventory:[['Record opening stock','gw:o:opening-stock'],['Stock and carrying cost','stock'],['Replenishment','replenish']],
+  customers:[['Customer links','il:list:0'],['Customer history','customers'],['Credits','creditbalance'],['Loyalty','loyalty']],
+  finances:[['Financial summary','report'],['Monthly close','monthly'],['Quick accounting','acct']],
+  insights:[['Path to $2,400','take-home:path'],['Recommendations','recommend'],['Cash scenarios','simulate'],['Decision history','decisions']],
+  settings:[['Set up Builda','gw:s:setup'],['Saved drafts','gw:drafts'],['System status','owner:diagnostics'],['Backups','owner:backup-help']],
+};
+const ack=(api,id)=>{Promise.resolve().then(()=>api.answerCallback(id)).catch(()=>{});};
+function monthMove(month,delta){const d=new Date(month+'-01T12:00:00.000Z');d.setUTCMonth(d.getUTCMonth()+delta);return d.toISOString().slice(0,7);}
+const daysIn=month=>new Date(Date.parse(monthMove(month,1)+'-01T12:00:00.000Z')-86400000).getUTCDate();
+const day=(m,n)=>m+'-'+String(n).padStart(2,'0');
+function labelFor(field,choices,value){
+  if(value===null)return 'Skipped';
+  const match=choices?.find(x=>JSON.stringify(x.value)===JSON.stringify(value));
+  if(match)return match.label;
+  if(field.kind==='choice')return 'Selected';
+  return field.kind==='money'?'$'+value:field.kind==='percent'?value+'%':String(value);
+}
+function normalizeOptions(value){
+  return (Array.isArray(value)?value:[]).map(x=>typeof x==='string'?{label:x,value:x}:x)
+    .filter(x=>x&&typeof x.label==='string'&&Object.hasOwn(x,'value'));
+}
+async function resolveFields(w,v,ctx){
+  return (typeof w.fields==='function'?await w.fields(v,ctx):w.fields??[]).filter(f=>!f.when||f.when(v));
+}
+async function choicesFor(f,ctx,v){return normalizeOptions(typeof f.options==='function'?await f.options(ctx,v):f.options);}
+async function validateField(f,value,ctx,values){
+  if(value===null)return f.optional?null:'This field is required.';
+  if(f.kind==='text'&&(typeof value!=='string'||!value||value.includes('|')||value.length>(f.maxLength??240)))return 'Enter a short value for '+f.label+'.';
+  if(f.kind==='choice'&&!(await choicesFor(f,ctx,values)).some(x=>JSON.stringify(x.value)===JSON.stringify(value)))return 'That choice changed. Select it again.';
+  const precision=f.precision??(f.kind==='money'||f.kind==='percent'?2:f.kind==='integer'?0:9);
+  if(['money','decimal','integer','percent'].includes(f.kind)){
+    const re=new RegExp('^'+(f.signed?'-?':'')+'\\d{1,9}'+(precision>0?'(?:\\.\\d{1,'+precision+'})?':'')+'$');
+    if(!re.test(value))return 'Enter a valid '+f.label.toLowerCase()+'.';
+    if(f.min!==undefined&&Number(value)<Number(f.min))return 'Enter at least '+f.min+'.';
+    if(f.max!==undefined&&Number(value)>Number(f.max))return 'Enter at most '+f.max+'.';
+    if(f.kind==='percent'&&Number(value)>100)return 'Enter a percentage from 0 to 100.';
+  }
+  if(f.validate){
+    const v=await f.validate(value,ctx,values);
+    if(typeof v==='string')return v;
+    if(v===false)return 'Review '+f.label.toLowerCase()+'.';
+  }
+  return null;
+}
+
+function persistence(store,owner){
+  return {
+    read:k=>readOwnerForm(store,owner,k),
+    start:(k,data)=>beginOwnerForm(store,owner,k,data),
+    update:(k,t,data)=>changeOwnerForm(store,owner,k,t,data),
+    async byToken(token){
+      const r=await store.pool.query("SELECT workflow FROM builda_owner_forms WHERE owner_id=$1 AND token=$2 AND workflow LIKE 'guided:%'",[String(owner),token]);
+      const key=r.rows[0]?.workflow;
+      if(!key)return null;
+      const state=await readOwnerForm(store,owner,key);
+      return state?.token===token?state:null;
+    },
+    async drafts(){
+      const r=await store.pool.query("SELECT workflow FROM builda_owner_forms WHERE owner_id=$1 AND workflow LIKE 'guided:%' ORDER BY workflow",[String(owner)]);
+      return r.rows.map(x=>x.workflow.slice(prefix.length));
+    },
+  };
+}
+export async function dismissGuidedFocus(store,owner){
+  if(!store.pool)return;
+  const current=await readOwnerForm(store,owner,focusKey);
+  if(current)await changeOwnerForm(store,owner,focusKey,current.token,null);
+}
+export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>Date.now()}={}){
+  const index=new Map();
+  for(const w of workflows) {
+    if(!keyOk.test(w.id)||index.has(w.id)||typeof w.submit!=='function')throw Error('Invalid guided workflow registry.');
+    index.set(w.id,w);
+  }
+  return async function handleGuidedUpdate(update,{api,store,orders,ownerId,render}){
+    const cb=update.callback_query,msg=update.message, chat=cb?.message?.chat??msg?.chat, actor=cb?.from??msg?.from;
+    if(chat?.type!=='private'||String(chat.id)!==String(ownerId)||String(actor?.id)!==String(ownerId))return false;
+    const route=String(cb?.data??'');
+    const typed=typeof msg?.text==='string'&&!msg.text.trimStart().startsWith('/');
+    if(!cb&&!typed)return false;
+    const db=formsFor(store,ownerId), today=dayAt(clock()), seq=Number(update.update_id);
+    if(cb&&!route.startsWith('gw:')){
+      const current=await db.read(focusKey);
+      if(current)await db.update(focusKey,current.token,null);
+      return false;
+    }
+    const present=(text,rows=[])=>render(text,{inline_keyboard:[...rows,[home]]});
+    const context=data=>({
+      api,store,orders,ownerId,today,requestKey:'guided:'+data?.requestId,
+      execute:command=>executeText(command,{store,orders,ownerId,today,updateId:'guided:'+data?.requestId}),
+    });
+    const showSection=(id,n=0)=>{
+      if(!Object.hasOwn(chapters,id))return present('Choose a section.',grouped(Object.entries(chapters).map(([k,v])=>btn(v,'gw:s:'+k)),2));
+      const list=(fixed[id]??[]).map(([l,k])=>btn(l,k)).concat([...index.values()].filter(w=>w.section===id).map(w=>btn(w.title,'gw:o:'+w.id)));
+      const all=[...new Map(list.map(b=>[b.callback_data,b])).values()];
+      const pages=Math.max(1,Math.ceil(all.length/9));
+      n=Math.max(0,Math.min(n,pages-1));
+      const rows=all.slice(n*9,n*9+9).map(b=>[b]);
+      const nav=[];
+      if(n>0)nav.push(btn('Back','gw:s:'+id+':'+(n-1)));
+      if(n+1<pages)nav.push(btn('Next','gw:s:'+id+':'+(n+1)));
+      if(nav.length)rows.push(nav);
+      if(id!=='settings')rows.push([btn('Saved drafts','gw:drafts')]);
+      return present(chapters[id]+(pages>1?' · '+(n+1)+'/'+pages:''),rows);
+    };
+    const fresh=(w,parent,slot=w.id)=>({id:w.id,slot,parent:parent??null,values:{},labels:{},requestId:crypto.randomUUID(),digits:'',page:0,sort:false,search:'',step:0});
+    async function focus(record,kind){
+      const stamp={id:slotOf(record.data),token:record.token,kind,until:clock()+120000,after:Number.isSafeInteger(seq)?seq:0};
+      const v=await db.read(focusKey);
+      return v?db.update(focusKey,v.token,stamp):db.start(focusKey,stamp);
+    }
+    async function closeFocus(){
+      const v=await db.read(focusKey);
+      if(v)await db.update(focusKey,v.token,null);
+    }
+    async function recordFor(w,parent,slot=w.id){
+      const record=await db.read(prefix+slot)??await db.start(prefix+slot,fresh(w,parent,slot));
+      if(!parent||record.data.parent===parent)return record;
+      const bound=await db.update(prefix+slot,record.token,{...record.data,parent});
+      return bound??await db.read(prefix+slot);
+    }
+    const swap=(record,d)=>db.update(storageFor(record.data),record.token,d);
+    function filtered(d){
+      const term=(d.search??'').toLocaleLowerCase('en-US');
+      const list=(d.options??[]).filter(x=>!term||x.label.toLocaleLowerCase('en-US').includes(term));
+      return d.sort?[...list].sort((a,b)=>a.label.localeCompare(b.label)):list;
+    }
+    async function screen(record,notice=''){
+      if(!record)return present('This form changed. Reopen the saved draft.',[[btn('Saved drafts','gw:drafts')]]);
+      const d=record.data,w=index.get(d.id),ctx=context(d);
+      if(!w)return present('This draft belongs to an older workflow.',[[btn('Saved drafts','gw:drafts')]]);
+      const fields=await resolveFields(w,d.values,ctx);
+      let step=d.step;
+      const f=fields[step], rows=[];
+      const b=(label,action)=>btn(label,'gw:t:'+record.token+':'+action);
+      let text=(notice?notice+'\n\n':'')+w.title;
+      if(d.posting)return present(text+'\n\nThe last confirmation may have reached the ledger. Retry the same confirmation to check it without recording twice.',[[b('Retry same confirmation','yes')],[btn('Saved drafts','gw:drafts')]]);
+      if(!f){
+        text+=(w.readOnly||readOnly.has(w.id))?'\n\nReview the selection.':'\n\nReview before confirming.';
+        for(const a of fields)text+='\n'+a.label+': '+clean(d.labels[a.key]??labelFor(a,null,d.values[a.key]));
+        let previewReady=true;
+        if(w.preview)try {text+='\n\n'+clean(await w.preview(ctx,d.values)).slice(0,1000);}
+        catch(error){
+          previewReady=false;
+          text+='\n\n'+(error instanceof BuildaError?clean(error.message).split(' Use /')[0]:'The preview could not be verified. Edit the draft or come back later.');
+        }
+        if(text.length>3400)text=text.slice(0,3380)+'\nUse Edit to review individual fields.';
+        const reviewActions=[...(previewReady?[b((w.readOnly||readOnly.has(w.id))?'Show result':'Confirm','yes')]:[]),...(fields.length?[b('Edit','edit')]:[])];
+        if(reviewActions.length)rows.push(reviewActions);
+      }else{
+        text+='\n'+(step+1)+' of '+fields.length+' · '+f.label;
+        if(f.kind==='choice'){
+          if(d.optionKey!==f.key){
+            const next=await swap(record,{...d,optionKey:f.key,options:await choicesFor(f,ctx,d.values)});
+            if(!next)return screen(await db.read(storageFor(d)),'A more recent action was saved.');
+            return screen(next,notice);
+          }
+          const choices=filtered(d);const page=Math.min(d.page??0,Math.max(0,Math.ceil(choices.length/7)-1));
+          if(!choices.length)text+=d.search?'\nNo results. Clear the search or add a record.':'\nNo eligible records yet.';
+          rows.push(...choices.slice(page*7,page*7+7).map((x,i)=>[b(x.label,'p'+(page*7+i))]));
+          const paging=[];
+          if(page>0)paging.push(b('Previous','prev'));
+          if((page+1)*7<choices.length)paging.push(b('Next','next'));
+          if(paging.length)rows.push(paging);
+          if(d.options.length){
+            rows.push([b(d.search?'Change search':'Search','search'),b(d.sort?'Original order':'Sort A–Z','sort'),...(d.search?[b('Clear','clear')]:[])]);
+          }
+          if(f.create&&index.has(f.create))rows.push([b('Create a record','create')]);
+        }else if(f.kind==='text') {
+          text+='\nTap Type, then send only this field.';
+          if(Object.hasOwn(d.values,f.key)&&d.values[f.key]!==null)text+='\nSaved: '+clean(d.values[f.key]).slice(0,230);
+          rows.push([b('Type '+f.label,'type')]);
+        }else if(f.kind==='date'){
+          const month=d.month??today.slice(0,7);
+          text+='\n'+month;
+          for(let i=1;i<=daysIn(month);i+=7) {
+            const cells=Array.from({length:Math.min(7,daysIn(month)-i+1)},(_,j)=>i+j)
+              .filter(n=>f.future||day(month,n)<=today).map(n=>b(n,'d'+n));
+            if(cells.length)rows.push(cells);
+          }
+          const calendarNav=[b('Earlier','prevmonth')];
+          if(f.future||month<today.slice(0,7))calendarNav.push(b('Later','nextmonth'));
+          rows.push(calendarNav);if(!f.future||month===today.slice(0,7))rows.push([b('Today','today')]);
+        }else{
+          text+='\n'+(d.digits||'0');
+          for(const row of grouped(Array.from({length:9},(_,i)=>b(i+1,'n'+(i+1))),3))rows.push(row);
+          rows.push([b('0','n0'),...(f.kind!=='integer'?[b('.','point')]:[]),b('Delete','del')]);
+          rows.push([...(f.signed?[b('+ / −','sign')]:[]),b('Use amount','value')]);
+        }
+        if(f.optional)rows.push([b('Skip','skip')]);
+        if(Object.hasOwn(d.values,f.key))rows.push([b('Keep saved value','keep')]);
+      }
+      if(step>0||d.parent)rows.push([b('Back','back')]);
+      rows.push([b('Save draft','save'),b('Cancel','cancel')]);
+      if(!d.parent)rows.push([btn('Start another','gw:n:'+w.id)]);
+      return present(text,rows);
+    }
+    async function sendReceipt(r,page=0){
+      if(!r)return present('No current receipt.',[[btn('Saved drafts','gw:drafts')]]);
+      const parts=[];
+      let pageText='';
+      for(const item of r.data.text.split('\n')) {
+        let line=item;
+        while(line.length>2900){if(pageText)parts.push(pageText);parts.push(line.slice(0,2900));pageText='';line=line.slice(2900);}
+        if(pageText.length+line.length>2900){parts.push(pageText);pageText='';}
+        pageText+=(pageText?'\n':'')+line;
+      }
+      if(pageText||!parts.length)parts.push(pageText);
+      const p=Math.min(Math.max(0,page),parts.length-1),nav=[];
+      if(p>0)nav.push(btn('Previous','gw:r:'+r.token+':'+(p-1)));
+      if(p+1<parts.length)nav.push(btn('Next','gw:r:'+r.token+':'+(p+1)));
+      const rows=nav.length?[nav]:[];
+      if(r.data.section)rows.push([btn(chapters[r.data.section]??'Sections','gw:s:'+r.data.section)]);
+      return present((parts.length>1?'Page '+(p+1)+' of '+parts.length+'\n\n':'')+parts[p],rows);
+    }
+    async function assign(record,fields,f,value,label){
+      const d=record.data,ctx=context(d);
+      const err=await validateField(f,value,ctx,d.values);
+      if(err)return screen(record,err);
+      const values={...d.values,[f.key]:value},labels={...d.labels,[f.key]:label??labelFor(f,null,value)};
+      const nextFields=await resolveFields(index.get(d.id),values,ctx);
+      let step=nextFields.findIndex(x=>x.key===f.key)+1;
+      if(step<=0)step=Math.min(d.step,nextFields.length);
+      const next=await swap(record,{...d,values,labels,step,digits:'',options:[],optionKey:null,page:0,search:'',month:null});
+      return screen(next);
+    }
+    if(typed){
+      const active=await db.read(focusKey);
+      if(!active)return false;
+      if(clock()>active.data.until||!Number.isSafeInteger(seq)||seq<=active.data.after){
+        if(clock()>active.data.until)await db.update(focusKey,active.token,null);
+        return false;
+      }
+      const d=await db.read(prefix+active.data.id);
+      if(!d||d.token!==active.data.token)return false;
+      if(!await db.update(focusKey,active.token,null))return true;
+      const fs=await resolveFields(index.get(d.data.id),d.data.values,context(d.data)),f=fs[d.data.step], value=clean(msg.text);
+      if(active.data.kind==='search'&&f?.kind==='choice')await screen(await swap(d,{...d.data,search:value.slice(0,80),page:0}));
+      else if(active.data.kind==='text'&&f?.kind==='text')await assign(d,fs,f,value);
+      else return false;
+      return true;
+    }
+    ack(api,cb.id);
+    await closeFocus();
+    if(route==='gw:drafts'||/^gw:drafts:\d+$/.test(route)){
+      const list=(await db.drafts()).filter(id=>index.has(slotName(id)));
+      const count=Math.max(1,Math.ceil(list.length/9));
+      const p=Math.min(Number(route.split(':')[2])||0,count-1);
+      const visible=list.slice(p*9,p*9+9);
+      const rows=await Promise.all(visible.map(async id=>{
+        const draft=await db.read(prefix+id),w=index.get(slotName(id));
+        const first=Object.values(draft?.data?.labels??{}).find(Boolean);
+        return [btn(w.title+(first?' · '+clean(first).slice(0,22):id.includes('~')?' · separate draft':''),'gw:u:'+id)];
+      }));
+      const nav=[];
+      if(p>0)nav.push(btn('Previous','gw:drafts:'+(p-1)));
+      if(p+1<count)nav.push(btn('Next','gw:drafts:'+(p+1)));
+      if(nav.length)rows.push(nav);
+      await present(list.length?'Saved drafts'+(count>1?' · '+(p+1)+'/'+count:''):'No drafts yet. Choose a section to start.',[...rows,[btn('Sections','gw:s:all')]]);return true;
+    }
+    const [,kind,id,page]=route.split(':');
+    if(kind==='s'){await showSection(id,Number(page)||0);return true;}
+    if(kind==='r'&&idOk.test(id)){const r=await db.read(receiptKey);await sendReceipt(r?.token===id?r:null,Number(page)||0);return true;}
+    if(kind==='n'&&index.has(id)){
+      const slot=id+'~'+crypto.randomUUID().slice(0,8);
+      await screen(await recordFor(index.get(id),null,slot));return true;
+    }
+    if(kind==='u'&&index.has(slotName(id))){
+      const draft=await db.read(prefix+id);
+      await screen(draft);return true;
+    }
+    if(kind==='o'&&index.has(id)){
+      const w=index.get(id),rec=await recordFor(w);
+      if(page&&idOk.test(page)&&Object.keys(rec.data.values).length===0){
+        const fs=await resolveFields(w,rec.data.values,context(rec.data)),first=fs[0];
+        if(first?.kind==='choice'){
+          const match=(await choicesFor(first,context(rec.data),rec.data.values)).find(o=>o.value===page);
+          if(match){await assign(rec,fs,first,match.value,match.label);return true;}
+        }
+      }
+      await screen(rec);return true;
+    }
+    if(kind!=='t'||!idOk.test(id)||!page){await present('This control is out of date.',[[btn('Saved drafts','gw:drafts')]]);return true;}
+    let record=await db.byToken?.(id);
+    if(!db.byToken)for(const name of await db.drafts()){
+      const found=await db.read(prefix+name);
+      if(found?.token===id){record=found;break;}
+    }
+    if(!record||!index.has(record.data.id)){await present('This control is out of date. Resume the current draft.',[[btn('Saved drafts','gw:drafts')]]);return true;}
+    const d=record.data,w=index.get(d.id),ctx=context(d),fields=await resolveFields(w,d.values,ctx),f=fields[d.step], action=page;
+    if(action==='yes'&&!f){
+      if(!d.posting){
+        if(w.preview)try {await w.preview(ctx,d.values);}
+        catch {await screen(record,'The preview must be verified before confirmation.');return true;}
+        for(const [i,field] of fields.entries()){
+          if(!Object.hasOwn(d.values,field.key)){await screen(await swap(record,{...d,step:i}),'Complete this field before confirming.');return true;}
+          const err=await validateField(field,d.values[field.key],ctx,d.values);
+          if(err){await screen(await swap(record,{...d,step:i,optionKey:null,digits:'',page:0}),err);return true;}
+        }
+        const claimed=await swap(record,{...d,posting:true});
+        if(!claimed){await screen(await db.read(storageFor(d)));return true;}
+        record=claimed;
+      }
+      try{
+        const posted=d.posting&&await store.findRecordedRequest?.(ownerId,ctx.requestKey);
+        const result=posted?'Already recorded. No duplicate entry was posted.':await w.submit(ctx,d.values);
+        await db.update(storageFor(d),record.token,null);
+        if(d.parent&&index.has(slotName(d.parent))){
+          const parent=await db.read(prefix+d.parent);
+          if(parent){await screen(await swap(parent,{...parent.data,optionKey:null,page:0}),'Record saved. Continue your previous form.');return true;}
+        }
+        const receipt=String(result?.text??result??'Saved.').split('\n').filter(x=>!/^\s*(order|customer credit|decision) id:/i.test(x)).join('\n');
+        const prior=await db.read(receiptKey);
+        const r=prior?await db.update(receiptKey,prior.token,{text:receipt,section:w.section}):await db.start(receiptKey,{text:receipt,section:w.section});
+        await sendReceipt(r??await db.read(receiptKey));
+      }catch(error){
+        if(error instanceof BuildaError){
+          await screen(await swap(record,{...d,posting:false,step:Math.max(0,fields.length-1),optionKey:null}),clean(error.message).split(' Use /')[0]);
+        }else await screen(record,'Builda could not verify the result.');
+      }
+    }else if(d.posting)await screen(record);
+    else if(action==='save')await present('Draft saved. Nothing has been posted.',[[btn('Saved drafts','gw:drafts'),btn(chapters[w.section]??'Sections','gw:s:'+w.section)]]);
+    else if(action==='cancel'){
+      if(await db.update(storageFor(d),record.token,null)){
+        const parent=d.parent&&index.has(slotName(d.parent))&&await db.read(prefix+d.parent);
+        if(parent)await screen(parent,'New-record draft canceled.');
+        else await present('Draft canceled. Nothing has been posted.',[[btn('Back to section','gw:s:'+w.section)]]);
+      }
+    }else if(action==='back'&&d.step===0&&d.parent){
+      const parent=await db.read(prefix+d.parent);if(parent)await screen(parent);else await showSection(w.section);
+    }else if(action==='edit'||action==='back')await screen(await swap(record,{...d,step:action==='edit'?0:Math.max(0,d.step-1),optionKey:null,digits:'',page:0,search:'',month:null}));
+    else if(action==='skip'&&f?.optional)await assign(record,fields,f,null,'Skipped');
+    else if(action==='keep'&&f&&Object.hasOwn(d.values,f.key))await assign(record,fields,f,d.values[f.key],d.labels[f.key]);
+    else if(action==='type'&&f?.kind==='text'||action==='search'&&f?.kind==='choice'){
+      await focus(record,action==='type'?'text':'search');
+      await present(action==='type'?'Type '+f.label.toLowerCase()+' and send it now. This only edits your draft.':'Type a search term and send it now.',[[btn('Back to form','gw:u:'+slotOf(d))]]);
+    }else if(action==='create'&&f?.create&&index.has(f.create))await screen(await recordFor(index.get(f.create),slotOf(d)));
+    else if(f?.kind==='choice'){
+      if(/^p\d+$/.test(action)){
+        const chosen=filtered(d)[Number(action.slice(1))];
+        if(chosen)await assign(record,fields,f,chosen.value,chosen.label);else await screen(record,'That selection is no longer current.');
+      }else if(['prev','next','sort','clear'].includes(action)){
+        const modifier=action==='sort'?{sort:!d.sort,page:0}:action==='clear'?{search:'',page:0}:{page:Math.max(0,(d.page??0)+(action==='prev'?-1:1))};
+        await screen(await swap(record,{...d,...modifier}));
+      }else await screen(record);
+    }else if(f?.kind==='date'){
+      const month=d.month??today.slice(0,7);
+      if(action==='prevmonth'||action==='nextmonth'){
+        const next=monthMove(month,action==='prevmonth'?-1:1);
+        if(next>='1900-01'&&(f.future?next<='2100-12':next<=today.slice(0,7)))await screen(await swap(record,{...d,month:next}));
+        else await screen(record);
+      }else if(action==='today')await assign(record,fields,f,today);
+      else if(/^d\d{1,2}$/.test(action)){
+        const n=Number(action.slice(1)),date=day(month,n);
+        if(n>0&&n<=daysIn(month)&&(f.future||date<=today))await assign(record,fields,f,date);
+        else await screen(record,'Choose a valid date.');
+      }else await screen(record);
+    }else if(f&&['money','decimal','integer','percent'].includes(f.kind)){
+      if(action==='value')await assign(record,fields,f,d.digits);
+      else{
+        let digits=d.digits;
+        if(/^n[0-9]$/.test(action)&&digits.length<20)digits+=action[1];
+        else if(action==='point'&&f.kind!=='integer'&&!digits.includes('.'))digits=(digits==='-'?'-0':digits||'0')+'.';
+        else if(action==='del')digits=digits.slice(0,-1);
+        else if(action==='sign'&&f.signed)digits=digits.startsWith('-')?digits.slice(1):'-'+digits;
+        await screen(await swap(record,{...d,digits}));
+      }
+    }else await screen(record);
+    return true;
+  };
+}

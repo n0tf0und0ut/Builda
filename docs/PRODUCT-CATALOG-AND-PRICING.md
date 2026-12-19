@@ -1,6 +1,6 @@
 # Product Catalog, Inventory Units and Pricing
 
-Status: consolidated in `feat/customer-order-inventory-reservations` (PR #14); review, automated test execution and staging acceptance remain release gates.
+Status: the existing catalog and exact inventory ledger are extended in the authoritative fork. See [Telegram operations checklist](TELEGRAM-OPERATIONS-CHECKLIST.md) for guided actions and current acceptance status.
 
 ## Product model
 
