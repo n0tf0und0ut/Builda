@@ -16,7 +16,7 @@ const review={kind:'debtPaymentReview',name:'Loan',reviewedPrincipal:'5000',amou
 const stateAt=(today,events)=>replay(events.map((event,i)=>({event:{date,...event},id:'event-'+i,seq:i+1})),today);
 function scenario(state,today,extra){
   const ctx={today,store:{state:async()=>({state}),append:async()=>assert.fail('Preview must not post')}};
-  return {ctx,values:{debt:{name:'Loan',principal:500000,paymentReview:state.debts[0].paymentReview?.id??null},extra}};
+  return {ctx,values:{debt:{name:'Loan',domain:'business',principal:500000,paymentReview:state.debts[0].paymentReview?.id??null},extra}};
 }
 
 test('a verified zero due leaves the full balance and previews an optional payoff without new entries',async()=>{
@@ -32,6 +32,7 @@ test('a verified zero due leaves the full balance and previews an optional payof
   assert.match(text,/Cash after existing protections and extra payment: -\$100\.01 · falls below/);
   await assert.rejects(()=>w.preview(ctx,{...values,extra:'5000.01'}),/exceeds the debt balance/);
   await assert.rejects(()=>w.preview(ctx,{...values,debt:{...values.debt,paymentReview:null}}),/changed/);
+  await assert.rejects(()=>w.preview(ctx,{...values,debt:{...values.debt,domain:'personal'}}),/changed/);
 });
 
 test('stale or absent due reviews do not become zero, and dates must agree with the reviewed amount',async()=>{

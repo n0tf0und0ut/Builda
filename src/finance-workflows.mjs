@@ -98,12 +98,12 @@ function changedBalances(before,after){
 const debtSelect=choice('debt','Debt',select('debts',undefined,x=>x.name+' · '+x.domain,'name'),{create:'finance-debt'});
 const reviewedDebtOptions=async ctx=>(await snapshot(ctx)).state.debts
   .filter(d=>d.balance>0)
-  .map(d=>({value:{name:d.name,principal:d.balance,paymentReview:d.paymentReview?.id??null},
+  .map(d=>({value:{name:d.name,domain:d.domain,principal:d.balance,paymentReview:d.paymentReview?.id??null},
     label:d.name+' · '+d.domain+' · '+usd(d.balance)}));
 const selectedDebt=choice('debt','Outstanding debt',reviewedDebtOptions,{create:'finance-debt'});
 
 function sameReviewedDebt(state,v){
-  const debt=state.debts.find(d=>d.name===v.debt.name);
+  const debt=state.debts.find(d=>d.name===v.debt.name&&d.domain===v.debt.domain);
   if(!debt||debt.balance<=0||debt.balance!==v.debt.principal||(debt.paymentReview?.id??null)!==v.debt.paymentReview)
     throw new BuildaError('The debt or its payment review changed. Select and recheck the debt.');
   return debt;

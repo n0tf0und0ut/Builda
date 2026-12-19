@@ -65,7 +65,7 @@ export function takeHomeDashboard(state, rows, today){
     '',(m.period??'Last finished month')+' recorded owner cash'+(m.periodStatus==='verified'?' · verified':' · not verified'),
     'Withdrawals: '+amount(m.withdrawalsCents)+' | Contributions: '+amount(m.contributionsCents),
     'Net cash received by owner: '+amount(m.netOwnerCashCents)+' (not necessarily sustainable earnings).'];
-  if(whole(m.personalDebtPaidCents)&&m.personalDebtPaidCents>0)
+  if(whole(m.personalDebtPaidCents)&&(m.personalDebtPaidCents>0||(state.summary?.personalDebt??0)>0))
     lines.push('Recorded personal debt paid: '+amount(m.personalDebtPaidCents)+
       ' · Net owner cash after those payments: '+amount(m.netOwnerCashAfterPersonalDebtCents)+
       ' (before other personal spending; benchmark unchanged).');
