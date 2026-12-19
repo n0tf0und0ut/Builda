@@ -1,3 +1,4 @@
+import { debtCoverageHorizon } from '../builda-liquidity.mjs';
 import { BuildaError, correctionEdits, replay } from '../builda-engine.mjs';
 import { checkPeriodWrite } from './period-close.mjs';
 import { randomUUID } from 'node:crypto';
@@ -122,6 +123,26 @@ export const financeWorkflows=[
   debtInterest,
   entry('finance-account','Open cash account',[field('name','Account name'),domain,money('amount','Opening balance')],v=>({kind:'account',...v}),'setup'),
   entry('finance-debt','Record existing debt',[field('name','Debt name'),domain,money('amount','Outstanding principal')],v=>({kind:'debt',...v}),'setup'),
+  {id:'debt-payment-review',title:'Review near-term debt payments',section:'finances',
+    fields:[choice('debt','Outstanding business debt',async ctx=>(await snapshot(ctx)).state.debts
+      .filter(d=>d.domain==='business'&&d.balance>0)
+      .map(d=>({value:{name:d.name,principal:d.balance,paymentReview:d.paymentReview?.id??null},label:d.name+' · '+usd(d.balance)})),{create:'finance-debt'}),
+      field('through','Statement coverage through','date',{future:true,validate:(value,ctx)=>value>=debtCoverageHorizon(ctx.today)||
+        'Choose a date at least 30 calendar days from today.'}),
+      money('amount','Still due through that date (principal and interest)',{min:0}),
+      field('note','Statement or schedule reference')],
+    preview(_ctx,v){return 'Protect $'+v.amount+' in business cash through '+v.through+
+      '. Include all unpaid statements and upcoming payments once; exclude balances already recorded as supplier payables. Confirm zero only if the statement shows nothing due.';},
+    async submit(ctx,v){
+      const {state,version}=await snapshot(ctx);
+      const debt=state.debts.find(d=>d.name===v.debt.name&&d.domain==='business');
+      if(!debt||debt.balance!==v.debt.principal||(debt.paymentReview?.id??null)!==v.debt.paymentReview)
+        throw new BuildaError('The debt or its payment review changed. Select and recheck the debt statement.');
+      await ctx.store.append(ctx.ownerId,{kind:'debtPaymentReview',date:ctx.today,name:debt.name,
+        reviewedPrincipal:(debt.balance/100).toFixed(2),amount:v.amount,through:v.through,note:v.note},
+        {expectedRevision:version,requestKey:ctx.requestKey});
+      return 'Debt payment coverage recorded. No payment was sent or ledger balance changed.';
+    }},
   entry('finance-asset','Record noncash asset',[field('name','Asset name'),domain,money('amount','Opening value')],v=>({kind:'asset',...v}),'setup'),
   entry('finance-ap','Record opening payable',[field('name','Bill or supplier name'),domain,money('amount','Outstanding balance')],v=>({kind:'payable',...v}),'setup'),
   entry('finance-ar','Record opening receivable',[field('name','Receivable name'),domain,money('amount','Outstanding balance')],v=>({kind:'openingReceivable',...v}),'setup'),
@@ -174,9 +195,10 @@ export const financeWorkflows=[
     const s=state.summary;
     return ['Financial milestones',
       'Recorded debt: '+usd(s.debt),
-      s.originalDebt>0?'Principal paid on recorded debt: '+usd(s.originalDebt-s.debt):'No debt baseline recorded.',
+      s.originalDebt>0?'Cumulative principal paid on recorded debt: '+usd(s.originalDebt-s.debt):'No debt baseline recorded.',
       'New borrowing raises the recorded principal baseline. Review current debt alongside cumulative repayment.',
       'Verified sustainable monthly amount: '+(s.sustainable===null?'Not established':usd(s.sustainable)),
+      ...(s.liquidity?.blockers??[]).map(x=>'Cash protection not verified: '+x),
       ...state.levels.map(x=>usd(x.target)+'/month · '+(x.progress===null?'Not established':x.achieved?'Target reached on ledger evidence':'Below target')),
       'Reaching an income target is not enough to leave employment. Review reserves, taxes, insurance, benefits and continued income stability.'].join('\n');
   }},

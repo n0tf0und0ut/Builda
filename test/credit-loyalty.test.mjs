@@ -282,6 +282,15 @@ test('reward ceiling uses observed margin, qualifying-order rate, reserves, liab
   assert.equal(review.redemptionProducts[0].currentStockGrams, 2);
   assert.equal(review.redemptionProducts[0].contributionPerGram, 5000);
   assert.equal(review.customerPatterns[0].customer, 'Jordan');
+  const pending={...state,loyaltyEntitlements:[{status:'unissued',accrued:false}],
+    summary:{...state.summary,sustainable:null,sustainableBeforeUnpricedLoyalty:300000,businessDebt:15000,
+      liquidity:{readyExceptUnpricedLoyalty:true,remainingAfterKnownProtections:1000}}};
+  const pendingReview=rewardReview(pending,date);
+  assert.equal(pendingReview.cashHeadroom,1000);
+  assert.equal(pendingReview.recommendedMaximum,769,'Prospective reward pricing covers the earned promise and projected accrual');
+  assert.equal(rewardReview({...pending,summary:{...pending.summary,
+    liquidity:{readyExceptUnpricedLoyalty:false,remainingAfterKnownProtections:1000}}},date).recommendedMaximum,null);
+
   assert.equal(review.customerPatterns[0].products[0].product, 'Flower');
 });
 

@@ -49,3 +49,7 @@ The current scenario values are gross-profit comparisons before unrecorded custo
 ## Release gate
 
 The assessment layer remains **partially implemented**. The implemented functionality is useful for internal review, but it does not satisfy every acceptance criterion in the target requirements. In particular, complete cash-flow analysis, servicing-cost attribution, external competitive data, advanced liquidity stress testing, recommendation-specific evidence snapshots, and automated forecast-error analysis remain incomplete. Manual owner decision and outcome history is implemented. Do not mark the Business Quality Assessment complete until these capabilities are either implemented with auditable source data and tests or explicitly removed from the approved product requirements.
+
+The [financial goals acceptance](FINANCIAL-GOALS-ACCEPTANCE.md) updates the
+liquidity and income safeguards described above. It supersedes the older
+assessment of those specific capabilities, not the broader completion gate.

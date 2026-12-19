@@ -69,7 +69,8 @@ test('upgrade exact pre-PR Builda with encrypted records, a pending order and hi
   await symlink(dirname(dirname(require.resolve('pg/package.json'))),join(f.directory,'node_modules'),'dir');
   const {PostgresStore: BaselineStore}=await import(pathToFileURL(join(f.directory,'src/store/postgres.mjs')).href);
   const {OrderService: BaselineOrders}=await import(pathToFileURL(join(f.directory,'src/order-service.mjs')).href);
-  const pool=await f.poolFor(await f.createDatabase());
+  const sourceUrl=await f.createDatabase();
+  const pool=await f.poolFor(sourceUrl);
   const previous=new BaselineStore(pool,ledgerKey);
   const previousOrders=new BaselineOrders(previous);
   const owner='upgrade-owner', buyer='490001', date='2025-01-01';
@@ -79,6 +80,9 @@ test('upgrade exact pre-PR Builda with encrypted records, a pending order and hi
   const opening={kind:'account',date,name:'Original cash',domain:'business',amount:'213.17'};
   await previous.migrate();await previousOrders.migrate();
   await previous.append(owner,opening,{requestKey:'original-account'});
+  await previous.append(owner,{kind:'settings',date,businessReserve:'10.00',monthlyTax:'5.00',monthlyWorkingCapital:'12.00',
+    monthlyBusinessExpenses:'0',monthlyPersonalExpenses:'0',personalReserve:'0'});
+  await previous.append(owner,{kind:'debt',date,domain:'business',name:'Migrated debt',amount:'5.00'});
   await previous.append(owner,{kind:'categoryCreate',date,categoryId,name:'Supplies',fields:[]});
   await previous.append(owner,{kind:'product',date,productId,categoryId,name:'Canvas',attributes:{}});
   await previous.append(owner,{kind:'openingStock',date,product:'Canvas',productId,productSnapshot,
@@ -90,7 +94,15 @@ test('upgrade exact pre-PR Builda with encrypted records, a pending order and hi
   const listEvents=async()=>(await pool.query(
     'SELECT seq,id,request_key,event FROM builda_events WHERE owner_id=$1 ORDER BY seq',[owner])).rows;
   const originalEvents=await listEvents();
-  assert.equal(originalEvents.length,6);
+  assert.equal(originalEvents.length,8);
+  const {createDatabaseBackup:createLegacyBackup}=await import(pathToFileURL(join(f.directory,'scripts/database-backup.mjs')).href);
+  const oldArchive=join(f.directory,'legacy-finance.dump.enc');
+  await createLegacyBackup({databaseUrl:sourceUrl,outputPath:oldArchive,backupKey,ledgerKey});
+  const legacyTarget=await f.createDatabase();
+  const legacyRestore=await restoreDatabaseBackup({databaseUrl:legacyTarget,backupPath:oldArchive,backupKey,ledgerKey});
+  assert.equal(legacyRestore.restored,true,'Restore authenticates the original archive summary version');
+  const oldRestored=new PostgresStore(await f.poolFor(legacyTarget),ledgerKey);
+  assert.equal((await oldRestored.state(owner,date)).state.summary.deployable,null,'Do not keep legacy capital guidance after recovery');
   const upgraded=new PostgresStore(pool,ledgerKey);
   const orders=new OrderService(upgraded);
   await upgraded.migrate();await orders.migrate();
@@ -241,4 +253,40 @@ test('Telegram records, reconciles and closes twelve months; offline recovery pr
   await callback('owner:open');await click('Finances');await click('Monthly close');
   assert.match(bot.last().text,/MONTHLY CLOSE · 2025-12[\s\S]*Closed/);
   assert.equal(bot.sent(),1,'The restored dashboard continued as the same message');
+});
+
+test('Telegram verifies a debt payment horizon without posting cash or principal', {skip:!enabled},async t=>{
+  const f=await fixture(t), pool=await f.poolFor(await f.createDatabase());
+  const store=new PostgresStore(pool,ledgerKey), owner='debt-review-telegram';
+  await store.migrate();await new OrderService(store).migrate();
+  t.mock.method(Date,'now',()=>Date.parse('2026-07-10T17:00:00Z'));
+  for(const event of [
+    {kind:'account',name:'Operating',amount:'3000',domain:'business'},
+    {kind:'debt',name:'Loan',amount:'1500',domain:'business'},
+    {kind:'settings',businessReserve:'500',monthlyTax:'120',monthlyWorkingCapital:'80',personalReserve:'0',
+      monthlyBusinessExpenses:'0',monthlyPersonalExpenses:'0'},
+  ])await store.append(owner,{...event,date:'2026-07-10'});
+  const bot=telegram(store,owner);
+  await bot.callback('owner:open');await bot.click('Finances');
+  await bot.click('Review near-term debt payments');await bot.click(/Loan/);
+  await bot.click('Today');assert.match(bot.last().text,/30 calendar days/);
+  await bot.click('Later');await bot.click('15');
+  await bot.digits('420');await bot.click('Use amount');
+  await bot.click('Type Statement or schedule reference');await bot.say('Fixture lender statement');
+  await store.append(owner,{kind:'debtPaymentReview',date:'2026-07-10',name:'Loan',reviewedPrincipal:'1500',
+    through:'2026-08-15',amount:'550',note:'A newer reviewed statement'});
+  await bot.click('Confirm');
+  assert.match(bot.last().text,/choice changed|payment review changed/);
+  assert.equal((await store.state(owner)).state.summary.liquidity.protections.scheduledDebt,55000);
+  await bot.click('Cancel');await bot.callback('gw:o:debt-payment-review');await bot.click(/Loan/);
+  await bot.click('Later');await bot.click('15');
+  await bot.digits('420');await bot.click('Use amount');
+  await bot.click('Type Statement or schedule reference');await bot.say('Updated lender statement');
+  await bot.click('Confirm');
+  assert.match(bot.last().text,/No payment was sent/);
+  const {state}=await store.state(owner);
+  assert.equal(state.summary.businessCash,300000);
+  assert.equal(state.summary.businessDebt,150000);
+  assert.equal(state.summary.liquidity.protections.scheduledDebt,42000);
+  assert.equal(state.summary.deployable,188000);
 });

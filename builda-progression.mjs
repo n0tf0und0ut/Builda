@@ -1,3 +1,15 @@
+// Cents from a verified month. Investing outflows still use real cash; one-off
+// asset sale receipts cannot substitute for recurring operating collections.
+export function monthlyOwnerCashCapacity(month, settings) {
+  // Pre-change D1 checkpoints lack evidence of gross proceeds, even if recorded
+  // gain was zero. Fail closed until rebuilt from ledger events; PG replays them.
+  if (!Number.isSafeInteger(month.assetDisposalProceeds)) return null;
+  return Math.min(
+    month.netProfit - Math.max(0, month.assetGain ?? 0),
+    month.businessCashFlow - month.assetDisposalProceeds,
+  ) - month.debtRepaid - settings.monthlyTax - settings.monthlyWorkingCapital;
+}
+
 export function milestoneObserver(amounts, confirmed, emit) {
   const prior = new Map();
   function observe(metric, value, threshold, date, condition = value >= threshold) {
@@ -20,15 +32,12 @@ export function milestoneObserver(amounts, confirmed, emit) {
       const k = when.toISOString().slice(0, 7),
         m = amounts.get(k);
       if (!confirmed(k, date) || !m) return;
-      free.push(
-        Math.min(m.netProfit - Math.max(0, m.assetGain ?? 0), m.businessCashFlow) -
-          m.debtRepaid -
-          settings.monthlyTax -
-          settings.monthlyWorkingCapital,
-      );
+      const available = monthlyOwnerCashCapacity(m, settings);
+      if (available === null) return;
+      free.push(available);
     }
     const income = Math.max(0, Math.min(cash - reserve - payables, ...free));
-    for (const level of [240000, 300000, 350000]) observe('monthly income ' + level, income, level, date);
+    for (const level of [240000, 300000, 350000]) observe('historical monthly cash capacity before all obligations ' + level, income, level, date);
   };
 }
 // Reconstruct milestones from effective records so historical corrections propagate.
@@ -91,9 +100,12 @@ export function forecast(state, today) {
   for (let i = 0; i < 6; i++) {
     when.setUTCMonth(when.getUTCMonth() - 1);
     const period = when.toISOString().slice(0, 7);
-    if (!state.closedMonths.includes(period)) break;
+    if (!state.verifiedMonths?.includes(period)) break;
     const m = state.monthly.find((x) => x.month === period);
-    samples.unshift({ period, netCash: m.businessCashFlow - m.debtRepaid });
+    if (!m||!Number.isSafeInteger(m.assetDisposalProceeds)) break;
+    // Projection models cash after principal and actual historical investments,
+    // excluding asset sales as a repeatable funding source.
+    samples.unshift({ period, netCash: m.businessCashFlow - m.assetDisposalProceeds - m.debtRepaid });
   }
   if (samples.length < 3) return { samples, scenarios: null };
   const values = samples.map((s) => s.netCash).sort((a, b) => a - b);

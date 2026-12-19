@@ -168,7 +168,29 @@ async function databaseSchema(client) {
     throw new Error('Database schema migration versions are incomplete or unsupported by this application revision.');
   return {names,schemaVersions};
 }
-async function captureSnapshot(client,store,asOfDate,{manifestTables=null}={}) {
+// Authenticate older archives against the summary definition used to create
+// them. This legacy projection is never used for advice or live reporting.
+function backupFinancialSummary(state,asOfDate,version){
+  if(version===2)return state.summary;
+  const {liquidity,sustainableBeforeUnpricedLoyalty,...legacy}=state.summary;
+  const c=state.settings;
+  if(!c)return legacy;
+  const dt=new Date(asOfDate+'T00:00:00Z');
+  dt.setUTCDate(1);
+  const lastSix=Array.from({length:6},()=>{
+    dt.setUTCMonth(dt.getUTCMonth()-1);
+    return dt.toISOString().slice(0,7);
+  });
+  legacy.deployable=Math.max(0,legacy.businessCash-c.businessReserve-c.monthlyTax-legacy.businessPayables-c.monthlyWorkingCapital);
+  const verified=lastSix.map(k=>state.verifiedMonths.includes(k)?state.monthly.find(m=>m.month===k):null);
+  legacy.sustainable=verified.every(Boolean)
+    ?Math.max(0,Math.min(legacy.businessCash-c.businessReserve-legacy.businessPayables,...verified.map(m=>
+      Math.min(m.netProfit-Math.max(0,m.assetGain??0),m.businessCashFlow)-m.debtRepaid-c.monthlyTax-c.monthlyWorkingCapital)))
+    :null;
+  return legacy;
+}
+
+async function captureSnapshot(client,store,asOfDate,{manifestTables=null,financialSummaryVersion=2}={}) {
   const {names,schemaVersions}=await databaseSchema(client);
   const tableCounts={};
   // Older authenticated manifests did not list workflow tables. Preserve compatibility.
@@ -248,7 +270,7 @@ async function captureSnapshot(client,store,asOfDate,{manifestTables=null}={}) {
       notificationStateHash:stableHash(notifications),
       customerCreditLiability:state.summary?.customerCreditLiability??null,
       loyaltyRewardPayable:state.summary?.loyaltyRewardPayable??null,
-      financialSummaryHash:stableHash(state.summary??null),
+      financialSummaryHash:stableHash(backupFinancialSummary(state,asOfDate,financialSummaryVersion)),
     });
   }
   return {schemaVersions,tableCounts,owners:ownerSnapshots};
@@ -312,7 +334,7 @@ async function createDatabaseBackup({databaseUrl=required('DATABASE_URL'),output
       postgresMajor:major,pgDumpVersion,
       encryptedFile:path.basename(absolute),encryptedBytes:encryptedStat.size,
       ciphertextSha256:await hashFile(encryptedPath),encryption,
-      ...snapshotData,
+      ...snapshotData,financialSummaryVersion:2,
     };
     manifest.hmac=manifestMac(manifest,backupKey);
     const manifestTemp=path.join(temporary,'manifest.json');
@@ -344,6 +366,8 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
   if(JSON.stringify(manifest.schemaVersions?.ledger)!==JSON.stringify([1])||
       JSON.stringify(manifest.schemaVersions?.application)!==JSON.stringify([1,2]))
     throw new Error('Backup schema migration versions are unsupported by this application revision.');
+  const financialSummaryVersion=manifest.financialSummaryVersion??1;
+  if (![1,2].includes(financialSummaryVersion))throw new Error('Unsupported backup financial summary version.');
   if(databaseFingerprint(databaseUrl)===manifest.sourceDatabaseFingerprint)
     throw new Error('Restore target resolves to the source database. A separate database is required.');
   if(await hashFile(backupPath)!==manifest.ciphertextSha256)
@@ -369,7 +393,7 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     const client=await pool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const restored=await captureSnapshot(client,store,manifest.asOfDate,{manifestTables:Object.keys(manifest.tableCounts)});
+      const restored=await captureSnapshot(client,store,manifest.asOfDate,{manifestTables:Object.keys(manifest.tableCounts),financialSummaryVersion});
       await client.query('COMMIT');
       if(JSON.stringify(restored.schemaVersions)!==JSON.stringify(manifest.schemaVersions))
         throw new Error('Restored database schema versions do not match the backup manifest.');

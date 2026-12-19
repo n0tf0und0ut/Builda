@@ -160,7 +160,7 @@ test('monthly profit per hour remains unknown when any sale time is unrecorded',
   assert.equal(summary.profitPerHour,null);
 });
 
-test('financial summary distinguishes recorded operating profit from business cash flow', async () => {
+test('financial summary does not call net earnings or investing cash operating profit or pure operating cash', async () => {
   const state = {
     summary: {
       businessCash: 10000, personalCash: 5000, inventory: 2000,
@@ -176,9 +176,9 @@ test('financial summary distinguishes recorded operating profit from business ca
     store: { state: async () => ({ state, rows: [] }) },
     ownerId: '42', updateId: 3, today: '2026-12-17',
   });
-  assert.match(result.text, /Operating profit \(recorded period\): \$75\.00/);
-  assert.match(result.text, /Business cash flow \(recorded period\): \$-25\.00/);
-  assert.match(result.text, /Profit and cash flow are different measures/);
+  assert.match(result.text, /Recorded net profit \(includes gains or losses on asset sales\): \$75\.00/);
+  assert.match(result.text, /Recorded operating and investing cash activity: \$-25\.00/);
+  assert.match(result.text, /excludes financing and owner transfers/);
   assert.match(result.text, /gross margin 80.0%/);
   assert.match(result.text, /revenue \$100\.00; COGS \$20\.00/);
   assert.match(result.text, /operating expenses \$5\.00/);
@@ -200,8 +200,8 @@ test('cash scenario command reuses the deterministic engine without writing ledg
   const ctx = { store, ownerId: '42', updateId: 2, today: '2026-12-17' };
   const result = await executeText('/simulate 6 | 500.00 | 100.00 | 50.00 | 100.00 | 0.00 | 100.00 | 500.00', ctx);
   assert.match(result.text, /CASH RESILIENCE SCENARIOS/);
-  assert.match(result.text, /Conservative ending unallocated cash/);
-  assert.match(result.text, /First shortfall month/);
+  assert.match(result.text, /Conservative ending bank cash/);
+  assert.match(result.text, /First protection breach/);
   assert.match(result.text, /not a prediction/);
   assert.equal(appends, 0);
   await assert.rejects(

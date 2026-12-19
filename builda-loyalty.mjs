@@ -92,7 +92,8 @@ export function rewardReview(state, today) {
   const averageCogs = qualifyingEconomics.length ? Math.round(qualifyingEconomics.reduce((a, b) => a + b.cogs, 0) / qualifyingEconomics.length) : null;
   const averageVariableCost = qualifyingEconomics.length ? Math.round(qualifyingEconomics.reduce((a, b) => a + b.variableCost, 0) / qualifyingEconomics.length) : null;
   const averageSaleCredit = qualifyingEconomics.length ? Math.round(qualifyingEconomics.reduce((a, b) => a + b.saleCredits, 0) / qualifyingEconomics.length) : null;
-  const sustainable = state.summary?.sustainable ?? null;
+  const sustainable = state.summary?.sustainable ?? state.summary?.sustainableBeforeUnpricedLoyalty ?? null;
+  const liquidity=state.summary?.liquidity;
   const businessCash = state.summary?.businessCash ?? null;
   const reserve = state.settings?.businessReserve ?? null;
   const monthlyTaxProvision = state.settings?.monthlyTax ?? 0;
@@ -101,9 +102,12 @@ export function rewardReview(state, today) {
   const pendingRewardPayable = state.summary?.loyaltyRewardPayable ?? 0;
   const businessPayables = state.summary?.businessPayables ?? 0;
   const businessDebt = state.summary?.businessDebt ?? 0;
-  const cashHeadroom = businessCash === null || reserve === null
-    ? null : Math.max(0, businessCash - reserve - monthlyTaxProvision - workingCapitalProvision -
-      issuedCreditLiability - pendingRewardPayable - businessPayables);
+  // The denominator below explicitly prices unvalued entitlements. Reuse
+  // verified cash after known protections, rather than classifying the
+  // prospective obligation as spendable or blocking its own valuation.
+  const cashHeadroom=liquidity?(liquidity.readyExceptUnpricedLoyalty?liquidity.remainingAfterKnownProtections:null)
+    :businessCash===null||reserve===null||businessDebt>0?null:
+      Math.max(0,businessCash-reserve-monthlyTaxProvision-workingCapitalProvision-issuedCreditLiability-pendingRewardPayable-businessPayables);
   const unvaluedEntitlements = (state.loyaltyEntitlements ?? []).filter(
     (e) => e.status === 'unissued' && !e.accrued,
   ).length;
@@ -113,6 +117,7 @@ export function rewardReview(state, today) {
   if (sustainable === null) missing.push('six verified months and the sustainable-income calculation');
   if (marginCeiling === null || marginCeiling <= 0) missing.push('positive realized gross profit on qualifying orders');
   if (reserve === null) missing.push('configured business operating reserve');
+  if (cashHeadroom===null&&businessDebt>0) missing.push('verified near-term business debt payments');
   const grossProfitRewardCeiling = marginCeiling === null ? null : Math.max(0, marginCeiling - 1);
   const incomeCeilings = [240000, 300000, 350000].map((target) => {
     const headroom = sustainable === null ? null : Math.max(0, sustainable - target);

@@ -1,5 +1,6 @@
+import { debtCoverageHorizon, liquidityReview } from './builda-liquidity.mjs';
 import { parseCategoryFields, validateProductAttributes, validatePricing, quantityInNanograms, quotePrice } from './builda-catalog.mjs';
-import { progressHistory, forecast } from './builda-progression.mjs';
+import { progressHistory, forecast, monthlyOwnerCashCapacity } from './builda-progression.mjs';
 import { beginEntry } from './builda-journal.mjs';
 import { strategyState, capitalPlan } from './builda-strategy.mjs';
 // Builda: deterministic, replayable USD/weight ledger. No external financial actions.
@@ -93,6 +94,7 @@ const monthRow = (months, date) => {
       cogs: 0,
       expenses: 0,
       businessCashFlow: 0,
+      assetDisposalProceeds: 0,
       debtRepaid: 0,
       minutes: 0,
     });
@@ -117,6 +119,7 @@ export const kinds = [
   'expense',
   'transfer',
   'debt',
+  'debtPaymentReview',
   'repay',
   'product',
   'customer',
@@ -160,6 +163,7 @@ export const kinds = [
   'strategyOutcome',
 ];
 const nonfinancial = new Set([
+  'debtPaymentReview',
   'order',
   'demand',
   'decision',
@@ -355,6 +359,16 @@ export function applyRow(books, { event: e, id, seq }, today) {
     aliases.set(aliasId, { aliasId, primaryId, linkId: id });
     return;
   }
+  if (e.kind === 'debtPaymentReview') {
+    const debt=entity(debts,e.name,'Debt');
+    check(debt.domain==='business'&&debt.balance>0,'Choose an outstanding business debt.');
+    check(validDate(e.through)&&e.through>=debtCoverageHorizon(e.date),'Verify payments covering at least the next 30 days.');
+    // Stale forms and historical corrections cannot silently attach a review to a different balance.
+    if (money(e.reviewedPrincipal,true)===debt.balance)
+      debt.paymentReview={id,amount:money(e.amount,true),through:e.through,source:name(e.note)};
+    else debt.paymentReview=null;
+    return;
+  }
   const m = monthRow(months, e.date);
   const period = m.month;
   const monthEnd = () => new Date(Date.parse(e.date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 7) !== period;
@@ -434,6 +448,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
       check(c <= d.balance, 'Repayment exceeds debt.');
       cash(account(e.account, d.domain), -c);
       d.balance -= c;
+      d.paymentReview = null;
       if (d.domain === 'business') m.debtRepaid = add(m.debtRepaid, c);
       break;
     }
@@ -1016,6 +1031,7 @@ export function applyRow(books, { event: e, id, seq }, today) {
       check(debt.domain === a.domain, 'Choose an account in the debt domain.');
       debt.original = add(debt.original, c);
       debt.balance = add(debt.balance, c);
+      debt.paymentReview = null;
       cash(a, c);
       break;
     }
@@ -1047,6 +1063,9 @@ export function applyRow(books, { event: e, id, seq }, today) {
       asset.disposed = true;
       if (a.domain === 'business') {
         m.businessCashFlow = add(m.businessCashFlow, c);
+        // Disclose proceeds separately so the recurring-income screen cannot treat them as operating receipts.
+        if (m.assetDisposalProceeds !== undefined)
+          m.assetDisposalProceeds = add(m.assetDisposalProceeds, c);
         m.assetGain = add(m.assetGain ?? 0, gain);
       }
       break;
@@ -1272,6 +1291,8 @@ export function replay(rows, today, {asOf=today} = {}) {
         const targetEvent = originals.get(target).event;
         check(targetEvent.kind !== 'customerAlias' && replacement?.kind !== 'customerAlias',
           'Change a profile grouping through its dedicated workflow, not a ledger correction.');
+        check(targetEvent.kind!=='debtPaymentReview'&&replacement?.kind!=='debtPaymentReview',
+          'Record a new debt-payment review rather than changing the previous review.');
         check(!['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(targetEvent.kind),
           'Credit and loyalty liability events require an explicit, reasoned adjustment; they cannot be voided or replaced directly.');
         check(!replacement || !['creditIssue', 'creditAdjustment', 'rewardIssue', 'rewardValueApproved', 'loyaltyAdjustment'].includes(replacement.kind),
@@ -1464,6 +1485,11 @@ export function reportBooks(
       add(add(businessCash, inventory), businessReceivables),
       add(businessAssets, -add(add(add(businessDebt, businessPayables), books.customerCreditLiability ?? 0), books.loyaltyRewardPayable ?? 0)),
     );
+  const liquidity=liquidityReview({today,settings,businessCash,businessDebt,businessPayables,
+    businessAccountKnown:totals?!!totals.businessAccounts:a.some(x=>x.domain==='business'),debts:d,
+    customerCreditLiability:books.customerCreditLiability??0,loyaltyRewardPayable:books.loyaltyRewardPayable??0,
+    unpricedLoyalty:books.rewardValue==null&&[...books.loyaltyEntitlements.values()].some(x=>x.status==='unissued'),
+  });
   const monthly = [...months.values()].sort((a, b) => a.month.localeCompare(b.month)).map(monthSummary);
   const lastSix = Array.from({ length: 6 }, (_, i) => {
     const date = new Date(today + 'T00:00:00Z');
@@ -1490,33 +1516,17 @@ export function reportBooks(
     settings &&
     firstDate &&
     lastSix.every((k) => verifiedMonths.includes(k) && monthly.some((m) => m.month === k));
-  const sustainable = qualifying
-    ? Math.max(
-        0,
-        Math.min(
-          ...lastSix.map((k) => {
-            const m = monthly.find((x) => x.month === k);
-            return (
-              Math.min(m.netProfit - Math.max(0, m.assetGain ?? 0), m.businessCashFlow) -
-              m.debtRepaid -
-              settings.monthlyTax -
-              settings.monthlyWorkingCapital
-            );
-          }),
-          businessCash - settings.businessReserve - businessPayables,
-        ),
-      )
-    : null;
-  const deployable = settings
-    ? Math.max(
-        0,
-        businessCash -
-          settings.businessReserve -
-          settings.monthlyTax -
-          businessPayables -
-          settings.monthlyWorkingCapital,
-      )
-    : null;
+  const verifiedCapacity=qualifying
+    ? lastSix.map(k=>monthlyOwnerCashCapacity(monthly.find(m=>m.month===k),settings))
+    : [];
+  const sustainable=liquidity.available!==null&&verifiedCapacity.length===6&&verifiedCapacity.every(n=>n!==null)
+    ?Math.max(0,Math.min(liquidity.available,...verifiedCapacity)):null;
+  // Only the reward-pricing review may evaluate a proposed price against
+  // otherwise verified capacity; an unpriced promise still locks all live draws.
+  const sustainableBeforeUnpricedLoyalty=sustainable===null&&liquidity.readyExceptUnpricedLoyalty&&
+    verifiedCapacity.length===6&&verifiedCapacity.every(n=>n!==null)
+      ?Math.max(0,Math.min(liquidity.remainingAfterKnownProtections,...verifiedCapacity)):null;
+  const deployable = liquidity.available;
   const debt = add(personalDebt, businessDebt),
     originalDebt = totals ? (totals.originalDebt ?? 0) : sum(d, (x) => x.original);
   const insights = [];
@@ -1648,7 +1658,9 @@ export function reportBooks(
       debt,
       originalDebt,
       deployable,
+      liquidity,
       sustainable,
+      sustainableBeforeUnpricedLoyalty,
       delivery,
       pickup,
       personalRunway: settings?.monthlyPersonalExpenses
@@ -1700,7 +1712,7 @@ export function simulate(
     invest = money(reinvestment, true),
     reserve = money(reserves, true),
     income = money(personalIncome, true);
-  check(state.summary.deployable !== null, 'Set capital provisions first.');
+  check(state.summary.deployable !== null, 'Verify the current cash protections and debt payment coverage before allocating funds.');
   check(
     repay + invest + reserve + income <= state.summary.deployable,
     'Allocation exceeds deployable business capital.',
@@ -1712,6 +1724,12 @@ export function simulate(
   const stressStart = int(base - one),
     stressMonthly = int(surplus - shock),
     stressEnd = int(stressStart + stressMonthly * n);
+  const firstBreach=(initial,end)=>initial<0?0:
+    stressMonthly<0&&end<0?Math.floor(initial/-stressMonthly)+1:null;
+  const protectionCents=state.summary.liquidity?.cashAfterProtections==null?
+    state.summary.businessCash-state.summary.deployable:
+    state.summary.businessCash-state.summary.liquidity.cashAfterProtections;
+  const headroomStart=int(stressStart-protectionCents),headroomEnd=int(stressEnd-protectionCents);
   const firstShortfall =
     stressStart < 0
       ? 0
@@ -1734,10 +1752,15 @@ export function simulate(
       name: ['Conservative', 'Baseline', 'Optimistic'][i],
       factor: f,
       endingUnallocatedCash: int(base + Math.round(surplus * f) * n),
+      endingBankCash:int(base+reserve+Math.round(surplus*f)*n),
+      endingProtectionHeadroom:int(base-protectionCents+Math.round(surplus*f)*n),
     })),
     stress: {
       endingUnallocatedCash: stressEnd,
       firstShortfallMonth: firstShortfall,
+      endingBankCash:int(stressEnd+reserve),
+      endingProtectionHeadroom:headroomEnd,
+      firstProtectionBreachMonth:firstBreach(headroomStart,headroomEnd),
       reserveFloorBreached: Math.min(stressStart, stressEnd) + reserve < state.settings.businessReserve,
     },
     alternatives: {
@@ -1746,6 +1769,6 @@ export function simulate(
       cashCommitted: repay + invest + reserve + income,
       personalCashAfterDraw: add(state.summary.personalCash, income),
     },
-    note: 'Illustrative retained cash only; reserves remain owned, reinvestment returns are not assumed. Stress uses your entered monthly reduction and one-time cost, not a prediction.',
+    note: 'Illustration, not a prediction. Existing protections remain ring-fenced at their current amounts throughout this scenario; actual liability timing and later provisions may change. New reserves are still owned and reinvestment returns are not assumed.',
   };
 }
