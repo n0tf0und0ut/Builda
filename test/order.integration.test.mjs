@@ -328,6 +328,16 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const settled=(await orders.detail(owner,mixed.id)).order;
     assert.equal(settled.status,'completed');
     assert.equal(settled.payment_status,'paid');
+    const saleId=settledHistory.at(-1).id;
+    assert.deepEqual([...await store.protectedOrderSaleIds(owner,[saleId])],[saleId]);
+    for (const edit of [
+      { kind:'correct',target:saleId,reason:'Test generic void',replacement:null },
+      { kind:'correctGroup',edits:[{target:saleId,reason:'Test grouped void',replacement:null},
+        {target:settledHistory[0].id,reason:'Second reviewed activity',replacement:null}] },
+    ]) await assert.rejects(store.append(owner,{date,...edit}),/settles a completed order/);
+    assert.equal((await store.events(owner)).length,settledHistory.length);
+    assert.equal((await orders.detail(owner,mixed.id)).order.payment_status,'paid');
+
     const reservations=await pool.query('SELECT status FROM builda_inventory_reservations WHERE order_id=$1',[mixed.id]);
     assert.deepEqual(reservations.rows.map(x=>x.status),['consumed']);
     assert.equal(customerNotices.length,1);

@@ -282,6 +282,21 @@ export class PostgresStore {
       managedPeriod:true,note:reason.trim()},{expectedRevision});
   }
 
+  async protectedOrderSaleIds(ownerId, candidates, client=this.pool) {
+    const ids=[...new Set(candidates.filter(id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))];
+    if(!ids.length)return new Set();
+    const table=await client.query("SELECT to_regclass('builda_orders') IS NOT NULL AS available");
+    if(!table.rows[0]?.available)return new Set();
+    const {rows}=await client.query(`
+      SELECT DISTINCT line.sale_id::text
+      FROM builda_orders AS orders
+      CROSS JOIN LATERAL unnest(orders.sale_event_ids) AS line(sale_id)
+      WHERE orders.owner_id=$1 AND (orders.status='completed' OR orders.payment_status='paid')
+        AND orders.sale_event_ids && $2::uuid[] AND line.sale_id=ANY($2::uuid[])
+    `,[String(ownerId),ids]);
+    return new Set(rows.map(row=>row.sale_id));
+  }
+
   async append(ownerId, event, { requestKey = crypto.randomUUID(), id = crypto.randomUUID(), created = Date.now(), expectedRevision } = {}) {
     const owner = String(ownerId);
     const client = await this.pool.connect();
@@ -314,6 +329,10 @@ export class PostgresStore {
           throw new BuildaError('The ledger changed. Refresh the period before confirming.');
       }
       checkPeriodWrite(current,validatedEvent);
+      const edits=correctionEdits(validatedEvent);
+      if(edits && (await this.protectedOrderSaleIds(owner,edits.map(edit=>edit.target),client)).size)
+        throw new BuildaError('This sale settles a completed order. Generic corrections cannot reverse it.');
+
       if(isPeriodAction && validatedEvent.kind==='reconcile') {
         const status=periodStatus(current,validatedEvent.date.slice(0,7),today);
         const account=status.accounts.find(a=>a.name===validatedEvent.account);

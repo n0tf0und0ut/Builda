@@ -124,9 +124,12 @@ async function snapshot(store, ownerId, kind, date) {
       if(edits)for(const x of edits)revised.set(x.target,x.replacement);
       else history.push(r);
     }
-    const choices=history.map(r=>({...r,event:revised.has(r.id)?revised.get(r.id):r.event}))
+    const recent=history.map(r=>({...r,event:revised.has(r.id)?revised.get(r.id):r.event}))
       .filter(r=>r.event && !r.event.managedPeriod && (kind==='void'||['expense','inflow','transfer'].includes(r.event.kind)))
-      .slice(-30).reverse().map(r=>({label:'#'+r.seq+' '+r.event.date+' · '+r.event.kind+(r.event.amount?' · $'+r.event.amount:''),value:r.id,event:r.event}));
+      .slice(-30).reverse();
+    const protectedIds=kind==='void' ? await store.protectedOrderSaleIds?.(ownerId,recent.filter(r=>r.event.kind==='sale').map(r=>r.id)) : null;
+    const choices=recent.filter(r=>!protectedIds?.has(r.id))
+      .map(r=>({label:'#'+r.seq+' '+r.event.date+' · '+r.event.kind+(r.event.amount?' · $'+r.event.amount:''),value:r.id,event:r.event}));
     return {history:choices,version};
   }
   return {

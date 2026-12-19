@@ -71,3 +71,18 @@ test('guided amount correction preserves original date and fields and verifies r
   assert.equal(result.target,target);assert.equal(result.reason,'Statement total');
   assert.deepEqual(result.replacement,{...original,amount:'24'});
 });
+
+test('guided void offers ordinary ledger sales but not completed order settlements',async()=>{
+  const f=fixture();
+  const sale1='98ca5da3-a5b3-5db8-146c-3a87d915dc61', sale2='e751664f-3300-30b5-3d8e-b15634012857';
+  const event={kind:'sale',date:'2026-12-01',amount:'25.00'};
+  f.store.state=async()=>({version:2,state:{},rows:[{id:sale1,seq:1,event},{id:sale2,seq:2,event}]});
+  f.store.protectedOrderSaleIds=async (owner,ids)=>{
+    assert.equal(owner,ownerId);assert.deepEqual(ids,[sale2,sale1]);return new Set([sale2]);
+  };
+  await f.callback('acct');await f.tap('Void a ledger entry');
+  const labels=f.screen().keyboard.inline_keyboard.flat().map(b=>b.text);
+  assert.ok(labels.some(b=>b.startsWith('#1 ')));
+  assert.ok(!labels.some(b=>b.startsWith('#2 ')));
+  assert.equal(f.events.size,0);
+});
