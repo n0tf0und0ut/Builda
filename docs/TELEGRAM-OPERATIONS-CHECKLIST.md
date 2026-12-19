@@ -43,12 +43,13 @@ ledger is needed.
   without invalidating earlier authenticated manifests.
 - [ ] Verified customer consent/linking and cross-record consolidation spanning
   existing orders, credit, loyalty and historical records.
-- [ ] Universal draft instances for multiple drafts of the same operation.
+- [x] Multiple independent drafts, including more than one draft of the same operation.
 - [ ] Complete guided correction across all existing activity types; broad test of
   every legacy entrypoint and notification lifecycle.
-- [ ] One integrated simulated Telegram journey from blank database through
-  full-year close and operational recovery. Targeted onboarding, close and recovery
-  tests are separate today.
+- [ ] A full-year simulation and combined operational recovery with live-order history.
+  The automated blank-database journey covers account/catalog setup, sale, physical
+  count, statement reconciliation, month close, and Telegram ledger restore into a
+  disposable database. The separate full archive test exercises operational state.
 - [ ] Exact fork GitHub CI, final independent review and authorized protected or
   standard merge. Do not bypass tests, review or deployment safeguards.
 

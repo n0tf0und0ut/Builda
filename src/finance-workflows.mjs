@@ -118,14 +118,40 @@ export const financeWorkflows=[
       ...rewards.map(x=>x.earnedDate+' · '+x.status),
       exceptions.length+' unresolved correction exceptions.'].join('\n')};
   }},
+  {id:'finance-progress',section:'insights',title:'Financial milestones',readOnly:true,fields:[],async submit(ctx){
+    const {state}=await snapshot(ctx);
+    const s=state.summary;
+    return ['Financial milestones',
+      'Recorded debt: '+usd(s.debt),
+      s.originalDebt>0?'Principal paid on recorded debt: '+usd(s.originalDebt-s.debt):'No debt baseline recorded.',
+      'New borrowing raises the recorded principal baseline. Review current debt alongside cumulative repayment.',
+      'Verified sustainable monthly amount: '+(s.sustainable===null?'Not established':usd(s.sustainable)),
+      ...state.levels.map(x=>usd(x.target)+'/month · '+(x.progress===null?'Not established':x.achieved?'Target reached on ledger evidence':'Below target')),
+      'Reaching an income target is not enough to leave employment. Review reserves, taxes, insurance, benefits and continued income stability.'].join('\n');
+  }},
+  {id:'finance-ledger-history',section:'finances',title:'Financial activity history',readOnly:true,
+    fields:[choice('view','Show',choices('all','cash','debt','bills','collections','corrections')),field('start','On or after','date',{optional:true}),field('end','On or before','date',{optional:true,validate:(date,_c,v)=>!v.start||date>=v.start||'Choose a date on or after the starting date.'})],async submit(ctx,v){
+      const {rows}=await snapshot(ctx);
+      const kinds={cash:['account','transfer','inflow','expense','reconcile'],debt:['debt','borrow','repay'],
+        bills:['bill','payable','payPayable'],collections:['openingReceivable','collect'],corrections:['correct','correctionBatch']};
+      const names={account:'Open account',transfer:'Transfer',inflow:'Cash received',expense:'Expense',reconcile:'Reconciliation',
+        debt:'Debt opening',borrow:'Borrowing',repay:'Principal repayment',bill:'Supplier bill',payable:'Opening payable',
+        payPayable:'Bill payment',openingReceivable:'Opening receivable',collect:'Collection',correct:'Correction',correctionBatch:'Correction batch'};
+      const shown=[...rows].reverse().filter(x=>(v.view==='all'||kinds[v.view]?.includes(x.event.kind))&&(!v.start||x.event.date>=v.start)&&(!v.end||x.event.date<=v.end));
+      return ['Financial activity · '+v.view,'Original postings and corrections are shown separately.',
+        ...shown.map(({event:e})=>[e.date,names[e.kind]??'Recorded activity',e.name??e.account??e.product,e.amount?'$'+e.amount:''].filter(Boolean).join(' · ')),
+        shown.length?'':'No matching activity.'].filter(Boolean).join('\n');
+  }},
   {id:'finance-credit-history',title:'Customer credit history',section:'finances',fields:[person],async submit(ctx,v){
     const {state}=await snapshot(ctx);
     const c=state.customers.find(x=>x.id===v.customer);
     if(!c)throw new BuildaError('Choose an existing customer.');
     const credits=state.customerCredits.filter(x=>x.customerId===c.id);
+    const applications=(state.creditApplications??[]).filter(x=>x.customerId===c.id);
     const adjustments=state.creditAdjustments.filter(x=>x.customerId===c.id);
     return {text:[c.name+' · customer credit','Available: '+usd(c.creditBalance),
       ...credits.map(x=>x.issuedDate+' · '+x.type+' · '+usd(x.remaining)+' remaining of '+usd(x.original)+' · '+x.reason),
+      ...applications.map(x=>{const order=state.loyaltyOrders.find(o=>o.id===x.orderId);return (order?.date?order.date+' · ':'')+'Applied '+usd(x.amount)+' to a purchase';}),
       ...adjustments.map(x=>x.date+' · reduced '+usd(x.amount)+' · '+x.reason),
       credits.length?'':'No credits recorded.'].filter(Boolean).join('\n')};
   }},

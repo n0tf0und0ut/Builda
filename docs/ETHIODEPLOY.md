@@ -14,9 +14,9 @@ Builda is a long-running Telegram polling bot, not an HTTP web service. Deploy i
 
 ## Create the production project
 
-1. Sign in to EthioDeploy with the GitHub account that owns `n0tf0und0ut/Builda`.
+1. Sign in to EthioDeploy with the GitHub account that owns `notfoundout/Builda`.
 2. Install the EthioDeploy GitHub App and grant it access to this repository only.
-3. Create a new project from `n0tf0und0ut/Builda`, using the protected `main` branch.
+3. Create a new project from `notfoundout/Builda`, using `main` once required checks and owner approval are satisfied.
 4. Set the service type to **Background Worker**.
 5. Leave the install/build commands at their Node.js defaults. Set the start command to `npm start` if it is not auto-detected.
 6. Add a managed PostgreSQL addon. Use the injected `DATABASE_URL`; do not hardcode a database URL in the repository.
@@ -32,7 +32,7 @@ Builda is a long-running Telegram polling bot, not an HTTP web service. Deploy i
 | `BUILDA_LEDGER_KEY` | Fresh 32-byte random key encoded as 64 hexadecimal characters |
 | `DATABASE_URL` | EthioDeploy-managed PostgreSQL connection string |
 
-Generate the ledger key locally with `openssl rand -hex 32`. Store it only in EthioDeploy's encrypted environment-variable settings and in a separate, secure recovery escrow. Never put it in GitHub, Telegram messages, or the database.
+Set the bot token and ledger key to **Runtime only**. Keep the existing ledger key for an existing database. For a fresh database, generate its ledger key locally with `openssl rand -hex 32`. Store it only in EthioDeploy's encrypted environment-variable settings and in a separate, secure recovery escrow. Never put it in GitHub, Telegram messages, or the database.
 
 EthioDeploy documents its managed database as private-network accessible without additional SSL options. If the injected internal connection requires a non-TLS connection, set `PGSSLMODE=disable` in the project environment. Otherwise leave `PGSSLMODE` unset; the application defaults to certificate-verified TLS. Do not disable TLS for an internet-accessible database.
 

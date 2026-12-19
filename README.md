@@ -104,13 +104,12 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 
 The customer-credit and loyalty runtime is merged to main. The consolidated catalog, inventory, ordering and stock-intelligence work remains under PR #14. Passing PostgreSQL CI does not verify behavior on live Telegram. A separate staging environment is not required. Live smoke checks follow explicit deployment authorization; see the [optional acceptance checklist](docs/STAGING-ACCEPTANCE.md). The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md); [EthioDeploy](docs/ETHIODEPLOY.md) is the legacy polling path.
 
-## Deployment options
+## Deployment
 
-- [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md) — webhook runtime using Hyperdrive while preserving the PostgreSQL ledger.
-- [EthioDeploy Background Worker](docs/ETHIODEPLOY.md) — existing long-polling runtime.
+Production uses the [EthioDeploy background worker](docs/ETHIODEPLOY.md) with
+PostgreSQL and `notfoundout/Builda` as its source. The optional
+[Cloudflare webhook runtime](docs/CLOUDFLARE.md) is preserved for compatibility;
+never run it concurrently with long polling for the same Telegram bot.
 
-## Current delivery scope
-
-The current implementation under review is [PR #14](https://github.com/n0tf0und0ut/Builda/pull/14). Customer ordering uses private Telegram inline keyboards, PostgreSQL-backed carts and atomic stock reservations. Weight and countable inventory are separate dimensions. Production deployment is specified for Cloudflare Workers + Neon PostgreSQL in [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md); repository code does not imply a live deployment.
-
-See [Telegram operations and acceptance](docs/TELEGRAM-OPERATIONS-CHECKLIST.md) for guided workflows and implementation status.
+See [Telegram operations and acceptance](docs/TELEGRAM-OPERATIONS-CHECKLIST.md)
+for guided workflows, verified scope, and open acceptance items.

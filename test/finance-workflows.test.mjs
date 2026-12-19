@@ -30,3 +30,16 @@ test('sale credit selection uses immutable customer identity, remaining eligible
  assert.equal(calls[0][1].sourceSale,'sale');
  assert.equal(calls[0][1].customerId,'c');
 });
+
+test('milestones distinguish missing verified income from zero and ledger history filters without exposing identifiers', async()=>{
+  const state={summary:{debt:110000,originalDebt:130000,sustainable:null},levels:[{target:240000,progress:null,achieved:false}]};
+  const rows=[{id:'hidden-1',event:{date:'2026-11-29',kind:'repay',name:'Note',amount:'50.00'}},{id:'hidden-2',event:{date:'2026-12-02',kind:'borrow',name:'Note',amount:'200.00'}},{id:'hidden-3',event:{date:'2026-12-03',kind:'inflow',amount:'500.00'}}];
+  const c={store:{state:async()=>({state,rows})}};
+  const progress=await financeWorkflows.find(w=>w.id==='finance-progress').submit(c);
+  assert.match(progress,/Recorded debt: \$1,100\.00/);
+  assert.match(progress,/Not established/);
+  assert.match(progress,/not enough to leave employment/);
+  const history=await financeWorkflows.find(w=>w.id==='finance-ledger-history').submit(c,{view:'debt',start:'2026-12-01'});
+  assert.match(history,/Borrowing · Note · \$200\.00/);
+  assert.doesNotMatch(history,/hidden|Principal repayment|500\.00/);
+});

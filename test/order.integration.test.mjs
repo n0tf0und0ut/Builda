@@ -343,7 +343,9 @@ test('customer orders reserve stock atomically and fulfill through the existing 
 
     const reservations=await pool.query('SELECT status FROM builda_inventory_reservations WHERE order_id=$1',[mixed.id]);
     assert.deepEqual(reservations.rows.map(x=>x.status),['consumed']);
-    assert.equal(customerNotices.length,1);
+    assert.equal(customerNotices.length,0); // The update handler leaves delivery to the durable outbox.
+    const delivery=await pool.query("SELECT recipient_id,status FROM builda_notification_outbox WHERE order_id=$1 AND kind='order_fulfilled'",[mixed.id]);
+    assert.deepEqual(delivery.rows,[{recipient_id:'jar-customer',status:'pending'}]);
     assert.equal(created,1);
   } finally {
     await pool.query('DELETE FROM builda_owner_dashboard WHERE owner_id=$1',[owner]).catch(()=>{});

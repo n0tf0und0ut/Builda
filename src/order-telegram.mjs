@@ -49,7 +49,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         await api.answerCallback(callback.id,result.duplicate?'Already cancelled.':'Order cancelled. Reserved stock released.');
         if(!result.duplicate) {
           await api.sendMessage(chat.id,'Order cancelled. Its inventory reservation has been released.');
-          await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\n'+id).catch(()=>{});
+
         }
       } else if(data.startsWith('cadd:')){
         const [,productId,unit]=data.split(':');
@@ -109,23 +109,25 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
       await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
     } else if(command==='/cancelorder'){
       const id=text.slice(command.length).trim();
-      if(!id) throw new BuildaError('Syntax: /cancelorder Order-ID');
-      await api.sendMessage(chat.id,'Confirm cancellation of order '+id+'? This will release its reserved inventory.',kb([
+      if(!id){await showCustomerOrders(api,chat.id,orders,ownerId,customerId);return true;}
+      await api.sendMessage(chat.id,'Confirm cancellation? This will release the reserved inventory.',kb([
         [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
         [{text:'Keep order',callback_data:'corder:'+id}],
       ]));
     } else if(command==='/help'){
-      await api.sendMessage(chat.id,'/shop — browse products\n/cart — review your cart\n/myorders — check order status\n/cancelorder Order-ID — cancel an active order');
+      await api.sendMessage(chat.id,'Choose what you need below.',customerNav());
     }else {
-      await api.sendMessage(chat.id,'Use /shop to browse, /cart to review your cart, /myorders to check order status, or /cancelorder Order-ID to cancel an active order.');
+      await api.sendMessage(chat.id,'Choose an action below.',customerNav());
     }
     return true;
   } catch(error) {
     if(callback) await api.answerCallback(callback.id,'Unable to complete.').catch(()=>{});
-    await api.sendMessage(chat.id,error instanceof Error?error.message:'Unable to process that request.').catch(()=>{});
+    await api.sendMessage(chat.id,error instanceof BuildaError?error.message:'Couldn’t finish that action. Try again from your cart or orders.',customerNav()).catch(()=>{});
     return true;
   }
 }
+
+const customerNav=()=>kb([[{text:'Browse products',callback_data:'cshop'},{text:'View cart',callback_data:'ccart'}],[{text:'My orders',callback_data:'cmyorders'}]]);
 
 const SHOP_PAGE_SIZE = 30;
 
@@ -139,8 +141,8 @@ function pageNumber(value, totalPages) {
 
 async function showCustomerOrders(api,chatId,orders,ownerId,customerId){
   const rows=await orders.list(ownerId,customerId);
-  const buttons=rows.map(x=>[{text:x.id.slice(0,8)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'corder:'+x.id}]);
-  await api.sendMessage(chatId,rows.length?'YOUR ORDERS\nSelect an order to inspect its status and items.':'No orders yet.',kb(buttons));
+  const buttons=rows.map(x=>[{text:(x.created_at?String(x.created_at).slice(0,10)+' · ':'')+x.status+' · '+dollars(x.total_cents),callback_data:'corder:'+x.id}]);
+  await api.sendMessage(chatId,rows.length?'YOUR ORDERS\nSelect an order to inspect its status and items.':'No orders yet.',kb([...buttons,[{text:'Browse products',callback_data:'cshop'}]]));
 }
 
 async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categoryPage=1){
@@ -244,10 +246,6 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId,renderOw
       const [,id,next]=data.split(':');
       const result=await orders.transition(ownerId,id,next,String(update.update_id));
       await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+next);
-      if(!result.duplicate) {
-        const detail=await orders.detail(ownerId,id);
-        await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.'+(['declined','cancelled'].includes(next)?' The inventory reservation has been released.':'')).catch(()=>{});
-      }
       await showOwnerOrders(ownerView,callback.message.chat.id,orders,ownerId);return true;
     }
     if(data.startsWith('of:')||data.startsWith('os:')){
@@ -266,10 +264,6 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId,renderOw
           const index=Number(raw??'0');
           if(action==='y'){
             const result=await orders.confirmSettlement(ownerId,token);
-            if(!result.duplicate){
-              const detail=await orders.detail(ownerId,result.orderId);
-              await api.sendMessage(detail.order.customer_id,'Your order has been completed. Payment and fulfillment are recorded.').catch(()=>{});
-            }
             await ownerView.sendMessage(chatId,result.duplicate?'This order was already fulfilled.':'Order fulfilled. Payment and fulfillment are recorded.',kb([[{text:'Back to orders',callback_data:'orders'}]]));
           }else{
             const next=await orders.changeSettlement(ownerId,token,action,index);
@@ -300,10 +294,6 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId,renderOw
       if(!['pickup','delivery'].includes(args[2].toLowerCase())) throw new BuildaError('Choose pickup or delivery.');
       const result=await orders.fulfill(ownerId,args[0],{account:args[1],method:args[2].toLowerCase(),cashReceived:args[3],creditId:args[4]==='none'?'':(args[4]??''),creditApplied:args[5]??'0',requestKey:'fulfill:'+args[0]});
       await ownerView.sendMessage(message.chat.id,result.duplicate?'This order was already fulfilled.':'Order fulfilled. '+result.sales.length+' sale line(s) recorded and fully settled.');
-      if(!result.duplicate) {
-        const detail=await orders.detail(ownerId,args[0]);
-        await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.').catch(()=>{});
-      }
       return true;
     }
   }

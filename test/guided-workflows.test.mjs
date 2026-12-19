@@ -20,7 +20,8 @@ function session(run,owner='71'){
     const b=image?.keyboard?.inline_keyboard?.flat()?.find(b=>q instanceof RegExp?q.test(b.text):b.text===q);
     assert.ok(b,'Missing '+q+' in '+image?.text);await callback(b.callback_data);
   };
-  return {callback,txt,click,api,get image(){return image;},get posts(){return posts;}};
+  const document=()=>dispatch({message:{chat,from:actor,document:{file_id:'synthetic-backup',file_size:500}}});
+  return {callback,txt,document,click,api,get image(){return image;},get posts(){return posts;}};
 }
 function fakeForms(){
   const rows=new Map();let serial=0;
@@ -49,8 +50,8 @@ test('independent forms survive restart; unarmed text and stale buttons cannot p
   await s.callback('gw:o:open-item');
   await s.click('2');await s.click('Use amount');await s.click('Save draft');
   handler=start();await s.callback('gw:drafts');
-  assert.equal(s.image.keyboard.inline_keyboard.flat().filter(x=>x.callback_data.startsWith('gw:o:')).length,2);
-  await s.click('Create item');
+  assert.equal(s.image.keyboard.inline_keyboard.flat().filter(x=>x.callback_data.startsWith('gw:u:')).length,2);
+  await s.click(/^Create item/);
   for(const v of ['1','2','.','5','0'])await s.click(v);
   await s.click('Use amount');
   assert.equal(writes.size,0);
@@ -61,7 +62,9 @@ test('independent forms survive restart; unarmed text and stale buttons cannot p
   assert.equal(await s.callback('gw:o:open-item','72',{id:'72',type:'private'}),false);
 });
 
-test('first-time catalog setup uses mobile controls and returns to the waiting product form', {skip:!process.env.TEST_DATABASE_URL}, async()=>{
+test('first-time catalog setup uses mobile controls and returns to the waiting product form', {skip:!process.env.TEST_DATABASE_URL}, async t=>{
+  let time='2026-11-18T23:00:00Z';
+  t.mock.method(Date,'now',()=>Date.parse(time));
   const pool=await createPool(process.env.TEST_DATABASE_URL), store=new PostgresStore(pool,'e'.repeat(64)), owner='guided-catalog-'+crypto.randomUUID();
   const s=session((u,{api})=>handleUpdate(u,{api,store,orders:{},ownerId:owner}),owner);
   try{
@@ -85,13 +88,13 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     await s.click('Home');await s.click('Customers');await s.click('Create customer');
     await type('Name','Synthetic customer');await s.click('Skip');await s.click('Skip');await s.click('Confirm');
     await s.click('Customers');await s.click('Edit customer contact or note');await s.click('Synthetic customer');await s.click('Update note');await type('New value','Synthetic note');await s.click('Confirm');
-    await s.click('Home');await s.click('Record activity');await s.click('Record settled cash sale');
-    await s.click('Synthetic item');await s.click('countable unit');await number('1');await number('25');await s.click('pickup');
+    await s.click('Home');await s.click('Record activity');await s.click('Record settled sale');
+    await s.click('Synthetic item');await s.click('countable unit');await number('1');await number('25');await s.click('Synthetic customer');await s.click('Skip');await number('25');await s.click('pickup');
     assert.match(s.image.text,/No eligible records/);
     await s.click('Create a record');await type('Account name','Synthetic checking');
     await s.click('business');await number('0');await s.click('Confirm');
     assert.match(s.image.text,/Continue your previous form/);await s.click(/Synthetic checking/);
-    await s.click('Synthetic customer');await s.click('Skip');await s.click('Confirm');
+    await s.click('Skip');await s.click('Confirm');
     const result=(await store.state(owner)).state;
     assert.equal(result.summary.businessCash,2500);
     assert.equal(result.products[0].weight,2_000_000_000);
@@ -101,9 +104,53 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     await number('1');await type('Reason for the adjustment','Synthetic physical count');
     await s.click('Confirm');
     assert.equal((await store.state(owner)).state.products[0].weight,1_000_000_000);
+    time='2026-12-18T23:00:00Z';
+    await s.click('Home');await s.click('Finances');await s.click('Monthly close');await s.click(/Synthetic checking/);
+    for(const digit of '2500')await s.click(digit);
+    await s.click('Type reference');await s.txt('Synthetic November statement');await s.click('Verify matching balance');
+    await s.click('Review month close');await s.click('Confirm monthly close');
+    assert.equal((await store.monthStatus(owner,'2026-11')).closed,true);
+    const backup=await store.backup(owner);
+    assert.equal(backup.revision,(await store.state(owner)).version);
+    assert.ok(backup.manifest);
     assert.equal(s.posts,1);
+    const recoveryName='guided_recovery_'+crypto.randomUUID().replaceAll('-','');
+    await pool.query('CREATE DATABASE '+recoveryName);
+    const recoveryUrl=new URL(process.env.TEST_DATABASE_URL);recoveryUrl.pathname='/'+recoveryName;
+    const recoveryPool=await createPool(recoveryUrl.toString()), recovered=new PostgresStore(recoveryPool,'e'.repeat(64));
+    try {
+      await recovered.migrate();
+      const recovery=session((u,{api})=>handleUpdate(u,{api,store:recovered,orders:{},ownerId:owner}),owner);
+      recovery.api.downloadFile=async()=>JSON.stringify(backup);
+      await recovery.document();
+      assert.match(recovery.image.text,/Nothing has changed/);
+      assert.equal((await recovered.state(owner)).version,0);
+      await recovery.click('Confirm restore');
+      assert.match(recovery.image.text,/Restore complete/);
+      assert.equal((await recovered.state(owner)).version,backup.revision);
+      assert.equal((await recovered.state(owner)).state.summary.businessCash,2500);
+      assert.equal((await recovered.monthStatus(owner,'2026-11')).closed,true);
+    }finally{
+      await recoveryPool.end();await pool.query('DROP DATABASE '+recoveryName);
+    }
   }finally{
     for(const table of ['builda_owner_forms','builda_owner_dashboard','builda_ledger_heads'])await pool.query('DELETE FROM '+table+' WHERE owner_id=$1',[owner]);
     await pool.end();
   }
+});
+
+test('two drafts of the same form stay independent and navigate by their opaque tokens',async()=>{
+  const db=fakeForms(), writes=[];
+  const h=createGuidedWorkflows([{id:'same-form',title:'Same form',section:'products',
+    fields:[{key:'name',label:'Name',kind:'text'}],async submit(c,v){writes.push([c.requestKey,v.name]);return 'Saved.';}}],
+    {formsFor:()=>db,clock:()=>Date.parse('2026-12-10T17:00Z')});
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{}}));
+  await s.callback('gw:o:same-form');await s.click('Type Name');await s.txt('First');
+  await s.click('Start another');await s.click('Type Name');await s.txt('Second');
+  await s.click('Save draft');await s.click('Saved drafts');
+  assert.equal(s.image.keyboard.inline_keyboard.flat().filter(b=>b.callback_data.startsWith('gw:u:')).length,2);
+  await s.click(/First/);await s.click('Confirm');
+  await s.callback('gw:drafts');await s.click(/Second/);await s.click('Confirm');
+  assert.deepEqual(writes.map(x=>x[1]),['First','Second']);
+  assert.notEqual(writes[0][0],writes[1][0]);
 });

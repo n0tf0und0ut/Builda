@@ -25,11 +25,11 @@ npm test
 npm start
 ```
 
-For local development and the legacy polling worker, `DATABASE_URL` is a PostgreSQL connection string. For the Cloudflare runtime, the Worker connects through the `HYPERDRIVE` binding configured in `wrangler.toml`; do not also set a second direct database URL in Worker variables. Leave PostgreSQL TLS verification enabled unless a trusted private host explicitly requires otherwise. The current preferred deployment is [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md); [EthioDeploy](ETHIODEPLOY.md) documents the legacy polling path.
+For local development and the production polling worker, `DATABASE_URL` is a PostgreSQL connection string. For the Cloudflare runtime, the Worker connects through the `HYPERDRIVE` binding configured in `wrangler.toml`; do not also set a second direct database URL in Worker variables. Leave PostgreSQL TLS verification enabled unless a trusted private host explicitly requires otherwise. [EthioDeploy](ETHIODEPLOY.md) is the production polling worker connected to `notfoundout/Builda`; [Cloudflare](CLOUDFLARE.md) is an alternative for the existing webhook runtime.
 
 ## Telegram behavior
 
-The legacy polling runtime uses long polling and removes any configured webhook on startup. The Cloudflare runtime uses Telegram webhooks. These transports are mutually exclusive for a bot token: never run polling while the webhook is configured. A PostgreSQL advisory lock prevents two polling workers from running simultaneously; the Cloudflare webhook handler uses request idempotency and PostgreSQL transaction locks.
+The EthioDeploy polling runtime uses long polling and removes any configured webhook on startup. The Cloudflare runtime uses Telegram webhooks. These transports are mutually exclusive for a bot token: never run polling while the webhook is configured. A PostgreSQL advisory lock prevents two polling workers from running simultaneously; the Cloudflare webhook handler uses request idempotency and PostgreSQL transaction locks.
 
 Only a private chat whose sender and chat ID both match `BUILDA_OWNER_TELEGRAM_ID` is accepted. Do not add group support.
 
@@ -58,7 +58,7 @@ A green unit test suite is not a substitute for staging acceptance.
 
 ## Preferred production runtime
 
-Use [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md) for the webhook deployment. The Cloudflare runtime uses the existing PostgreSQL event ledger through Hyperdrive and does not use D1. Configure the `HYPERDRIVE` binding and Worker secrets in Cloudflare; the repository cannot provision accounts or enter secrets. The [EthioDeploy Background Worker](ETHIODEPLOY.md) remains a legacy polling option and must not run concurrently with the webhook runtime.
+Use the [EthioDeploy Background Worker](ETHIODEPLOY.md) with PostgreSQL and `notfoundout/Builda`. The compatibility [Cloudflare Worker](CLOUDFLARE.md) uses the same ledger through Hyperdrive, not D1, and must not run concurrently with the polling worker for the same bot token.
 
 ## Recovery procedure
 

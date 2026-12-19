@@ -1,3 +1,4 @@
+import { enqueueOrderNotice } from '../order-outbox.mjs';
 import { OWNER_FORM_SCHEMA } from '../owner-form-store.mjs';
 import { migrateAccountingDrafts } from '../accounting-drafts.mjs';
 const INITIAL_SCHEMA = `
@@ -496,6 +497,8 @@ export class PostgresStore {
       await client.query("UPDATE builda_orders SET status='completed',payment_status='paid',sale_event_ids=$3,updated_at=NOW() WHERE owner_id=$1 AND id=$2",[owner,orderId,ids]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[owner,requestKey,orderId,'completed']);
       await client.query('DELETE FROM builda_settlement_drafts WHERE owner_id=$1 AND order_id=$2',[owner,orderId]);
+      await enqueueOrderNotice(client,{owner,orderId,key:'order-fulfilled:'+orderId,
+        recipient:order.customer_id,role:'customer',kind:'order_fulfilled',text:'Your order is complete. Payment and fulfillment are recorded.'});
       await client.query('COMMIT');
       return {duplicate:false,sales:ids};
     } catch(error) { await client.query('ROLLBACK').catch(()=>{}); throw error; }

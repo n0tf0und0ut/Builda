@@ -40,17 +40,49 @@ async function stock(c,v){
 }
 const cents=v=>{const [a,b='']=String(v).split('.');return BigInt(a)*100n+BigInt(b.padEnd(2,'0'));};
 
+const currency=n=>'$'+(n/100n)+'.'+String(n%100n).padStart(2,'0');
+const availableCredits=(s,v)=>v.customer?s.customerCredits.filter(x=>x.customerId===v.customer&&x.remaining>0&&
+  (x.type!=='reward'||(x.remaining===x.original&&BigInt(x.original)<=cents(v.amount)))):[];
+const creditField=choose('credit','Customer credit to use',async(c,v)=>availableCredits(await state(c),v).map(x=>({
+  label:x.issuedDate+' · '+x.type+' · '+currency(BigInt(x.remaining))+' available',
+  value:{id:x.id,type:x.type,original:x.original}
+})),{when:v=>!!v.customer,optional:true});
+const creditAmount=money('creditAmount','Credit applied',{when:v=>!!v.credit&&v.credit.type!=='reward',min:'0.01',
+  async validate(amount,c,v){
+    const x=availableCredits(await state(c),v).find(x=>x.id===v.credit.id);
+    return (!!x&&cents(amount)<=BigInt(x.remaining)&&cents(amount)<=cents(v.amount))||
+      'Enter an amount within both the available credit and the sale total.';
+  }});
+const creditTotal=v=>v.credit?.type==='reward'?BigInt(v.credit.original):v.credit&&v.creditAmount?cents(v.creditAmount):0n;
+const settlementError='Cash received plus customer credit must equal the sale total.';
+const cashReceived=money('received','Cash already received',{min:'0',
+  validate:(value,_c,v)=>cents(value)+creditTotal(v)===cents(v.amount)||settlementError});
+async function sale(c,v){
+  const s=await state(c), customer=v.customer?s.customers.find(x=>x.id===v.customer):null;
+  if(v.customer&&!customer)throw new BuildaError('Choose an existing customer again.');
+  const applied=creditTotal(v),received=cents(v.received);
+  if(received+applied!==cents(v.amount))throw new BuildaError(settlementError);
+  if(v.credit){
+    const x=availableCredits(s,v).find(x=>x.id===v.credit.id);
+    if(!x||x.type!==v.credit.type||x.original!==v.credit.original||applied<=0n||applied>BigInt(x.remaining))
+      throw new BuildaError('That credit is no longer available for this sale. Select the credit again.');
+  }
+  return {kind:'sale',...await stock(c,v),amount:v.amount,received:v.received,settled:true,method:v.method,
+    account:v.account,customerId:customer?.id??'',customer:customer?.name??'',creditId:v.credit?.id??'',
+    creditApplied:currency(applied).slice(1),closeOrder:true,orderId:c.requestKey};
+}
+async function reviewSale(c,v){
+  const e=await sale(c,v);
+  return ['Total: '+currency(cents(e.amount)),'Cash received: '+currency(cents(e.received)),
+    'Customer credit used: '+currency(cents(e.creditApplied)),'Unpaid: $0.00'].join('\n');
+}
+
 export const routineWorkflows=[
  routine('opening-stock','Record opening stock','inventory',[product,unit,qty,money('cost','Total acquisition cost'),day],async(c,v)=>({kind:'openingStock',...await stock(c,v),amount:v.cost})),
  routine('new-purchase','Record purchase','record',[product,unit,qty,money('cost','Total acquisition cost'),money('paid','Amount paid',{validate:(p,_c,v)=>cents(p)<=cents(v.cost)||'Paid amount cannot exceed total cost.'}),ac('account','Business account','business'),
    choose('supplier','Supplier',async c=>(await state(c)).suppliers.map(x=>({label:x.name,value:x.name})),{optional:true,create:'supplier-terms'}),day],
    async(c,v)=>({kind:'purchase',...await stock(c,v),amount:v.cost,paid:v.paid,account:v.account,supplier:v.supplier??''})),
- routine('new-cash-sale','Record settled cash sale','record',[product,unit,qty,money('amount','Full amount already received',{min:'0.01'}),method,ac('account','Receiving account','business'),member,day],
-   async(c,v)=>{const customer=v.customer?(await state(c)).customers.find(x=>x.id===v.customer):null;
-     if(v.customer&&!customer)throw new BuildaError('Choose an existing customer again.');
-     return{kind:'sale',...await stock(c,v),amount:v.amount,received:v.amount,settled:true,method:v.method,
-       account:v.account,customerId:customer?.id??'',customer:customer?.name??'',closeOrder:true,orderId:c.requestKey};
-   }),
+ routine('new-cash-sale','Record settled sale','record',[product,unit,qty,money('amount','Full sale total',{min:'0.01'}),member,creditField,creditAmount,cashReceived,method,ac('account','Receiving account','business'),day],sale,reviewSale),
  routine('new-expense','Record expense','record',[ac('account','Paid from'),text('category','Expense category'),money('amount','Amount paid',{min:'0.01'}),day],(_,v)=>({kind:'expense',account:v.account,category:v.category,amount:v.amount})),
  routine('cash-inflow','Record cash inflow','record',[ac('account','Received into'),money('amount','Amount received',{min:'0.01'}),day],(_,v)=>({kind:'inflow',account:v.account,amount:v.amount})),
  routine('new-transfer','Transfer between accounts','record',[ac('from','From account'),ac('to','To account',null,'from'),money('amount','Amount transferred',{min:'0.01'}),day],(_,v)=>({kind:'transfer',account:v.from,to:v.to,amount:v.amount})),

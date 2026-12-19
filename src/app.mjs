@@ -1,6 +1,6 @@
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
 import { handleAccountingUpdate, dismissAccountingText } from './accounting-telegram.mjs';
-import { handleMonthUpdate } from './month-telegram.mjs';
+import { handleMonthUpdate, dismissMonthText } from './month-telegram.mjs';
 import { recoverOwnerDashboard, showOwnerDashboard } from './owner-dashboard.mjs';
 import { createGuidedWorkflows, dismissGuidedFocus } from './guided-workflows.mjs';
 import { catalogWorkflows } from './catalog-workflows.mjs';
@@ -75,9 +75,11 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
     const raw=String(callback.data??'');
     if(!raw.startsWith('aw:')&&!raw.startsWith('ac:')&&raw!=='acct')await dismissAccountingText(store,ownerId);
     if(!raw.startsWith('gw:'))await dismissGuidedFocus(store,ownerId);
+    if(!raw.startsWith('mo:')&&!raw.startsWith('mp:')&&raw!=='monthly')await dismissMonthText(store,ownerId);
   }else if(typeof message?.text==='string'&&message.text.trimStart().startsWith('/')){
     await dismissAccountingText(store,ownerId);
     await dismissGuidedFocus(store,ownerId);
+    await dismissMonthText(store,ownerId);
   }
   if (callback && await recoverOwnerDashboard({ api, store, ownerId, callback, mainMenu })) return;
   if (callback && await handleOwnerSupport({api,store,orders,ownerId,callback,mainMenu})) return;

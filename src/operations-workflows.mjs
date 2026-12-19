@@ -1,5 +1,5 @@
 import { BuildaError, replay } from '../builda-engine.mjs';
-import { RETAIL_UNITS, quantityInNanograms, gramsStringFromNanograms } from '../builda-catalog.mjs';
+import { RETAIL_UNITS, RETAIL_UNIT_LABELS, quantityInNanograms, gramsStringFromNanograms } from '../builda-catalog.mjs';
 
 const field=(key,label,kind,extra={})=>({key,label,kind,...extra});
 const snapshot=async c=>(await c.store.state(c.ownerId)).state;
@@ -13,7 +13,7 @@ const select=async(c,list,id)=>{
   if(!row)throw new BuildaError('That record is no longer available. Select it again.');
   return row;
 };
-const units=Object.keys(RETAIL_UNITS).map(u=>({label:u,value:u}));
+const units=Object.keys(RETAIL_UNITS).map(u=>({label:RETAIL_UNIT_LABELS[u],value:u}));
 const text=(key,label,optional=false)=>field(key,label,'text',{optional});
 const choice=(key,label,options,create)=>field(key,label,'choice',{options,create});
 
@@ -31,9 +31,14 @@ export const operationsWorkflows=[
       return 'Customer profile updated.';}},
   {id:'customer-sales-history',section:'customers',title:'Customer purchase history',readOnly:true,
     fields:[choice('customer','Customer',customers,'new-customer')],
-    async submit(c,v){const s=await snapshot(c),person=await select(c,'customers',v.customer);
-      const sales=s.sales.filter(x=>x.customerId===person.id).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
-      return [person.name+' · purchase history',...(sales.length?sales.map(x=>[x.date,x.product,money(x.amount??x.revenue??0)].filter(Boolean).join(' · ')):['No recorded purchases.'])].join('\n');}},
+    async submit(c,v){const s=await snapshot(c),person=s.customers.find(x=>x.id===v.customer);
+      if(!person)throw new BuildaError('That customer is no longer available. Select again.');
+      const sales=s.sales.filter(x=>x.customerId===person.id).sort((a,b)=>String(b.date).localeCompare(String(a.date))||b.seq-a.seq);
+      return [person.name+' · purchase history',...(sales.length?sales.map(x=>{
+        const label=x.productSnapshot?.name??x.product;
+        const quantity=x.enteredQuantity&&x.enteredUnit?`${x.enteredQuantity} × ${RETAIL_UNIT_LABELS[x.enteredUnit]??x.enteredUnit}`:null;
+        return [x.date,label,quantity,money(x.revenue),x.settled?'Settled':'Original sale not fully settled'].filter(Boolean).join(' · ');
+      }):['No recorded purchases.'])].join('\n');}},
   {id:'batch-history',section:'inventory',title:'Inventory acquisition history',readOnly:true,
     fields:[choice('product','Product',products,'product-create')],async submit(c,v){
       const s=await snapshot(c),p=s.products.find(x=>x.id===v.product);
@@ -100,6 +105,17 @@ export const operationsWorkflows=[
       }catch(e){await db.query('ROLLBACK').catch(()=>{});throw e;}
       finally{db.release();}
       return output;
+    }},
+  {id:'supplier-profile',section:'inventory',title:'Review supplier terms',readOnly:true,
+    fields:[choice('supplier','Supplier',async c=>(await snapshot(c)).suppliers.map(x=>({label:x.name,value:x.name})),'supplier-terms')],
+    async submit(c,v){
+      const supplier=(await snapshot(c)).suppliers.find(x=>x.name===v.supplier);
+      if(!supplier)throw new BuildaError('That supplier is no longer available. Select again.');
+      const minimum=supplier.minimumOrderQuantity!=null
+        ? supplier.minimumOrderQuantity+' × '+(RETAIL_UNIT_LABELS[supplier.minimumOrderUnit]??supplier.minimumOrderUnit)
+        : 'Not recorded';
+      return [supplier.name,'Lead time: '+(supplier.leadTimeDays!=null?supplier.leadTimeDays+' days':'Not recorded'),
+        'Minimum order: '+minimum,'Recorded purchases: '+supplier.purchases,'Acquisition cost: '+money(supplier.cost)].join('\n');
     }},
   {id:'supplier-terms',section:'inventory',title:'Record supplier terms',
     fields:[text('name','Supplier name'),field('days','Lead time in days','integer',{optional:true,validate:v=>Number.isInteger(Number(v))&&Number(v)>=0&&Number(v)<=365||'Enter between 0 and 365 days.'}),

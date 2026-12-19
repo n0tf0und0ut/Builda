@@ -1,3 +1,4 @@
+import { enqueueOrderNotice } from './order-outbox.mjs';
 import { ownerNotificationKeyboard } from './owner-support.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
@@ -29,7 +30,7 @@ const subtractDecimal = (a,b) => { const result=decimalUnits(a)-decimalUnits(b);
 async function enqueueExpiryNotifications(client,ownerId,orderId,customerId) {
   const notifications=[
     {role:'customer',recipient:String(customerId),key:'order-expired:'+orderId+':customer',
-      text:'Your pending order '+orderId+' expired. Its inventory reservation has been released.'},
+      text:'Your pending order expired. Its reserved inventory has been released.'},
     {role:'owner',recipient:String(ownerId),key:'order-expired:'+orderId+':owner',
       text:'CUSTOMER ORDER EXPIRED\\nOrder: '+orderId+'\\nCustomer Telegram ID: '+customerId+'\\nInventory reservation released.'},
   ];
@@ -309,11 +310,8 @@ export class OrderService {
         await client.query(`INSERT INTO builda_inventory_reservations(owner_id,order_id,product_id,quantity_nanograms,status) VALUES($1,$2,$3,$4,'active')`,
           [owner,id,x.productId,x.nanograms]);
       }
-      await client.query(`INSERT INTO builda_notification_outbox
-        (id,owner_id,notification_key,order_id,recipient_id,recipient_role,kind,payload,status)
-        VALUES($1,$2,$3,$4,$2,'owner','order_submitted',$5::jsonb,'pending')
-        ON CONFLICT(owner_id,notification_key) DO NOTHING`,
-        [randomUUID(),owner,'order-submitted:'+id,id,JSON.stringify({text:'NEW ORDER\nCustomer: '+(safe(customerName)||'Telegram customer')+'\nOpen Orders to review.'})]);
+      await enqueueOrderNotice(client,{owner,orderId:id,key:'order-submitted:'+id,recipient:owner,role:'owner',kind:'order_submitted',
+        text:'NEW ORDER\nCustomer: '+(safe(customerName)||'Telegram customer')+'\nOpen Orders to review.'});
       await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2',[owner,customer]);
       await this.#bumpCart(client,owner,customer);
       await client.query('COMMIT');
@@ -355,7 +353,7 @@ export class OrderService {
       await this.#lockedState(ownerId,client);
       const prior=await client.query('SELECT 1 FROM builda_order_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
       if(prior.rowCount){await client.query('COMMIT');return {duplicate:true};}
-      const r=await client.query('SELECT status FROM builda_orders WHERE owner_id=$1 AND id=$2 FOR UPDATE',[String(ownerId),id]);
+      const r=await client.query('SELECT status,customer_id FROM builda_orders WHERE owner_id=$1 AND id=$2 FOR UPDATE',[String(ownerId),id]);
       if(!r.rowCount) throw new BuildaError('Order not found.');
       const old=r.rows[0].status;
       if(!TRANSITIONS[old]?.has(next)) throw new BuildaError('That order status transition is not allowed.');
@@ -364,6 +362,9 @@ export class OrderService {
       }
       await client.query('UPDATE builda_orders SET status=$3,updated_at=NOW() WHERE owner_id=$1 AND id=$2',[String(ownerId),id,next]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),id,next]);
+      await enqueueOrderNotice(client,{owner:ownerId,orderId:id,key:'order-transition:'+id+':'+next,
+        recipient:r.rows[0].customer_id,role:'customer',kind:'order_status',
+        text:'Your order is now '+next+'.'+(['declined','cancelled'].includes(next)?' Reserved items were released.':'')});
       await client.query('COMMIT');return {duplicate:false,status:next};
     }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
   }
@@ -380,6 +381,8 @@ export class OrderService {
       await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[orderId]);
       await client.query("UPDATE builda_orders SET status='cancelled',updated_at=NOW() WHERE owner_id=$1 AND id=$2",[String(ownerId),orderId]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),orderId,'cancelled']);
+      await enqueueOrderNotice(client,{owner:ownerId,orderId,key:'order-cancelled-by-customer:'+orderId,
+        recipient:ownerId,role:'owner',kind:'order_cancelled',text:'A customer cancelled an order. Its reserved inventory was released.'});
       await client.query('COMMIT');return {duplicate:false};
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
   }
