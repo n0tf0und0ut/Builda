@@ -43,6 +43,7 @@ const ownerMessage = 'This bot is private and restricted to its configured owner
 const helpError = 'That action could not be verified. Check Financial activity before trying to record it again.';
 
 const restoreAction = /^ledgerrestore:(confirm|cancel):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const keepOwnerInput = Symbol('keepOwnerInput');
 const maxRestoreBytes = 16 * 1024 * 1024;
 const restoreError = 'Restore could not be completed. No unverified backup can be applied. Check the ledger before trying again.';
 
@@ -55,13 +56,25 @@ async function showRestoreResult(api, chat, callback, text) {
 
 export async function handleUpdate(update, config) {
   const api=safeCallbackApi(config.api,update.callback_query);
-  try { await dispatchUpdate(update,{...config,api}); }
-  catch(error) {
-    const actor=update.message?.from??update.callback_query?.from;
-    const chat=update.message?.chat??update.callback_query?.message?.chat;
+  const input=update.message;
+  const ownerInput=input?.chat?.type==='private'&&
+    String(input.chat.id)===String(config.ownerId)&&String(input.from?.id)===String(config.ownerId);
+  try {
+    const result=await dispatchUpdate(update,{...config,api});
+    // Delete only the exact incoming owner message, never a bot reply or an
+    // entire chat. Cleanup follows processing and is not a ledger dependency.
+    const id=Number(input?.message_id);
+    if(ownerInput&&result!==keepOwnerInput&&Number.isSafeInteger(id)&&id>0&&typeof api.deleteMessage==='function'){
+      try { await api.deleteMessage(input.chat.id,id); } catch { /* Telegram may reject deletion. */ }
+    }
+  } catch {
+    const actor=input?.from??update.callback_query?.from;
+    const chat=input?.chat??update.callback_query?.message?.chat;
     if(chat?.type==='private'&&String(chat.id)===String(config.ownerId)&&String(actor?.id)===String(config.ownerId)){
       if(update.callback_query)void api.answerCallback(update.callback_query.id,'Open Builda to try again.').catch(()=>{});
-      await api.sendMessage(chat.id,helpError,{inline_keyboard:[[{text:'Open Builda',callback_data:'owner:open'}]]}).catch(()=>{});
+      await showOwnerDashboard({
+        api,store:config.store,ownerId:config.ownerId,chat,source:null,text:helpError,keyboard:mainMenu,
+      }).catch(()=>{});
     }
   }
 }
@@ -174,7 +187,7 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
       const raw = await api.downloadFile(message.document.file_id);
       if (new TextEncoder().encode(raw).length > maxRestoreBytes) throw Error('Restore document too large');
       const preview = await store.stageRestore(ownerId,JSON.parse(raw),update.update_id);
-      if (!preview) return;
+      if (!preview) return keepOwnerInput;
       await api.sendMessage(chat.id,`Backup verified: ${preview.records} ledger entries. Nothing has changed. Restore is allowed only into an empty ledger. The preview expires in 15 minutes.`,{
         inline_keyboard: [
           [{text:'Confirm restore',callback_data:'ledgerrestore:confirm:'+preview.token}],
@@ -182,9 +195,11 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
         ],
       });
     } catch (error) {
-      await api.sendMessage(chat.id, restoreError);
+      await api.sendMessage(chat.id, restoreError+' Your upload was kept so you can retry.');
+      return keepOwnerInput;
     }
-    return;
+    // A restore preview is temporary. Never delete the original recovery file.
+    return keepOwnerInput;
   }
 
   // Ordinary messages are accepted only by the current armed workflow.
@@ -203,6 +218,7 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
   } catch (error) {
     const messageText = error instanceof BuildaError ? error.message : helpError;
     await renderDashboard(messageText);
+    return keepOwnerInput;
   }
 }
 

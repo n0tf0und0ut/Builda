@@ -21,6 +21,17 @@ ledger is needed.
   calendar. Selecting a payment amount fills a draft; only confirmation posts.
 - Ordinary chat text edits only a field you explicitly armed with **Type**
   or **Search**. Navigating away disarms input.
+- In the private owner chat, Builda processes each new message before asking
+  Telegram to remove that message. This does not erase stored drafts, ledger
+  history, or bot receipts. Recovery files stay in the chat even if their
+  temporary restore previews expire.
+  Deletion of older or protected messages is subject to the
+  [Telegram Bot API limit](https://core.telegram.org/bots/api#deletemessage).
+- Dashboard navigation and **Refresh** update the existing message from the
+  current data. Refresh is manual; the bot does not replace an active form
+  when another order or background event arrives. The customer shop, cart and
+  order history update their own message. Customer texts, receipts and status
+  notifications are not removed.
 - Confirm a month only after checking its statements. Builda shows the first
   unverified account and distinguishes a missing balance from a mismatch.
 - **Manage → Settings → Backups & status** keeps recovery instructions, worker

@@ -3,12 +3,12 @@ export class TelegramApi {
     this.base = `https://api.telegram.org/bot${token}`;
     this.fileBase = `https://api.telegram.org/file/bot${token}`;
   }
-  async call(method, body = {}) {
+  async call(method, body = {}, { timeoutMs = 25_000 } = {}) {
     const response = await fetch(`${this.base}/${method}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const data = await response.json();
     if (!response.ok || !data.ok) {
@@ -41,6 +41,9 @@ export class TelegramApi {
       ...(keyboard ? { reply_markup: keyboard } : {}),
       disable_web_page_preview: true,
     });
+  }
+  deleteMessage(chatId, messageId) {
+    return this.call('deleteMessage', { chat_id: chatId, message_id: messageId }, { timeoutMs: 4_000 });
   }
   answerCallback(callbackId, text = '') {
     return this.call('answerCallbackQuery', { callback_query_id: callbackId, text: text.slice(0, 180) });

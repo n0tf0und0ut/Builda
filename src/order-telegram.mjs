@@ -1,3 +1,4 @@
+import { recoverOwnerDashboard, showOwnerDashboard } from './owner-dashboard.mjs';
 import { BuildaError } from '../builda-engine.mjs';
 import { checkoutFingerprint } from './order-service.mjs';
 import { quotePrice } from '../builda-catalog.mjs';
@@ -27,12 +28,29 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
   const actor=message?.from??callback?.from, chat=message?.chat??callback?.message?.chat;
   if(!actor||!chat||chat.type!=='private'||String(chat.id)!==String(actor.id)||String(actor.id)===String(ownerId)) return false;
   const customerId=String(actor.id), name=[actor.first_name,actor.last_name].filter(Boolean).join(' ')||'Telegram customer';
+  const store=orders?.store;
+  const tracked=typeof store?.ownerDashboard==='function';
+  const dashboardKey='shop:'+JSON.stringify([String(ownerId),customerId]);
+  // A receipt/legacy callback opens the canonical screen; it is never adopted as the screen.
+  const view=tracked?{sendMessage:(_id,text,keyboard)=>showOwnerDashboard({
+    api,store,ownerId:dashboardKey,chat,source:null,text,keyboard,kind:'shop',
+  })}:api;
   try {
+    if(tracked&&callback&&await recoverOwnerDashboard({api,store,ownerId:dashboardKey,callback,mainMenu:customerNav(),kind:'shop'}))return true;
     if(callback){
       const data=String(callback.data??'');
+      const editsCartOrOrder=/^(?:cadd:|cinc:|cdec:|cremove:|cocancel:|ccheckout:)/.test(data);
+      if(tracked&&editsCartOrOrder){
+        const active=await store.ownerDashboard(dashboardKey);
+        if(active.pending||active.messageId===null||active.messageId!==Number(callback.message?.message_id)){
+          await api.answerCallback(callback.id,'This shop screen is out of date. Try the current shop screen.').catch(()=>{});
+          await view.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
+          return true;
+        }
+      }
       if(data==='chome'){
         await api.answerCallback(callback.id);
-        await api.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
+        await view.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
       }else if(data.startsWith('corder:')){
         const [,id,page]=data.split(':'), detail=await orders.customerDetail(ownerId,id,customerId), o=detail.order;
         const lines=detailPage(detail.lines,'corder:'+id,page);
@@ -40,14 +58,14 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         if(['pending','accepted','processing','ready'].includes(o.status)) rows.push([{text:'Cancel this order',callback_data:'cocancelask:'+id}]);
         rows.push([{text:'Back to my orders',callback_data:'cmyorders'}],customerHome);
         await api.answerCallback(callback.id);
-        await api.sendMessage(chat.id,'ORDER DETAILS\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n\n'+lines.text,kb(rows));
+        await view.sendMessage(chat.id,'ORDER DETAILS\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n\n'+lines.text,kb(rows));
       } else if(data==='cmyorders'||data.startsWith('cmyorders:')){
         await api.answerCallback(callback.id);
-        await showCustomerOrders(api,chat.id,orders,ownerId,customerId,data.startsWith('cmyorders:')?data.slice(10):null);
+        await showCustomerOrders(view,chat.id,orders,ownerId,customerId,data.startsWith('cmyorders:')?data.slice(10):null);
       } else if(data.startsWith('cocancelask:')){
         const id=data.slice(12);
         await api.answerCallback(callback.id);
-        await api.sendMessage(chat.id,'Cancel this order? This releases its reserved inventory.',kb([
+        await view.sendMessage(chat.id,'Cancel this order? This releases its reserved inventory.',kb([
           [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
           [{text:'Keep order',callback_data:'corder:'+id}],
         ]));
@@ -57,11 +75,11 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         if(!item) throw new BuildaError('That unit is no longer available.');
         await orders.add(ownerId,customerId,productId,'1',unit,String(update.update_id));
         await api.answerCallback(callback.id,'Quantity increased.');
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cdec:')){
         await orders.decrease(ownerId,customerId,data.slice(5),String(update.update_id));
         await api.answerCallback(callback.id,'Quantity decreased.');
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cocancel:')){
         const id=data.slice(9);
         const result=await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
@@ -70,36 +88,38 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
           await api.sendMessage(chat.id,'Order cancelled. Its inventory reservation has been released.',kb([[{text:'My orders',callback_data:'cmyorders'}],customerHome]));
 
         }
+        if(tracked)await showCustomerOrders(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cadd:')){
         const [,productId,unit]=data.split(':');
         const catalog=await orders.catalog(ownerId), item=catalog.find(x=>x.id===productId&&x.unit===unit);
         if(!item) throw new BuildaError('This product or price is no longer available.');
         await orders.add(ownerId,customerId,productId,'1',unit,String(update.update_id));
         await api.answerCallback(callback.id,'Added to cart.');
-        await api.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
+        if(tracked)await showCart(view,chat.id,orders,ownerId,customerId);
+        else await view.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
       } else if(data==='cshop'||data.startsWith('cshop:')){
         await api.answerCallback(callback.id);
-        if(data==='cshop') await showShop(api,chat.id,orders,ownerId);
-        else if(data.startsWith('cshop:p:')) await showShop(api,chat.id,orders,ownerId,null,Number(data.split(':')[2]));
+        if(data==='cshop') await showShop(view,chat.id,orders,ownerId);
+        else if(data.startsWith('cshop:p:')) await showShop(view,chat.id,orders,ownerId,null,Number(data.split(':')[2]));
         else if(data.startsWith('cshop:c:')) {
           const [, , categoryId, page, categoryPage] = data.split(':');
-          await showShop(api,chat.id,orders,ownerId,categoryId,Number(page||1),Number(categoryPage||1));
-        } else await showShop(api,chat.id,orders,ownerId,data.slice(6),1);
+          await showShop(view,chat.id,orders,ownerId,categoryId,Number(page||1),Number(categoryPage||1));
+        } else await showShop(view,chat.id,orders,ownerId,data.slice(6),1);
       } else if(data.startsWith('cview:')){
         const [, productId, productPage, categoryPage] = data.split(':');
         await api.answerCallback(callback.id);
-        await showProduct(api,chat.id,orders,ownerId,productId,Number(productPage||1),Number(categoryPage||1));
+        await showProduct(view,chat.id,orders,ownerId,productId,Number(productPage||1),Number(categoryPage||1));
       } else if(data==='ccart'||/^ccart:[1-9]\d{0,5}$/.test(data)){
         await api.answerCallback(callback.id);
-        await showCart(api,chat.id,orders,ownerId,customerId,Number(data.split(':')[1]??1));
+        await showCart(view,chat.id,orders,ownerId,customerId,Number(data.split(':')[1]??1));
       } else if(data==='ccheckout'){
         await api.answerCallback(callback.id);
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else if(/^ccheckout:[A-Za-z0-9_-]{43}$/.test(data)){
         const result=await orders.submit(ownerId,customerId,name,String(update.update_id),data.slice(10));
         if(result.needsReview){
           await api.answerCallback(callback.id,'Cart or prices changed. Review the current total.');
-          await showCart(api,chat.id,orders,ownerId,customerId);
+          await showCart(view,chat.id,orders,ownerId,customerId);
           return true;
         }
         await api.answerCallback(callback.id,result.duplicate?'Already submitted.':'Order submitted.');
@@ -109,10 +129,11 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         } else {
           await api.sendMessage(chat.id,'Order submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for '+orders.expiryMinutes+' minutes while the business reviews the order.',reply);
         }
+        if(tracked)await showCustomerOrders(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cremove:')){
         await orders.remove(ownerId,customerId,data.slice(8),String(update.update_id));
         await api.answerCallback(callback.id,'Removed.');
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else {
         await api.answerCallback(callback.id,'Unknown action.');
       }
@@ -122,26 +143,26 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
     if(!text) return true;
     const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if(command==='/start'||command==='/shop'||command==='/menu'){
-      await api.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
-    } else if(command==='/cart') await showCart(api,chat.id,orders,ownerId,customerId);
+      await view.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
+    } else if(command==='/cart') await showCart(view,chat.id,orders,ownerId,customerId);
     else if(command==='/myorders'){
-      await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
+      await showCustomerOrders(view,chat.id,orders,ownerId,customerId);
     } else if(command==='/cancelorder'){
       const id=text.slice(command.length).trim();
-      if(!id){await showCustomerOrders(api,chat.id,orders,ownerId,customerId);return true;}
-      await api.sendMessage(chat.id,'Confirm cancellation? This will release the reserved inventory.',kb([
+      if(!id){await showCustomerOrders(view,chat.id,orders,ownerId,customerId);return true;}
+      await view.sendMessage(chat.id,'Confirm cancellation? This will release the reserved inventory.',kb([
         [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
         [{text:'Keep order',callback_data:'corder:'+id}],
       ]));
     } else if(command==='/help'){
-      await api.sendMessage(chat.id,'Choose what you need below.',customerNav());
+      await view.sendMessage(chat.id,'Choose what you need below.',customerNav());
     }else {
-      await api.sendMessage(chat.id,'Choose an action below.',customerNav());
+      await view.sendMessage(chat.id,'Choose an action below.',customerNav());
     }
     return true;
   } catch(error) {
     if(callback) await api.answerCallback(callback.id,'Unable to complete.').catch(()=>{});
-    await api.sendMessage(chat.id,error instanceof BuildaError?error.message:'Couldn’t finish that action. Try again from your cart or orders.',customerNav()).catch(()=>{});
+    await view.sendMessage(chat.id,error instanceof BuildaError?error.message:'Couldn’t finish that action. Try again from your cart or orders.',customerNav()).catch(()=>{});
     return true;
   }
 }

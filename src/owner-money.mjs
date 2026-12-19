@@ -59,8 +59,8 @@ export function ownerMoneyPage(route,state){
       rows=[[action('Financial activity','gw:o:finance-ledger-history'),action('Detailed report','report')]];
       break;
   }
-  if(page!=='overview')rows.push([detail('Back','overview'),home]);
-  else rows.push([home]);
+  if(page!=='overview')rows.push([detail('Back','overview'),detail('Refresh',page),home]);
+  else rows.push([detail('Refresh',page),home]);
   return {text:lines.join('\n'),keyboard:{inline_keyboard:rows}};
 }
 

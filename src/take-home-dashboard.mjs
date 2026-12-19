@@ -107,7 +107,8 @@ export function takeHomeDashboard(state, rows, today){
       [next],
       [plan,review,close].filter(b=>b!==next),
       [button('Action history','gw:o:take-home-action-log'),insights].filter(b=>b!==next),
-      [button('Debt balance and payment preview','gw:o:debt-balance-preview'),button('Home','menu')],
+      [button('Debt balance and payment preview','gw:o:debt-balance-preview')],
+      [button('Refresh','take-home:path'),button('Home','menu')],
     ]},
   };
 }

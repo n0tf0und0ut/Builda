@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createGuidedWorkflows} from '../src/guided-workflows.mjs';
 import {handleUpdate} from '../src/app.mjs';
 import {createPool, PostgresStore} from '../src/store/postgres.mjs';
+import {readOwnerForm} from '../src/owner-form-store.mjs';
 
 function session(run,owner='71'){
   let image, posts=0, seq=0;
@@ -15,7 +16,7 @@ function session(run,owner='71'){
   const render=(text,keyboard)=>{image={text,keyboard};};
   const dispatch=update=>run({update_id:++seq,...update},{api,render});
   const callback=(data,who=owner,where=chat)=>dispatch({callback_query:{id:'c'+seq,data,from:{id:who},message:{chat:where,message_id:id}}});
-  const txt=text=>dispatch({message:{chat,from:actor,text}});
+  const txt=text=>dispatch({message:{chat,from:actor,text,message_id:1000+seq}});
   const click=async q=>{
     const b=image?.keyboard?.inline_keyboard?.flat()?.find(b=>q instanceof RegExp?q.test(b.text):b.text===q);
     assert.ok(b,'Missing '+q+' in '+image?.text);await callback(b.callback_data);
@@ -79,7 +80,16 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     assert.deepEqual(s.image.keyboard.inline_keyboard.flat().map(b=>b.text),
       ['Record settled sale','Record purchase','Record expense','Transfer cash','Other entries','Home']);
     await s.click('Home');
-    await s.click('Manage');await s.click('Products'); await s.click('Create product');await s.click('Type Product name');await s.txt('Synthetic item');
+    await s.click('Manage');await s.click('Products'); await s.click('Create product');await s.click('Type Product name');
+    let cleaned=0;
+    s.api.deleteMessage=async(who,mid)=>{
+      assert.equal(who,owner);assert.ok(mid>=1000);
+      const draft=await readOwnerForm(store,owner,'guided:product-create');
+      if(draft?.data.values.name==='Synthetic item')cleaned++;
+    };
+    await s.txt('Synthetic item');
+    assert.equal(cleaned,1,'Typed data is durably saved before its Telegram message is deleted');
+    delete s.api.deleteMessage;
     assert.match(s.image.text,/No eligible records/);
     await s.click('Create category');await s.click('Type Category name');await s.txt('Synthetic category');await s.click('Confirm');
     assert.match(s.image.text,/Continue your previous form/);
