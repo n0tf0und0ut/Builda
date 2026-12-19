@@ -211,7 +211,7 @@ export class PostgresStore {
 
   async abandonDashboardClaim(ownerId, ticket) {
     const result = await this.pool.query(
-      `UPDATE builda_owner_dashboard SET message_id=NULL,creation_ticket=NULL,creation_started_at=NULL
+      `UPDATE builda_owner_dashboard SET creation_ticket=NULL,creation_started_at=NULL
        WHERE owner_id=$1 AND creation_ticket=$2 AND creation_started_at <= clock_timestamp()-interval '2 minutes'`,
       [String(ownerId), ticket],
     );

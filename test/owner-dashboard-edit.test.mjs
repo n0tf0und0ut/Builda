@@ -60,7 +60,7 @@ function dashboardStoreDb() {
     },
     async abandonDashboardClaim(_owner,ticket) {
       if (!row.ready || row.ticket!==ticket) return false;
-      row.pending=false; row.ticket=null; row.messageId=null; return true;
+      row.pending=false; row.ticket=null; return true;
     },
     async finishDashboard(_owner,ticket,messageId) {
       if(ticket!==row.ticket) return false;
@@ -199,7 +199,7 @@ test('real PostgreSQL persists and serializes dashboard replacement claims', {
     assert.deepEqual(await two.ownerDashboard(owner),{messageId:24,pending:true,resetTicket:stalled});
     assert.equal(await one.abandonDashboardClaim(owner,stalled),true);
     assert.equal(await two.finishDashboard(owner,stalled,25),false);
-    assert.deepEqual(await two.ownerDashboard(owner),{messageId:null,pending:false});
+    assert.deepEqual(await two.ownerDashboard(owner),{messageId:24,pending:false});
   } finally {
     await pool.query('DELETE FROM builda_owner_dashboard WHERE owner_id=$1',[owner]);
     await pool.end();
@@ -275,4 +275,30 @@ test('rejected replacement preserves the old dashboard and never deletes it', as
   assert.equal(sent,2);
   assert.equal(db.row.messageId,68);
   assert.equal(db.row.pending,false);
+});
+
+test('resume of an ambiguously delivered replacement retires only the previous dashboard',async()=>{
+  const db=dashboardStoreDb(); db.row.messageId=68;
+  const deleted=[], edits=[];
+  let resume;
+  const api={
+    async sendMessage(_chat,_text,keyboard) {
+      resume=keyboard.inline_keyboard[0][0].callback_data;
+      throw Error('Telegram response was lost after delivery');
+    },
+    async deleteMessage(_chat,id){deleted.push(id);},
+    async editMessage(_chat,id){edits.push(id);},
+    async answerCallback(){},
+  };
+  const run=(input)=>handleUpdate(input,{api,store:db.connect(),orders:{},ownerId:String(id)});
+  await run({...command,message:{...command.message,text:'/recover',message_id:71}});
+  assert.deepEqual(deleted,[71]);
+  assert.equal(db.row.pending,true);
+  await run(callbackFrom(72,resume));
+  assert.equal(db.row.messageId,72);
+  assert.deepEqual(deleted,[71,68]);
+  // If the keyboard edit response is lost, the same Resume still works.
+  await run(callbackFrom(72,resume));
+  assert.deepEqual(edits,[72,72]);
+  assert.deepEqual(deleted,[71,68]);
 });

@@ -5,6 +5,11 @@ const messageIdOf = (message) => {
 };
 const recoveryPrefix = 'owner-dashboard-resume:';
 const resetPrefix = 'owner-dashboard-reset:';
+async function retireDashboard(api, chatId, previous, current) {
+  if (previous != null && previous !== current && typeof api.deleteMessage === 'function') {
+    await api.deleteMessage(chatId, previous).catch(() => {});
+  }
+}
 const recovery = /^owner-dashboard-(resume|reset):([0-9a-f-]{36})$/i;
 const pendingText = 'Telegram did not confirm delivery of the owner dashboard. If a dashboard did arrive, use its Resume dashboard button. Otherwise open the menu again after two minutes for recovery options.';
 
@@ -16,15 +21,21 @@ export async function recoverOwnerDashboard({ api, store, ownerId, callback, mai
   const [, action, ticket] = match;
   if (action === 'reset') {
     const reset = typeof store.abandonDashboardClaim === 'function' && await store.abandonDashboardClaim(ownerId, ticket);
-    await api.answerCallback(callback.id, reset ? shop?'Recovery cleared. Open the shop again.':'Recovery cleared. Open the owner menu again.' : 'This recovery request is no longer current.').catch(() => {});
+    await api.answerCallback(callback.id, reset ? shop?'Recovery cleared. Open the shop again.':'Recovery cleared. Send /recover to recreate the dashboard.' : 'This recovery request is no longer current.').catch(() => {});
     return true;
   }
   const id = messageIdOf(callback.message);
+  const before = typeof store.ownerDashboard === 'function' ? await store.ownerDashboard(ownerId) : null;
   const restored = id !== null && typeof store.finishDashboard === 'function' &&
     await store.finishDashboard(ownerId, ticket, id);
-  await api.answerCallback(callback.id, restored ? 'Dashboard recovered.' : 'This dashboard recovery is no longer current.').catch(() => {});
-  if (restored) await api.editMessage(callback.message.chat.id, id,
+  // The send can have committed even if installing the final keyboard failed.
+  // A Resume button on the canonical message can reinstall it without writing.
+  const after = !restored && before ? await store.ownerDashboard(ownerId) : null;
+  const current = id !== null && after?.messageId === id && !after.pending;
+  await api.answerCallback(callback.id, restored || current ? 'Dashboard recovered.' : 'This dashboard recovery is no longer current.').catch(() => {});
+  if (restored || current) await api.editMessage(callback.message.chat.id, id,
     shop?'Shop\nChoose where to go.':ownerHomeText, mainMenu).catch(() => {});
+  if (restored) await retireDashboard(api, callback.message.chat.id, before?.messageId, id);
   return true;
 }
 
@@ -84,9 +95,6 @@ export async function showOwnerDashboard({ api, store, ownerId, chat, source, te
   if (committed) {
     await api.editMessage(chat.id, sentId, text, keyboard).catch(() => {});
     // Never remove the old dashboard until the new one is confirmed and saved.
-    if (replace && dashboard.messageId !== null && dashboard.messageId !== sentId &&
-        typeof api.deleteMessage === 'function') {
-      await api.deleteMessage(chat.id, dashboard.messageId).catch(() => {});
-    }
+    if (replace) await retireDashboard(api, chat.id, dashboard.messageId, sentId);
   }
 }
