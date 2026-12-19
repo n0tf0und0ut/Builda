@@ -4,6 +4,7 @@ import {createGuidedWorkflows} from '../src/guided-workflows.mjs';
 import {handleUpdate} from '../src/app.mjs';
 import {createPool, PostgresStore} from '../src/store/postgres.mjs';
 import {readOwnerForm} from '../src/owner-form-store.mjs';
+import {operationsWorkflows} from '../src/operations-workflows.mjs';
 
 function session(run,owner='71'){
   let image, posts=0, seq=0;
@@ -335,4 +336,36 @@ test('empty restore forms never offer to create an active record',async()=>{
     assert.match(s.image.text,/No eligible records/);
     assert.ok(!s.image.keyboard.inline_keyboard.flat().some(b=>b.text==='Create '+kind));
   }
+});
+
+test('Find a customer pages and searches in one read-only lookup, not new drafts',async()=>{
+  const db=fakeForms();
+  const frames=Array.from({length:10},(_,i)=>({id:'cust-'+(i+1),name:'Customer '+(i+1),sales:0,revenue:0,outstanding:0}));
+  let customers=frames;
+  const store={async state(){return {state:{customers}};},async append(){assert.fail('The directory cannot write to the ledger.');}};
+  const handler=createGuidedWorkflows(operationsWorkflows,{formsFor:()=>db});
+  const s=session((u,c)=>handler(u,{...c,ownerId:'71',store}));
+  const buttons=()=>s.image.keyboard.inline_keyboard.flat().map(b=>b.text);
+  await s.callback('gw:s:customers');
+  await s.click('Find a customer');
+  assert.ok(buttons().includes('Customer 7')); assert.ok(!buttons().includes('Customer 8'));
+  assert.ok(!buttons().some(x=>/draft|Start another|More options/i.test(x)));
+  await s.click('Next customers');
+  await s.click('Customer 8');
+  assert.match(s.image.text,/^Customer 8\nPurchases: 0/);
+  await s.click('Back to results');
+  assert.ok(buttons().includes('Customer 8')); assert.ok(buttons().includes('Previous customers'));
+  await s.click('Search by name');
+  await s.txt('Customer 10');
+  assert.ok(buttons().includes('Customer 10')); assert.ok(!buttons().includes('Customer 8'));
+  await s.click('Clear search');
+  assert.ok(buttons().includes('Next customers'));
+  await s.callback('gw:n:customer-summary'); // legacy Start another callback is harmless
+  assert.deepEqual(await db.drafts(),['customer-summary']);
+  await s.callback('gw:drafts');
+  assert.match(s.image.text,/No drafts yet/);
+  customers=[];
+  await s.callback('gw:o:customer-summary');
+  assert.ok(buttons().includes('Create customer'));
+  assert.ok(!buttons().includes('Start another'));
 });

@@ -138,6 +138,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       const f=fields[step], rows=[];
       const b=(label,action)=>btn(label,'gw:t:'+record.token+':'+action);
       let text=(notice?notice+'\n\n':'')+w.title;
+      if(w.lookup&&!f){
+        const back=[[b('Back to results','lookup-back')],[btn('Customers','gw:s:customers')]];
+        try {return await present((await w.submit(ctx,d.values)).slice(0,3800),back);}
+        catch(error){if(error instanceof BuildaError)return present(clean(error.message),back);throw error;}
+      }
       if(d.posting)return present(text+'\n\nThe last confirmation may have reached the ledger. Retry the same confirmation to check it without recording twice.',[[b('Retry same confirmation','yes')],[btn('Saved drafts','gw:drafts')]]);
       if(!f){
         text+=(w.readOnly||readOnly.has(w.id))?'\n\nReview the selection.':'\n\nReview before confirming.';
@@ -152,7 +157,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
         const reviewActions=[...(previewReady?[b((w.readOnly||readOnly.has(w.id))?'Show result':'Confirm','yes')]:[]),...(fields.length?[b('Edit','edit')]:[])];
         if(reviewActions.length)rows.push(reviewActions);
       }else{
-        text+='\n'+(step+1)+' of '+fields.length+' · '+f.label;
+        text+=w.lookup?'\nChoose a customer.':'\n'+(step+1)+' of '+fields.length+' · '+f.label;
         if(f.kind==='choice'){
           if(d.optionKey!==f.key){
             const next=await swap(record,{...d,optionKey:f.key,options:await choicesFor(f,ctx,d.values)});
@@ -164,11 +169,12 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
           if(!choices.length)text+=d.search?'\nNo matches. Clear search to see all options.':prerequisite?'\nNo eligible records. Choose '+prerequisite.title+' to continue.':'\nNo eligible records yet.';
           rows.push(...choices.slice(page*7,page*7+7).map((x,i)=>[b(x.label,'p'+(page*7+i))]));
           const paging=[];
-          if(page>0)paging.push(b('Previous','prev'));
-          if((page+1)*7<choices.length)paging.push(b('Next','next'));
+          if(page>0)paging.push(b(w.lookup?'Previous customers':'Previous','prev'));
+          if((page+1)*7<choices.length)paging.push(b(w.lookup?'Next customers':'Next','next'));
           if(paging.length)rows.push(paging);
           if(d.search)rows.push([b('Clear search','clear')]);
-          if(d.more&&d.options.length>1)rows.push([b(d.search?'Change search':'Search','search'),b(d.sort?'Original order':'Sort A–Z','sort')]);
+          if(w.lookup&&d.options.length)rows.push([b(d.search?'Change search':'Search by name','search')]);
+          else if(d.more&&d.options.length>1)rows.push([b(d.search?'Change search':'Search','search'),b(d.sort?'Original order':'Sort A–Z','sort')]);
           if(prerequisite&&(!d.options.length||f.showCreate||d.more))rows.push([b(prerequisite.title,'create')]);
         }else if(f.kind==='text') {
           text+=f.directText?'\nSend '+f.label.toLowerCase()+' here, or tap Enter '+f.label.toLowerCase()+' to retry.':'\nTap Type, then send only this field.';
@@ -199,6 +205,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
         if(f.optional)rows.push([b('Skip','skip')]);
         if(Object.hasOwn(d.values,f.key))rows.push([b('Keep saved value','keep')]);
       }
+      if(w.lookup)return present(text,[...rows,[btn('Customers','gw:s:customers')]]);
       if(step>0||d.parent)rows.push([b('Back','back')]);
       const catalogCreate=w.id==='category-create'||w.id==='product-create';
       rows.push([b('Save draft','save'),...(catalogCreate?[b('Cancel draft','cancel')]:[]),b(d.more?'Fewer options':'More options','more')]);
@@ -245,7 +252,8 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       const nextFields=await resolveFields(index.get(d.id),values,ctx);
       let step=nextFields.findIndex(x=>x.key===f.key)+1;
       if(step<=0)step=Math.min(d.step,nextFields.length);
-      const next=await swap(record,{...d,values,labels,step,digits:'',options:[],optionKey:null,page:0,search:'',month:null,more:false});
+      const reset=index.get(d.id).lookup?{}:{digits:'',options:[],optionKey:null,page:0,search:'',month:null,more:false};
+      const next=await swap(record,{...d,...reset,values,labels,step});
       if(!next&&notice)throw Error('Parent draft changed during confirmation.');
       return screen(next,notice);
     }
@@ -280,7 +288,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
     ack(api,cb.id);
     await closeFocus();
     if(route==='gw:drafts'||/^gw:drafts:\d+$/.test(route)){
-      const list=(await db.drafts()).filter(id=>index.has(slotName(id)));
+      const list=(await db.drafts()).filter(id=>index.has(slotName(id))&&!index.get(slotName(id)).lookup);
       const count=Math.max(1,Math.ceil(list.length/9));
       const p=Math.min(Number(route.split(':')[2])||0,count-1);
       const visible=list.slice(p*9,p*9+9);
@@ -303,7 +311,10 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       await screen(draft);return true;
     }
     if((kind==='o'||kind==='n')&&index.has(id)){
-      const w=index.get(id),slot=kind==='n'?id+'~'+crypto.randomUUID().slice(0,8):id,rec=await recordFor(w,null,slot);
+      const w=index.get(id),slot=kind==='n'&&!w.lookup?id+'~'+crypto.randomUUID().slice(0,8):id,rec=await recordFor(w,null,slot);
+      if(w.lookup){
+        await screen(await swap(rec,fresh(w,null,slot))??await db.read(prefix+slot));return true;
+      }
       if(page&&idOk.test(page)&&Object.keys(rec.data.values).length===0){
         const fs=await resolveFields(w,rec.data.values,context(rec.data)),first=fs[0];
         if(first?.kind==='choice'){
@@ -321,7 +332,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
     }
     if(!record||!index.has(record.data.id)){await present('This control is out of date. Resume the current draft.',[[btn('Saved drafts','gw:drafts')]]);return true;}
     const d=record.data,w=index.get(d.id),ctx=context(d),fields=await resolveFields(w,d.values,ctx),f=fields[d.step], action=page;
-    if(action==='yes'&&!f){
+    if(w.lookup&&['lookup-back','edit','back'].includes(action)){
+      await screen(await swap(record,{...d,step:0,values:{},labels:{},optionKey:null}));
+    }else if(w.lookup&&['yes','save','more','cancel'].includes(action)){
+      await screen(record);
+    }else if(action==='yes'&&!f){
       if(!d.posting){
         if(w.preview)try {await w.preview(ctx,d.values);}
         catch {await screen(record,'The preview must be verified before confirmation.');return true;}
