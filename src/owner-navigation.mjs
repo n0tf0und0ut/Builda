@@ -34,20 +34,22 @@ const screens={
     [section('Settings','settings'),['Help','help']],
   ]),
   products:screen('Products',[
-    [form('Create product','product-create'),form('Create category','category-create')],
-    [['Browse catalog','catalog'],section('Edit a product','product-edit')],
-    [section('Categories','categories'),section('Prices & discounts','product-pricing')],
+    [form('Add product','product-create'),form('Add category','category-create')],
+    [['Browse products','products'],['Browse categories','categories']],
+    [section('Archive or restore','catalog-archive'),section('Catalog settings','product-edit')],
   ],'manage'),
-  'product-edit':screen('Edit a product',[
+  'catalog-archive':screen('Archive or restore',[
+    [form('Archive product','product-archive'),form('Archive category','category-archive')],
+    [form('Restore product','product-restore'),form('Restore category','category-restore')],
+  ],'products'),
+  'product-edit':screen('Catalog settings',[
     [form('Description','product-description'),form('Category & attributes','product-classify')],
     [form('Publish or unpublish','product-publish'),form('Stock measurement','product-measure')],
-    [form('Archive product','product-archive'),form('Restore product','product-restore')],
+    [section('Category settings','categories'),section('Prices & discounts','product-pricing')],
   ],'products'),
-  categories:screen('Categories',[
-    [['Browse categories','categories'],form('Create category','category-create')],
+  categories:screen('Category settings',[
     [form('Rename category','category-rename'),section('Category fields','category-fields')],
-    [form('Archive category','category-archive'),form('Restore category','category-restore')],
-  ],'products'),
+  ],'product-edit'),
   'category-fields':screen('Category fields',[
     [form('Add a field','category-add-field'),form('Edit or remove a field','category-edit-field')],
   ],'categories'),
