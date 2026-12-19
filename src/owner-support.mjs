@@ -1,3 +1,4 @@
+import { ownerHomeText } from './owner-navigation.mjs';
 import metadata from '../package.json' with { type: 'json' };
 import { executeCallback } from './commands.mjs';
 import { showOwnerDashboard } from './owner-dashboard.mjs';
@@ -24,7 +25,7 @@ export async function handleOwnerSupport({ api,store,orders,ownerId,callback,mai
   Promise.resolve().then(()=>api.answerCallback(callback.id)).catch(()=>{});
   let text,keyboard;
   if(callback.data==='owner:open') {
-    text='Builda';keyboard=mainMenu;
+    text=ownerHomeText;keyboard=mainMenu;
   } else if(callback.data==='owner:notifications') {
     try {
       ({text,keyboard}=await executeCallback('notifications',{store,orders,ownerId}));

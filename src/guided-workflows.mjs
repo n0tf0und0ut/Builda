@@ -1,3 +1,4 @@
+import { ownerSectionScreen } from './owner-navigation.mjs';
 import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { executeText } from './commands.mjs';
 import { beginOwnerForm, changeOwnerForm, readOwnerForm } from './owner-form-store.mjs';
@@ -112,8 +113,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       execute:command=>executeText(command,{store,orders,ownerId,today,updateId:'guided:'+data?.requestId}),
     });
     const showSection=(id,n=0)=>{
-      if(!Object.hasOwn(chapters,id))return present('Choose a section.',grouped(Object.entries(chapters).map(([k,v])=>btn(v,'gw:s:'+k)),2));
-      const list=(fixed[id]??[]).map(([l,k])=>btn(l,k)).concat([...index.values()].filter(w=>w.section===id).map(w=>btn(w.title,'gw:o:'+w.id)));
+      const screen=ownerSectionScreen(id);
+      if(screen)return present(screen.text,screen.rows);
+      const section=id==='record-all'?'record':id;
+      if(!Object.hasOwn(chapters,section))return present('Choose a section.',grouped(Object.entries(chapters).map(([k,v])=>btn(v,'gw:s:'+k)),2));
+      const list=(fixed[section]??[]).map(([l,k])=>btn(l,k)).concat([...index.values()].filter(w=>w.section===section).map(w=>btn(w.title,'gw:o:'+w.id)));
       const all=[...new Map(list.map(b=>[b.callback_data,b])).values()];
       const pages=Math.max(1,Math.ceil(all.length/9));
       n=Math.max(0,Math.min(n,pages-1));
@@ -123,7 +127,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       if(n+1<pages)nav.push(btn('Next','gw:s:'+id+':'+(n+1)));
       if(nav.length)rows.push(nav);
       if(id!=='settings')rows.push([btn('Saved drafts','gw:drafts')]);
-      return present(chapters[id]+(pages>1?' · '+(n+1)+'/'+pages:''),rows);
+      return present((id==='record-all'?'Other entries':chapters[section])+(pages>1?' · '+(n+1)+'/'+pages:''),rows);
     };
     const fresh=(w,parent,slot=w.id)=>({id:w.id,slot,parent:parent??null,values:{},labels:{},requestId:crypto.randomUUID(),digits:'',page:0,sort:false,search:'',step:0});
     async function focus(record,kind){
@@ -208,6 +212,8 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
           for(const row of grouped(Array.from({length:9},(_,i)=>b(i+1,'n'+(i+1))),3))rows.push(row);
           rows.push([b('0','n0'),...(f.kind!=='integer'?[b('.','point')]:[]),b('Delete','del')]);
           rows.push([...(f.signed?[b('+ / −','sign')]:[]),b('Use amount','value')]);
+          const preset=f.preset?.(d.values);
+          if(preset)rows.push([b(preset.label,'preset')]);
         }
         if(f.optional)rows.push([b('Skip','skip')]);
         if(Object.hasOwn(d.values,f.key))rows.push([b('Keep saved value','keep')]);
@@ -356,7 +362,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
     else if(action==='type'&&f?.kind==='text'||action==='search'&&f?.kind==='choice'){
       await focus(record,action==='type'?'text':'search');
       await present(action==='type'?'Type '+f.label.toLowerCase()+' and send it now. This only edits your draft.':'Type a search term and send it now.',[[btn('Back to form','gw:u:'+slotOf(d))]]);
-    }else if(action==='create'&&f?.create&&index.has(f.create))await screen(await recordFor(index.get(f.create),slotOf(d)));
+    }else if(action==='create'&&f?.create&&index.has(f.create)){
+      // Keep prerequisite drafts independent of a standalone form of the same type.
+      const slot=f.create+'~'+d.requestId.replaceAll('-','').slice(0,8);
+      await screen(await recordFor(index.get(f.create),slotOf(d),slot));
+    }
     else if(f?.kind==='choice'){
       if(/^p\d+$/.test(action)){
         const chosen=filtered(d)[Number(action.slice(1))];
@@ -379,6 +389,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       }else await screen(record);
     }else if(f&&['money','decimal','integer','percent'].includes(f.kind)){
       if(action==='value')await assign(record,fields,f,d.digits);
+      else if(action==='preset'){
+        const preset=f.preset?.(d.values);
+        if(preset)await assign(record,fields,f,preset.value);
+        else await screen(record);
+      }
       else{
         let digits=d.digits;
         if(/^n[0-9]$/.test(action)&&digits.length<20)digits+=action[1];

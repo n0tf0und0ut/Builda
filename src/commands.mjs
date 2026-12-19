@@ -1,3 +1,5 @@
+import { mainMenu, ownerHomeText } from './owner-navigation.mjs';
+export { mainMenu } from './owner-navigation.mjs';
 import { TAKE_HOME_ACTION_METRIC } from './take-home-tracking.mjs';
 import { quantityInNanograms, inventoryUnitsAvailable, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
 import { randomUUID } from 'node:crypto';
@@ -53,15 +55,6 @@ const ledgerUnit = (unit) => unit === 'unit' ? 'unit' : 'g';
 const inventoryQuantityLabel = (p) => (p.inventoryUnit??'g')==='unit' ? gramsStringFromNanograms(p.weight)+' unit(s)' : gramsStringFromNanograms(p.weight)+' g';
 
 
-const menu = [
-  [{ text:'Record activity', callback_data:'gw:s:record' }, { text:'Orders', callback_data:'orders' }],
-  [{ text:'Products', callback_data:'gw:s:products' }, { text:'Inventory', callback_data:'gw:s:inventory' }],
-  [{ text:'Customers', callback_data:'gw:s:customers' }, { text:'Finances', callback_data:'gw:s:finances' }],
-  [{ text:'Business insights', callback_data:'gw:s:insights' }, { text:'Settings', callback_data:'gw:s:settings' }],
-  [{ text:'Help', callback_data:'help' }],
-];
-
-export const mainMenu = { inline_keyboard: menu };
 export const commandHelp = `BUILDA
 
 Choose a section below. Use the buttons to open each part of Builda.`;
@@ -164,7 +157,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
   switch (command) {
     case 'start':
     case 'menu':
-      return { text: 'Builda is ready. Select an option below.', keyboard: mainMenu };
+      return { text: ownerHomeText, keyboard: mainMenu };
     case 'help':
       return { text: commandHelp, keyboard: helpHomeKeyboard };
     case 'helpcatalog':

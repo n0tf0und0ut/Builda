@@ -70,7 +70,16 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
   try{
     await store.migrate();
     await s.callback('owner:open');
-    await s.click('Products'); await s.click('Create product');await s.click('Type Product name');await s.txt('Synthetic item');
+    assert.deepEqual(s.image.keyboard.inline_keyboard.flat().map(b=>b.text),
+      ['Record activity','Orders','Check business','Manage','Saved drafts']);
+    await s.click('Record activity');
+    const recordScreen=s.image;
+    await s.txt('Unrelated chat text');
+    assert.equal(s.image,recordScreen);
+    assert.deepEqual(s.image.keyboard.inline_keyboard.flat().map(b=>b.text),
+      ['Record settled sale','Record purchase','Record expense','Transfer cash','Other entries','Home']);
+    await s.click('Home');
+    await s.click('Manage');await s.click('Products'); await s.click('Create product');await s.click('Type Product name');await s.txt('Synthetic item');
     assert.match(s.image.text,/No eligible records/);
     await s.click('Create a record');await s.click('Type Category name');await s.txt('Synthetic category');await s.click('Confirm');
     assert.match(s.image.text,/Continue your previous form/);
@@ -83,13 +92,13 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     assert.equal(item.description,'Synthetic description');
     async function type(label,value){await s.click('Type '+label);await s.txt(value);}
     async function number(value){for(const digit of value)await s.click(digit);await s.click('Use amount');}
-    await s.click('Home');await s.click('Inventory');await s.click('Record opening stock');
+    await s.click('Home');await s.click('Manage');await s.click('Inventory');await s.click('Record opening stock');
     await s.click('Synthetic item');await s.click('countable unit');await number('3');await number('15');await s.click('Skip');await s.click('Confirm');
-    await s.click('Home');await s.click('Customers');await s.click('Create customer');
+    await s.click('Home');await s.click('Manage');await s.click('Customers');await s.click('Create customer');
     await type('Name','Synthetic customer');await s.click('Skip');await s.click('Skip');await s.click('Confirm');
     await s.click('Customers');await s.click('Edit customer contact or note');await s.click('Synthetic customer');await s.click('Update note');await type('New value','Synthetic note');await s.click('Confirm');
     await s.click('Home');await s.click('Record activity');await s.click('Record settled sale');
-    await s.click('Synthetic item');await s.click('countable unit');await number('1');await number('25');await s.click('Synthetic customer');await s.click('Skip');await number('25');await s.click('pickup');
+    await s.click('Synthetic item');await s.click('countable unit');await number('1');await number('25');await s.click('Synthetic customer');await s.click('Skip');await s.click('Received $25.00');await s.click('pickup');
     assert.match(s.image.text,/No eligible records/);
     await s.click('Create a record');await type('Account name','Synthetic checking');
     await s.click('business');await number('0');await s.click('Confirm');
@@ -100,12 +109,12 @@ test('first-time catalog setup uses mobile controls and returns to the waiting p
     assert.equal(result.products[0].weight,2_000_000_000);
     assert.equal(result.customers[0].note,'Synthetic note');
     assert.equal(result.customers[0].sales,1);
-    await s.click('Home');await s.click('Inventory');await s.click('Reconcile physical stock');await s.click('Synthetic item');
+    await s.click('Home');await s.click('Manage');await s.click('Inventory');await s.click('Reconcile physical stock');await s.click('Synthetic item');
     await number('1');await type('Reason for the adjustment','Synthetic physical count');
     await s.click('Confirm');
     assert.equal((await store.state(owner)).state.products[0].weight,1_000_000_000);
     time='2026-12-18T23:00:00Z';
-    await s.click('Home');await s.click('Finances');await s.click('Monthly close');await s.click(/Synthetic checking/);
+    await s.click('Home');await s.click('Manage');await s.click('Finances');await s.click('Monthly close');await s.click(/Synthetic checking/);
     for(const digit of '2500')await s.click(digit);
     await s.click('Type reference');await s.txt('Synthetic November statement');await s.click('Verify matching balance');
     await s.click('Review month close');await s.click('Confirm monthly close');
@@ -170,4 +179,26 @@ test('a stale preview leaves an editable draft and cannot be confirmed',async()=
   assert.ok(!s.image.keyboard.inline_keyboard.flat().some(x=>x.text==='Confirm'));
   await s.click('Edit');
   assert.match(s.image.text,/Item/);
+});
+
+
+test('creating a prerequisite never takes over an independent draft of that form',async()=>{
+  const db=fakeForms(),writes=[];
+  let available=false;
+  const h=createGuidedWorkflows([
+    {id:'create-thing',title:'Create thing',section:'products',fields:[{key:'name',label:'Name',kind:'text'}],
+      async submit(_ctx,v){writes.push(v.name);available=true;return 'Saved.';}},
+    {id:'select-thing',title:'Select thing',section:'record',fields:[
+      {key:'thing',label:'Thing',kind:'choice',options:()=>available?['Separate prerequisite']:[],create:'create-thing'}],async submit(){assert.fail('Parent form should not post');}},
+  ],{formsFor:()=>db,clock:()=>Date.parse('2026-12-10T17:00Z')});
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{}}));
+  await s.callback('gw:o:create-thing');await s.click('Type Name');await s.txt('Independent draft');
+  await s.click('Save draft');await s.callback('gw:o:select-thing');
+  await s.click('Create a record');await s.click('Type Name');await s.txt('Separate prerequisite');
+  await s.click('Confirm');
+  assert.match(s.image.text,/Continue your previous form/);
+  assert.ok(s.image.keyboard.inline_keyboard.flat().some(b=>b.text==='Separate prerequisite'));
+  await s.callback('gw:drafts');await s.click(/Independent draft/);
+  assert.match(s.image.text,/Name: Independent draft/);
+  assert.deepEqual(writes,['Separate prerequisite']);
 });

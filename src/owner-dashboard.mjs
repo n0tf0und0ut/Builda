@@ -1,3 +1,4 @@
+import { ownerHomeText } from './owner-navigation.mjs';
 const messageIdOf = (message) => {
   const id = Number(message?.message_id);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
@@ -21,7 +22,7 @@ export async function recoverOwnerDashboard({ api, store, ownerId, callback, mai
     await store.finishDashboard(ownerId, ticket, id);
   await api.answerCallback(callback.id, restored ? 'Dashboard recovered.' : 'This dashboard recovery is no longer current.').catch(() => {});
   if (restored) await api.editMessage(callback.message.chat.id, id,
-    'Builda is ready. Select an option below.', mainMenu).catch(() => {});
+    ownerHomeText, mainMenu).catch(() => {});
   return true;
 }
 

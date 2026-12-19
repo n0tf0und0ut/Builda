@@ -6,6 +6,19 @@ ledger is needed.
 
 ## Everyday navigation
 
+Home has five entry points: **Record activity**, **Orders**, **Check business**,
+**Manage**, and **Saved drafts**. Use Record activity for a sale, purchase,
+expense or transfer. Use Other entries for specialist accounting and corrections.
+Check business opens reports and closing; Manage opens the setup and maintenance
+sections. The same workflows and ledger power every path.
+
+A settled sale can confirm the exact cash already received with one button;
+a purchase can select the full cost paid. These buttons only fill the draft.
+The review and confirmation still control posting. Text only edits a form when
+you chose its Type or Search button; other ordinary messages leave the screen
+alone. Creating a missing prerequisite keeps any standalone draft separate.
+
+
 - **Settings → Set up Builda:** open business or personal cash accounts, record
   existing debts/receivables/payables and assets, configure reserve assumptions,
   and add categories, products, or opening stock. Unknown values are not
@@ -13,11 +26,11 @@ ledger is needed.
 - **Record activity:** guided opening entries, purchases, cash sales with up to eight product lines,
   and transfers. Select a historical date using the calendar. For customer-order
   settlement including credit, use **Orders**.
-- **Products:** categories, custom fields, classification, descriptions, selling
+- **Manage → Products:** categories, custom fields, classification, descriptions, selling
   units, prices, discounts, and publication. New guided products are unpublished
   until explicitly published; pre-existing product availability is preserved.
   Archive and publication are independent. Existing event snapshots are immutable.
-- **Inventory / Customers:** quantity and carrying-cost views distinguish
+- **Manage → Inventory / Customers:** quantity and carrying-cost views distinguish
   reserved and available stock. Physical counts cannot consume reservations.
   Increased counts require a documented valuation. Contacts and notes can be edited
   without changing the customer identity or prior purchases. Use **Customer links**

@@ -160,7 +160,7 @@ test('Telegram records, reconciles and closes twelve months; offline recovery pr
   const bot=telegram(store,owner);
   const {callback,click,say,digits,amount}=bot;
   await callback('owner:open'); // read-only Open Builda action; no command syntax.
-  await click('Record activity');await click('Quick accounting');
+  await click('Record activity');await click('Other entries');await click('Quick accounting');
   await click('Open account');await click('Type account name');await say('Operating funds');await click('business');
   await amount('900');await click('Confirm and record');
   await click('Main menu');
@@ -168,14 +168,14 @@ test('Telegram records, reconciles and closes twelve months; offline recovery pr
   for(let i=1;i<=12;i++){
     const month='2025-'+String(i).padStart(2,'0');
     now=month+'-15T17:00:00Z';
-    await click('Record activity');await click('Quick accounting');
+    await click('Record activity');await click('Other entries');await click('Quick accounting');
     await click('Record cash inflow');await click('Operating funds');await amount('75');await click('Confirm and record');
     await click('Accounting home');await click('Record expense');await click('Operating funds');
     await click('Type expense category');await say('Synthetic supplies');
     await amount('20');await click('Confirm and record');
     const firstOfNextMonth=new Date(Date.UTC(2025,i,2,17)).toISOString();
     now=firstOfNextMonth;
-    await click('Main menu');await click('Finances');await click('Monthly close');
+    await click('Main menu');await click('Manage');await click('Finances');await click('Monthly close');
     assert.match(bot.last().text,new RegExp('MONTHLY CLOSE · '+month));
     const expected=90000+i*(7500-2000);
     await click(/Operating funds/);await digits(expected);await click('Type reference');await say('Statement '+month);
@@ -250,7 +250,7 @@ test('Telegram records, reconciles and closes twelve months; offline recovery pr
   await assert.rejects(consentCustomerIdentity(restored,owner,'7580044',pendingInvite),/no longer available/);
   assert.equal(bot.sent(),1);
   bot.changeStore(restored);
-  await callback('owner:open');await click('Finances');await click('Monthly close');
+  await callback('owner:open');await click('Manage');await click('Finances');await click('Monthly close');
   assert.match(bot.last().text,/MONTHLY CLOSE · 2025-12[\s\S]*Closed/);
   assert.equal(bot.sent(),1,'The restored dashboard continued as the same message');
 });
@@ -269,7 +269,7 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
       monthlyBusinessExpenses:'0',monthlyPersonalExpenses:'0'},
   ])await store.append(owner,{...event,date:'2026-07-10'});
   const bot=telegram(store,owner);
-  await bot.callback('owner:open');await bot.click('Finances');
+  await bot.callback('owner:open');await bot.click('Manage');await bot.click('Finances');
   await bot.click('Review near-term debt payments');await bot.click(/Loan/);
   await bot.click('Today');assert.match(bot.last().text,/30 calendar days/);
   await bot.click('Later');await bot.click('15');
@@ -324,7 +324,7 @@ test('owner can plan, rank and review a take-home action in Telegram without mov
     personalReserve:'0',monthlyBusinessExpenses:'0',monthlyPersonalExpenses:'0'});
   const bot=telegram(store,owner);
   const input=async(label,text)=>{await bot.click('Type '+label);await bot.say(text);};
-  await bot.callback('owner:open');await bot.click('Business insights');await bot.click('Path to $2,400');
+  await bot.callback('owner:open');await bot.click('Check business');await bot.click('Path to $2,400');
   assert.match(bot.last().text,/Gap to \$2,400: Not established/);
   await bot.click('Plan action');
   await input('Action or proposal','Reduce packaging costs');await bot.click('Recurring costs');

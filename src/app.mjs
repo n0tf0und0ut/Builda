@@ -179,7 +179,9 @@ async function dispatchUpdate(update, { api, store, orders, ownerId }) {
     return;
   }
 
-  if (typeof message.text !== 'string') return;
+  // Ordinary messages are accepted only by the current armed workflow.
+  // An unrelated note must not discard the owner's visible place in the menu.
+  if (typeof message.text !== 'string' || !message.text.trimStart().startsWith('/')) return;
   try {
     const result = await executeText(message.text, {
       store, orders, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
