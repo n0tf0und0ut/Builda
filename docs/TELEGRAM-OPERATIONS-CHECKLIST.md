@@ -19,8 +19,13 @@ ledger is needed.
 - Everyday forms show the primary controls first; **More options** reveals
   search, sorting and other secondary actions. Use **Choose date** for the
   calendar. Selecting a payment amount fills a draft; only confirmation posts.
-- Ordinary chat text edits only a field you explicitly armed with **Type**
-  or **Search**. Navigating away disarms input.
+- Read-only reports use search, page controls and result buttons, not draft
+  actions. **Find a customer** opens a profile when you tap a name; **Back to
+  results** returns to the same list. **Cash scenarios** opens the button-driven
+  form and does not record a transaction.
+- Ordinary text is accepted only while a form is expecting it, for example
+  after **Type** or **Search**, or on a catalog name prompt. Navigating away
+  disarms input.
 - In the private owner chat, Builda processes each new message before asking
   Telegram to remove that message. This does not erase stored drafts, ledger
   history, or bot receipts. Recovery files stay in the chat even if their
@@ -35,7 +40,8 @@ ledger is needed.
 - Confirm a month only after checking its statements. Builda shows the first
   unverified account and distinguishes a missing balance from a mismatch.
 - **Manage → Settings → Backups & status** keeps recovery instructions, worker
-  status and failed deliveries separate from daily work.
+  status and failed deliveries separate from daily work. Failed deliveries
+  can be paged and retried individually.
 
 The owner and customer interfaces use the existing accounting engine, order
 service, schema and data. No deployment is part of the GitHub review.
@@ -67,7 +73,9 @@ service, schema and data. No deployment is part of the GitHub review.
 
 ## Backups and hosting
 
-Telegram accepts encrypted ledger-only backups into an empty ledger. A complete
+Telegram accepts encrypted ledger-only backups up to 16 MiB into an empty
+ledger. Larger archives require the offline recovery route. Expired staged
+previews are removed; the original uploaded recovery file is retained. A complete
 operational PostgreSQL archive and restoration use the separately documented
 offline runbook in [Backup and Restore](BACKUP-AND-RESTORE.md). These are not the
 same backup. Older exports without an authenticated manifest are not treated as

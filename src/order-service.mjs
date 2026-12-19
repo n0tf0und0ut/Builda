@@ -167,7 +167,7 @@ export class OrderService {
     const owner=String(ownerId);
     await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
     const head=await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
-    const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id,customer_id",[owner]);
+    const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=clock_timestamp() RETURNING id,customer_id",[owner]);
     for(const item of expired.rows) {
       await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
       await enqueueExpiryNotifications(client,owner,item.id,item.customer_id);
@@ -193,7 +193,7 @@ export class OrderService {
       if(available<=0n) return [];
       const pricing=p.pricing??{unitPrices:{}};
       return Object.entries(pricing.unitPrices??{}).filter(([unit,price])=>factors[unit]&&((p.inventoryUnit??'g')==='unit'?unit==='unit':unit!=='unit')&&available>=BigInt(factors[unit])&&Number(price)>0).map(([unit,price])=>({
-        id:p.id,name:p.name,description:p.description??'',categoryId:category.id,category:category.name,attributes:p.attributes??{},pricing,unit,price,
+        id:p.id,name:p.name,description:p.description??'',categoryId:category.id,category:category.name,attributes:p.attributes??{},pricing,unit,price,availableNanograms:available.toString(),
       }));
     });
   }
@@ -473,7 +473,7 @@ export class OrderService {
       const owner=String(ownerId);
       await client.query('INSERT INTO builda_ledger_heads(owner_id,revision) VALUES($1,0) ON CONFLICT(owner_id) DO NOTHING',[owner]);
       await client.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
-      const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=NOW() RETURNING id,customer_id",[owner]);
+      const expired=await client.query("UPDATE builda_orders SET status='expired',updated_at=NOW() WHERE owner_id=$1 AND status='pending' AND expires_at<=clock_timestamp() RETURNING id,customer_id",[owner]);
       for(const item of expired.rows) {
         await client.query("UPDATE builda_inventory_reservations SET status='released',updated_at=NOW() WHERE order_id=$1 AND status='active'",[item.id]);
         await enqueueExpiryNotifications(client,owner,item.id,item.customer_id);
@@ -560,6 +560,18 @@ export class OrderService {
       FROM builda_notification_outbox WHERE owner_id=$1 AND status='failed'
       ORDER BY created_at DESC LIMIT $2`,[String(ownerId),Math.max(1,Math.min(50,limit))]);
     return result.rows;
+  }
+
+  async failedNotificationPage(ownerId,{before=null}={}) {
+    if(before!==null&&!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(before))
+      throw new BuildaError('That notification page is no longer available.');
+    const result=await this.pool.query(`SELECT id,order_id,recipient_role,kind,attempts,max_attempts,failure_code,created_at
+      FROM builda_notification_outbox WHERE owner_id=$1 AND status='failed'
+      AND ($2::uuid IS NULL OR (created_at,id) < (
+        SELECT created_at,id FROM builda_notification_outbox WHERE owner_id=$1 AND id=$2))
+      ORDER BY created_at DESC,id DESC LIMIT 9`,[String(ownerId),before]);
+    const items=result.rows.slice(0,8);
+    return {items,next:result.rows.length>8?items.at(-1).id:null};
   }
 
   async retryFailedNotification(ownerId,id) {

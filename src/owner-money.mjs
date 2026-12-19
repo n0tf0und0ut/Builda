@@ -34,7 +34,7 @@ export function ownerMoneyPage(route,state){
           ['Verified debt payments','scheduledDebt'],
         ].map(([label,key])=>label+': '+amount(protectedCash[key])),
         ...(s.liquidity?.blockers??[]).map(reason=>'Check: '+reason)];
-      rows=[[action('Review debt payments','gw:o:debt-payment-review'),action('Reserves & monthly costs','gw:o:finance-assumptions')]];
+      rows=[[action('Record debt payment coverage','gw:o:debt-payment-review'),action('Reserves & monthly costs','gw:o:finance-assumptions')]];
       break;
     case 'profit':
       lines=['Profit & cash activity','',

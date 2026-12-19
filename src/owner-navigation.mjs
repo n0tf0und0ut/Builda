@@ -84,12 +84,12 @@ const screens={
   'credit-loyalty':screen('Credit & loyalty',[
     [form('Customer credit history','finance-credit-history'),form('Loyalty history','finance-loyalty')],
     [form('Issue customer credit','finance-credit'),form('Reduce customer credit','finance-credit-adjust')],
-    [form('Issue an earned reward','finance-reward-issue'),form('Review a loyalty exception','finance-reward-audit')],
+    [form('Issue an earned reward','finance-reward-issue'),form('Acknowledge loyalty exception','finance-reward-audit')],
     [form('Reward value review','finance-reward-review')],
   ],'customers'),
   finances:screen('Finances',[
     [['Financial summary','owner:money:overview'],['Monthly close','monthly']],
-    [form('Review near-term debt payments','debt-payment-review'),section('Debts','fin-debts')],
+    [form('Record debt payment coverage','debt-payment-review'),section('Debts','fin-debts')],
     [section('Cash & owner transfers','fin-cash'),section('Bills & assets','fin-assets')],
     [section('Corrections & history','fin-history')],
   ],'manage'),

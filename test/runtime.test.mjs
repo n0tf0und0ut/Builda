@@ -238,7 +238,7 @@ test('owner help is button-driven and exposes no slash-command instructions', as
     helpcatalog: ['catalog', 'categories', 'products'],
     helpinventory: ['gw:o:inventory-filter', 'replenish'],
     helporders: ['gw:s:customers', 'orders'],
-    helpfinance: ['owner:money:overview', 'creditbalance', 'loyalty', 'rewardreview', 'decisions', 'simulate'],
+    helpfinance: ['owner:money:overview', 'creditbalance', 'loyalty', 'rewardreview', 'decisions', 'gw:o:finance-scenario'],
     helpsystem: ['gw:o:finance-ledger-history', 'owner:notifications', 'backup', 'restore'],
   };
   for (const [section, destinations] of Object.entries(expected)) {

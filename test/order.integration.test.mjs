@@ -263,6 +263,33 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const expiredReservation=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[expiring.id]);
     assert.equal(expiredReservation.rows[0].status,'released');
 
+    // The order may expire after the acceptance transaction begins but
+    // before it obtains the ledger lock. The wall clock after lock acquisition
+    // is authoritative, not the time PostgreSQL assigned to BEGIN.
+    await orders.add(owner,'clock-boundary-customer',productId,'1','g');
+    const waiting=await orders.submit(owner,'clock-boundary-customer','Clock boundary','submit-clock-boundary');
+    const lock=await pool.connect();
+    let acceptance;
+    try{
+      await lock.query('BEGIN');
+      await lock.query('SELECT revision FROM builda_ledger_heads WHERE owner_id=$1 FOR UPDATE',[owner]);
+      acceptance=orders.transition(owner,waiting.id,'accepted','clock-boundary-accept').then(()=>null,e=>e);
+      let blocked=false;
+      for(let poll=0;poll<80&&!blocked;poll++){
+        const check=await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT revision FROM builda_ledger_heads%'");
+        blocked=check.rowCount>0;
+        if(!blocked)await new Promise(resolve=>setTimeout(resolve,5));
+      }
+      assert.ok(blocked,'the acceptance must be in its transaction and waiting for the lock');
+      await pool.query('UPDATE builda_orders SET expires_at=clock_timestamp() WHERE id=$1',[waiting.id]);
+    }finally{
+      await lock.query('ROLLBACK');
+      lock.release();
+    }
+    assert.match((await acceptance)?.message??'',/not allowed/);
+    await orders.expire(owner);
+    assert.equal((await orders.detail(owner,waiting.id)).order.status,'expired');
+
     await orders.add(owner,'archived-category-customer',productId,'1','g');
     await store.append(owner,{kind:'categoryArchive',date,categoryId},{requestKey:'archive-category'});
     await assert.rejects(

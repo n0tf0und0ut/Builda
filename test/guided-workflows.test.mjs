@@ -366,6 +366,30 @@ test('Find a customer pages and searches in one read-only lookup, not new drafts
   assert.match(s.image.text,/No drafts yet/);
   customers=[];
   await s.callback('gw:o:customer-summary');
-  assert.ok(buttons().includes('Create customer'));
+  assert.ok(!buttons().includes('Create customer'));
   assert.ok(!buttons().includes('Start another'));
+});
+
+test('read-only reports can search and show results but never advertise or act on old draft actions',async()=>{
+  const db=fakeForms();let readings=0;
+  const h=createGuidedWorkflows([
+    {id:'add-record',title:'Create record',section:'customers',fields:[],async submit(){assert.fail('Read-only report offered a write');}},
+    {id:'report-test',title:'Test report',section:'customers',readOnly:true,resultLabel:'Run report',
+      fields:[{key:'item',label:'Item',kind:'choice',options:['Alpha','Beta'],create:'add-record',showCreate:true}],
+      async submit(_ctx,v){if(!readings++)throw Error('Report temporarily unavailable');return 'Result '+v.item;}},
+  ],{formsFor:()=>db});
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{findRecordedRequest(){assert.fail('Report checked the ledger for posting');}}}));
+  const labels=()=>s.image.keyboard.inline_keyboard.flat().map(b=>b.text);
+  await s.callback('gw:o:report-test');
+  await s.click('More options');
+  assert.ok(!labels().some(x=>/draft|another|Create record/i.test(x)));
+  await s.click('Search');await s.txt('bet');await s.click('Beta');
+  const show=s.image.keyboard.inline_keyboard.flat().find(b=>b.text==='Run report').callback_data;
+  await s.callback(show.replace(/show$/,'yes'));assert.equal(readings,0);
+  await s.click('Run report');
+  assert.match(s.image.text,/This result is unavailable/);
+  assert.doesNotMatch(s.image.text,/ledger|confirmation/);
+  await s.click('Run report');assert.match(s.image.text,/Result Beta/);
+  await s.click('Back to selection');assert.ok(labels().includes('Edit'));
+  await s.callback('gw:drafts');assert.match(s.image.text,/No drafts yet/);
 });

@@ -17,6 +17,7 @@ const grouped=(rows,n)=>Array.from({length:Math.ceil(rows.length/n)},(_,i)=>rows
 const clean=x=>String(x??'').replace(/[\u0000-\u001F\u007F]/g,' ').trim();
 const chapters={setup:'Set up Builda',record:'Record activity',products:'Products',inventory:'Inventory',customers:'Customers',finances:'Finances',insights:'Business insights',settings:'Settings'};
 const readOnly=new Set(['finance-summary','finance-insights','finance-replenish','finance-reward-review','finance-loyalty','finance-credit-history','product-quote','inventory-summary','customer-summary']);
+const isReadOnly=w=>Boolean(w.readOnly||readOnly.has(w.id));
 const ack=(api,id)=>{Promise.resolve().then(()=>api.answerCallback(id)).catch(()=>{});};
 function monthMove(month,delta){const d=new Date(month+'-01T12:00:00.000Z');d.setUTCMonth(d.getUTCMonth()+delta);return d.toISOString().slice(0,7);}
 const daysIn=month=>new Date(Date.parse(monthMove(month,1)+'-01T12:00:00.000Z')-86400000).getUTCDate();
@@ -143,9 +144,9 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
         try {return await present((await w.submit(ctx,d.values)).slice(0,3800),back);}
         catch(error){if(error instanceof BuildaError)return present(clean(error.message),back);throw error;}
       }
-      if(d.posting)return present(text+'\n\nThe last confirmation may have reached the ledger. Retry the same confirmation to check it without recording twice.',[[b('Retry same confirmation','yes')],[btn('Saved drafts','gw:drafts')]]);
+      if(d.posting&&!isReadOnly(w))return present(text+'\n\nThe last confirmation may have reached the ledger. Retry the same confirmation to check it without recording twice.',[[b('Retry same confirmation','yes')],[btn('Saved drafts','gw:drafts')]]);
       if(!f){
-        text+=(w.readOnly||readOnly.has(w.id))?'\n\nReview the selection.':'\n\nReview before confirming.';
+        text+=isReadOnly(w)?'\n\nReview the selection.':'\n\nReview before confirming.';
         for(const a of fields)text+='\n'+a.label+': '+clean(d.labels[a.key]??labelFor(a,null,d.values[a.key]));
         let previewReady=true;
         if(w.preview)try {text+='\n\n'+clean(await w.preview(ctx,d.values)).slice(0,1000);}
@@ -154,7 +155,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
           text+='\n\n'+(error instanceof BuildaError?clean(error.message).split(' Use /')[0]:'The preview could not be verified. Edit the draft or come back later.');
         }
         if(text.length>3400)text=text.slice(0,3380)+'\nUse Edit to review individual fields.';
-        const reviewActions=[...(previewReady?[b((w.readOnly||readOnly.has(w.id))?'Show result':'Confirm','yes')]:[]),...(fields.length?[b('Edit','edit')]:[])];
+        const reviewActions=[...(previewReady?[b(isReadOnly(w)?(w.resultLabel??'Show result'):'Confirm',isReadOnly(w)?'show':'yes')]:[]),...(fields.length?[b('Edit','edit')]:[])];
         if(reviewActions.length)rows.push(reviewActions);
       }else{
         text+=w.lookup?'\nChoose a customer.':'\n'+(step+1)+' of '+fields.length+' · '+f.label;
@@ -165,7 +166,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
             return screen(next,notice);
           }
           const choices=filtered(d);const page=Math.min(d.page??0,Math.max(0,Math.ceil(choices.length/7)-1));
-          const prerequisite=f.create&&index.get(f.create);
+          const prerequisite=!isReadOnly(w)&&f.create&&index.get(f.create);
           if(!choices.length)text+=d.search?'\nNo matches. Clear search to see all options.':prerequisite?'\nNo eligible records. Choose '+prerequisite.title+' to continue.':'\nNo eligible records yet.';
           rows.push(...choices.slice(page*7,page*7+7).map((x,i)=>[b(x.label,'p'+(page*7+i))]));
           const paging=[];
@@ -207,6 +208,10 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       }
       if(w.lookup)return present(text,[...rows,[btn('Customers','gw:s:customers')]]);
       if(step>0||d.parent)rows.push([b('Back','back')]);
+      if(isReadOnly(w)){
+        if(f?.kind==='choice'&&(d.options?.length??0)>1)rows.push([b(d.more?'Fewer options':'More options','more')]);
+        return present(text,[...rows,[btn(chapters[w.section]??'Sections','gw:s:'+w.section)]]);
+      }
       const catalogCreate=w.id==='category-create'||w.id==='product-create';
       rows.push([b('Save draft','save'),...(catalogCreate?[b('Cancel draft','cancel')]:[]),b(d.more?'Fewer options':'More options','more')]);
       if(d.more){
@@ -237,6 +242,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       if(p>0)nav.push(btn('Previous','gw:r:'+r.token+':'+(p-1)));
       if(p+1<parts.length)nav.push(btn('Next','gw:r:'+r.token+':'+(p+1)));
       const rows=nav.length?[nav]:[];
+      if(r.data.reportSlot)rows.push([btn('Back to selection','gw:u:'+r.data.reportSlot)]);
       if(idOk.test(r.data.catalogProduct??'')){
         rows.push([btn('Set price','gw:n:product-price:'+r.data.catalogProduct),
           btn('Add opening stock','gw:n:opening-stock:'+r.data.catalogProduct)]);
@@ -288,7 +294,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
     ack(api,cb.id);
     await closeFocus();
     if(route==='gw:drafts'||/^gw:drafts:\d+$/.test(route)){
-      const list=(await db.drafts()).filter(id=>index.has(slotName(id))&&!index.get(slotName(id)).lookup);
+      const list=(await db.drafts()).filter(id=>index.has(slotName(id))&&!isReadOnly(index.get(slotName(id))));
       const count=Math.max(1,Math.ceil(list.length/9));
       const p=Math.min(Number(route.split(':')[2])||0,count-1);
       const visible=list.slice(p*9,p*9+9);
@@ -311,8 +317,10 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       await screen(draft);return true;
     }
     if((kind==='o'||kind==='n')&&index.has(id)){
-      const w=index.get(id),slot=kind==='n'&&!w.lookup?id+'~'+crypto.randomUUID().slice(0,8):id,rec=await recordFor(w,null,slot);
-      if(w.lookup){
+      const w=index.get(id);
+      if(kind==='n'&&isReadOnly(w)){await showSection(w.section);return true;}
+      const slot=kind==='n'?id+'~'+crypto.randomUUID().slice(0,8):id,rec=await recordFor(w,null,slot);
+      if(w.lookup||(isReadOnly(w)&&!page)){
         await screen(await swap(rec,fresh(w,null,slot))??await db.read(prefix+slot));return true;
       }
       if(page&&idOk.test(page)&&Object.keys(rec.data.values).length===0){
@@ -336,6 +344,24 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       await screen(await swap(record,{...d,step:0,values:{},labels:{},optionKey:null}));
     }else if(w.lookup&&['yes','save','more','cancel'].includes(action)){
       await screen(record);
+    }else if(isReadOnly(w)&&['yes','save','cancel','create'].includes(action)){
+      await screen(record);
+    }else if(isReadOnly(w)&&action==='show'&&!f){
+      try{
+        for(const [i,field] of fields.entries()){
+          const error=await validateField(field,d.values[field.key],ctx,d.values);
+          if(error){await screen(await swap(record,{...d,step:i,optionKey:null,digits:'',page:0}),error);return true;}
+        }
+        const result=await w.submit(ctx,d.values);
+        const text=String(result?.text??result??'No results.').split('\n').filter(x=>!/^\s*(order|customer credit|decision) id:/i.test(x)).join('\n');
+        const details={text,section:w.section,reportSlot:slotOf(d)};
+        const prior=await db.read(receiptKey);
+        const receipt=prior?await db.update(receiptKey,prior.token,details):await db.start(receiptKey,details);
+        if(!receipt)throw Error('Result changed');
+        await sendReceipt(receipt);
+      }catch(error){
+        await screen(record,error instanceof BuildaError?clean(error.message).split(' Use /')[0]:'This result is unavailable. Try again or change your selection.');
+      }
     }else if(action==='yes'&&!f){
       if(!d.posting){
         if(w.preview)try {await w.preview(ctx,d.values);}

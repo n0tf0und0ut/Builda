@@ -270,7 +270,7 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   ])await store.append(owner,{...event,date:'2026-07-10'});
   const bot=telegram(store,owner);
   await bot.callback('owner:open');await bot.click('Manage');await bot.click('Finances');
-  await bot.click('Review near-term debt payments');await bot.click(/Loan/);
+  await bot.click('Record debt payment coverage');await bot.click(/Loan/);
   await bot.click('Today');assert.match(bot.last().text,/30 calendar days/);
   await bot.click('Choose date');await bot.click('Later');await bot.click('15');
   await bot.digits('420');await bot.click('Use amount');

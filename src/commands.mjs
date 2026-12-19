@@ -95,7 +95,7 @@ Review business performance, customer credit, loyalty activity, and owner-define
       [{ text: 'Customer credits', callback_data: 'creditbalance' }, { text: 'Loyalty', callback_data: 'loyalty' }],
       [{ text: 'Reward review', callback_data: 'rewardreview' }],
       [{ text: 'Decision history', callback_data: 'decisions' }],
-      [{ text: 'Cash scenarios', callback_data: 'simulate' }],
+      [{ text: 'Cash scenarios', callback_data: 'gw:o:finance-scenario' }],
     ],
   },
   helpsystem: {

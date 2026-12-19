@@ -97,8 +97,9 @@ export function takeHomeDashboard(state, rows, today){
   const close=button('Monthly close','monthly');
   const needsCloses=!whole(m.sustainableCents)&&m.verifiedCloseCount<6;
   const insights=button('Business insights','gw:s:insights');
+  const protections=button('Cash protections','owner:money:cash');
   const needsProtections=!whole(m.sustainableCents)&&!needsCloses;
-  const next=needsCloses?close:needsProtections?insights:reviewCount?review:plan;
+  const next=needsCloses?close:needsProtections?protections:reviewCount?review:plan;
   const nextText=needsCloses?'Verify the missing monthly closes.':needsProtections?'Check current cash protections.':reviewCount?'Review overdue actions or ones needing new evidence.':'Plan an action using records or a current quote.';
   lines.splice(4,0,'Next: '+nextText);
   return {
