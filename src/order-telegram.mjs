@@ -215,29 +215,30 @@ async function showCart(api,chatId,orders,ownerId,customerId){
   await api.sendMessage(chatId,text,kb(rows));
 }
 
-export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
+export async function handleOwnerOrderUpdate(update,{api,orders,ownerId,renderOwner}) {
+  const ownerView = renderOwner ? {sendMessage:(_chat,text,keyboard)=>renderOwner(text,keyboard)} : api;
   const message=update.message,callback=update.callback_query;
   if(callback){
     const data=String(callback.data??'');
     if(data==='orders'||data.startsWith('orders:')){
       await api.answerCallback(callback.id);
-      await showOwnerOrders(api,callback.message.chat.id,orders,ownerId,data.startsWith('orders:')?data.slice(7):null);return true;
+      await showOwnerOrders(ownerView,callback.message.chat.id,orders,ownerId,data.startsWith('orders:')?data.slice(7):null);return true;
     }
     if(data==='orderhistory'||data.startsWith('orderhistory:')){
       await api.answerCallback(callback.id);
-      await showOwnerHistory(api,callback.message.chat.id,orders,ownerId,data.startsWith('orderhistory:')?data.slice(13):null);return true;
+      await showOwnerHistory(ownerView,callback.message.chat.id,orders,ownerId,data.startsWith('orderhistory:')?data.slice(13):null);return true;
     }
     if(data.startsWith('o:')){
       const id=data.slice(2),detail=await orders.detail(ownerId,id),o=detail.order;
-      const text='ORDER '+o.id+'\nCustomer: '+clean(o.customer_name)+'\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n'+detail.lines.map(x=>x.product_name+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
+      const text='ORDER DETAILS\nCustomer: '+clean(o.customer_name)+'\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n'+detail.lines.map(x=>x.product_name+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
       const rows=[];
       if(o.status==='pending') rows.push([{text:'Accept',callback_data:'oa:'+id+':accepted'},{text:'Decline',callback_data:'oa:'+id+':declined'}]);
       if(o.status==='accepted') rows.push([{text:'Start processing',callback_data:'oa:'+id+':processing'},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
       if(o.status==='processing') rows.push([{text:'Mark ready',callback_data:'oa:'+id+':ready'},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
-      if(o.status==='ready') rows.push([{text:'Complete fulfillment',callback_data:'of:'+id},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
+      if(o.status==='ready') rows.push([{text:'Settle or resume fulfillment',callback_data:'of:'+id},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
       rows.push([{text:'Back to orders',callback_data:'orders'}]);
       await api.answerCallback(callback.id);
-      await api.sendMessage(callback.message.chat.id,text,kb(rows));return true;
+      await ownerView.sendMessage(callback.message.chat.id,text,kb(rows));return true;
     }
     if(data.startsWith('oa:')){
       const [,id,next]=data.split(':');
@@ -247,11 +248,40 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
         const detail=await orders.detail(ownerId,id);
         await api.sendMessage(detail.order.customer_id,'Your order '+id+' is now '+next+'.'+(['declined','cancelled'].includes(next)?' The inventory reservation has been released.':'')).catch(()=>{});
       }
-      await showOwnerOrders(api,callback.message.chat.id,orders,ownerId);return true;
+      await showOwnerOrders(ownerView,callback.message.chat.id,orders,ownerId);return true;
     }
-    if(data.startsWith('of:')){
-      await api.answerCallback(callback.id);
-      await api.sendMessage(callback.message.chat.id,'To post this order as a fully settled sale, send:\n/orderfulfill '+data.slice(3)+' | Business cash account | pickup | cash received\nUse delivery instead of pickup when applicable. If using customer credit, append | Credit-ID | credit applied. Cash plus credit must equal the order total.');
+    if(data.startsWith('of:')||data.startsWith('os:')){
+      if(String(callback.from?.id)!==String(ownerId)||String(callback.message?.chat?.id)!==String(ownerId)||callback.message.chat.type!=='private')return false;
+      const chatId=callback.message.chat.id;
+      await api.answerCallback(callback.id).catch(()=>{});
+      try {
+        if(data.startsWith('of:')){
+          const id=data.slice(3);
+          if(!/^[a-f0-9-]{36}$/.test(id))throw new BuildaError('Reopen the order to complete it.');
+          await showSettlement(ownerView,chatId,await orders.openSettlement(ownerId,id),0,callback.message.message_id);
+        }else{
+          const match=/^os:([ampcbxydrfv]):([a-f0-9-]{36})(?::([0-9]{1,6}))?$/.exec(data);
+          if(!match)throw new BuildaError('Reopen the order to complete it.');
+          const [,action,token,raw]=match;
+          const index=Number(raw??'0');
+          if(action==='y'){
+            const result=await orders.confirmSettlement(ownerId,token);
+            if(!result.duplicate){
+              const detail=await orders.detail(ownerId,result.orderId);
+              await api.sendMessage(detail.order.customer_id,'Your order has been completed. Payment and fulfillment are recorded.').catch(()=>{});
+            }
+            await ownerView.sendMessage(chatId,result.duplicate?'This order was already fulfilled.':'Order fulfilled. Payment and fulfillment are recorded.',kb([[{text:'Back to orders',callback_data:'orders'}]]));
+          }else{
+            const next=await orders.changeSettlement(ownerId,token,action,index);
+            if(next)await showSettlement(ownerView,chatId,next,action==='p'?index:0,callback.message.message_id);
+            else await ownerView.sendMessage(chatId,'Settlement draft canceled. The order has not changed.',kb([[{text:'Back to orders',callback_data:'orders'}]]));
+          }
+        }
+      }catch(error){
+        console.error('Builda settlement workflow:', error instanceof BuildaError?'validation':'operation failed');
+        const message=error instanceof BuildaError ? error.message : 'Settlement could not be verified. Check the order before trying again.';
+        await ownerView.sendMessage(chatId,message,kb([[{text:'Back to orders',callback_data:'orders'}]]));
+      }
       return true;
     }
   }
@@ -259,17 +289,17 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
     const command=message.text.trim().split(/\s+/)[0].split('@')[0].toLowerCase();
     if(command==='/orders'){
       await orders.expire(ownerId);
-      await showOwnerOrders(api,message.chat.id,orders,ownerId);return true;
+      await showOwnerOrders(ownerView,message.chat.id,orders,ownerId);return true;
     }
     if(command==='/orderhistory'){
-      await showOwnerHistory(api,message.chat.id,orders,ownerId);return true;
+      await showOwnerHistory(ownerView,message.chat.id,orders,ownerId);return true;
     }
     if(command==='/orderfulfill'){
       const args=message.text.trim().slice('/orderfulfill'.length).trim().split('|').map(x=>x.trim());
       if(![4,6].includes(args.length)||args.slice(0,4).some(x=>!x)||(args.length===6&&(!args[4]||!args[5]))) throw new BuildaError('Syntax: /orderfulfill Order-ID | business cash account | pickup or delivery | cash received | Credit-ID (optional) | credit applied (optional)');
       if(!['pickup','delivery'].includes(args[2].toLowerCase())) throw new BuildaError('Choose pickup or delivery.');
       const result=await orders.fulfill(ownerId,args[0],{account:args[1],method:args[2].toLowerCase(),cashReceived:args[3],creditId:args[4]==='none'?'':(args[4]??''),creditApplied:args[5]??'0',requestKey:'fulfill:'+args[0]});
-      await api.sendMessage(message.chat.id,result.duplicate?'This order was already fulfilled.':'Order fulfilled. '+result.sales.length+' sale line(s) recorded and fully settled.');
+      await ownerView.sendMessage(message.chat.id,result.duplicate?'This order was already fulfilled.':'Order fulfilled. '+result.sales.length+' sale line(s) recorded and fully settled.');
       if(!result.duplicate) {
         const detail=await orders.detail(ownerId,args[0]);
         await api.sendMessage(detail.order.customer_id,'Your order '+args[0]+' has been completed. Payment and fulfillment are recorded.').catch(()=>{});
@@ -278,6 +308,49 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId}) {
     }
   }
   return false;
+}
+async function showSettlement(api,chatId,draft,page=0,messageId){
+  const {selection:s,token}=draft;
+  const button=(text,action,index)=>({text,callback_data:'os:'+action+':'+token+(index===undefined?'':':'+index)});
+  const rows=[];
+  let text='ORDER SETTLEMENT\nTotal: '+dollars(s.total)+'\n';
+  let options=[];
+  if(s.account===undefined) {
+    text+='Choose the business account receiving payment.';
+    options=s.accounts.map((name,i)=>button(clean(name).slice(0,45),'a',i));
+  }else if(s.method===undefined){
+    text+='Business account: '+clean(s.account)+'\nChoose fulfillment method.';
+    options=['Pickup','Delivery'].map((name,i)=>button(name,'m',i));
+  }else if(s.credit===undefined && s.selectedCredit){
+    const amount=Number(s.amountDigits||'0');
+    text+='Available credit: '+dollars(s.selectedCredit.amount)+'\nCredit to apply: '+dollars(amount)+'\nTap digits to enter an amount in cents.';
+    rows.push([button('Use full available · '+dollars(s.selectedCredit.amount),'f')]);
+    for(let i=1;i<10;i+=3)rows.push([i,i+1,i+2].map(d=>button(String(d),'d',d)));
+    rows.push([button('0','d',0),button('Delete digit','r')]);
+    if(amount>0&&amount<=s.selectedCredit.amount)rows.push([button('Use '+dollars(amount)+' credit','v')]);
+  }else if(s.credit===undefined){
+    text+='Business account: '+clean(s.account)+'\nMethod: '+s.method+'\nChoose available customer credit or no credit.';
+    options=[button('No credit','c',0),...s.credits.map((credit,i)=>button('Credit '+(i+1)+' · '+clean(credit.type)+' · '+dollars(credit.amount),'c',i+1))];
+  }else{
+    const applied=s.credit?.amount??0;
+    text+='Business account: '+clean(s.account)+'\nMethod: '+s.method+'\nCustomer credit: '+dollars(applied)+
+      '\nCash received: '+dollars(s.total-applied)+'\nConfirm only after the full cash amount has been received.';
+    rows.push([button('Confirm full settlement','y')]);
+  }
+  if(options.length){
+    const current=Math.min(page,Math.floor((options.length-1)/8));
+    rows.push(...options.slice(current*8,current*8+8).map(x=>[x]));
+    const nav=[];
+    if(current>0)nav.push(button('Previous','p',current-1));
+    if((current+1)*8<options.length)nav.push(button('Next','p',current+1));
+    if(nav.length)rows.push(nav);
+  }
+  rows.push([...(s.account!==undefined?[button('Back','b')]:[]),button('Cancel draft','x')]);
+  rows.push([{text:'Orders · keep draft',callback_data:'orders'}]);
+  if(messageId&&api.editMessage){
+    try{await api.editMessage(chatId,messageId,text,kb(rows));return;}catch{}
+  }
+  await api.sendMessage(chatId,text,kb(rows));
 }
 async function showOwnerHistory(api,chatId,orders,ownerId,after=null){
   const rows=await orders.list(ownerId,null,{paged:true,after});

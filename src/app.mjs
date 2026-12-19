@@ -1,4 +1,5 @@
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
+import { recoverOwnerDashboard, showOwnerDashboard } from './owner-dashboard.mjs';
 import { dayAt } from '../builda-engine.mjs';
 import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from './order-telegram.mjs';
 
@@ -10,9 +11,9 @@ const maxRestoreBytes = 16 * 1024 * 1024;
 const restoreError = 'Restore could not be completed. No unverified backup can be applied. Check the ledger before trying again.';
 
 async function showRestoreResult(api, chat, callback, text) {
-  try { await api.editMessage(chat.id, callback.message.message_id, text, mainMenu); }
+  try { await api.editMessage(chat.id, callback.message.message_id, text, { inline_keyboard: [] }); }
   catch (error) {
-    if (error?.editOutcome === 'missing-target') await api.sendMessage(chat.id,text,mainMenu).catch(()=>{});
+    if (error?.editOutcome === 'missing-target') await api.sendMessage(chat.id,text).catch(()=>{});
   }
 }
 
@@ -27,6 +28,9 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
     await handleCustomerOrderUpdate(update, { api, orders, ownerId });
     return;
   }
+  if (callback && await recoverOwnerDashboard({ api, store, ownerId, callback, mainMenu })) return;
+  const renderDashboard = (text, keyboard = mainMenu, source = null) =>
+    showOwnerDashboard({ api, store, ownerId, chat, source, text, keyboard });
   const restore = callback && restoreAction.exec(String(callback.data ?? ''));
   if (restore) {
     await api.answerCallback(callback.id).catch(()=>{});
@@ -45,7 +49,21 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
     await showRestoreResult(api,chat,callback,outcome);
     return;
   }
-  if (await handleOwnerOrderUpdate(update, { api, orders, ownerId })) return;
+  if (callback && typeof store.ownerDashboard === 'function') {
+    const dashboard = await store.ownerDashboard(ownerId);
+    if (dashboard.pending || (dashboard.messageId !== null && dashboard.messageId !== Number(callback.message.message_id))) {
+      await api.answerCallback(callback.id, 'This menu is no longer current. Open the owner menu again.').catch(() => {});
+      return;
+    }
+  }
+  const renderOrder = (text, keyboard) => {
+    const rows = keyboard?.inline_keyboard ?? [];
+    const orderMenu = { inline_keyboard: [...rows, [{text:'Main menu',callback_data:'menu'}]] };
+    return renderDashboard(text,orderMenu,callback?.message);
+  };
+  if (await handleOwnerOrderUpdate(update, { api, orders, ownerId,
+    renderOwner: typeof store.ownerDashboard === 'function' ? renderOrder : null,
+  })) return;
 
   if (callback) {
     // Catalog navigation is read-only; clear Telegram's spinner before replaying the ledger.
@@ -60,18 +78,11 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
         const backup = await store.backup(ownerId);
         await api.sendDocument(chat.id, `builda-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(backup));
       } else {
-        try {
-          await api.editMessage(chat.id, callback.message.message_id, result.text, result.keyboard ?? mainMenu);
-        } catch (error) {
-          // An unchanged message is already correct. An ambiguous response may
-          // have applied the edit; sending again can fork the owner dashboard.
-          if (error?.editOutcome !== 'missing-target') return;
-          await api.sendMessage(chat.id, result.text, result.keyboard ?? mainMenu).catch(() => {});
-        }
+        await renderDashboard(result.text, result.keyboard ?? mainMenu, callback.message);
       }
     } catch (error) {
       if (!acknowledgedEarly) await api.answerCallback(callback.id, 'Unable to complete.').catch(() => {});
-      await api.sendMessage(chat.id, error instanceof Error ? error.message : helpError, mainMenu).catch(() => {});
+      await renderDashboard(error instanceof Error ? error.message : helpError, mainMenu, callback.message).catch(() => {});
     }
     return;
   }
@@ -90,7 +101,7 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
         ],
       });
     } catch (error) {
-      await api.sendMessage(chat.id, restoreError, mainMenu);
+      await api.sendMessage(chat.id, restoreError);
     }
     return;
   }
@@ -104,11 +115,11 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
       const backup = await store.backup(ownerId);
       await api.sendDocument(chat.id, `builda-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(backup));
     } else {
-      await api.sendMessage(chat.id, result.text, result.keyboard ?? mainMenu);
+      await renderDashboard(result.text, result.keyboard ?? mainMenu);
     }
   } catch (error) {
     const messageText = error instanceof Error ? error.message : helpError;
-    await api.sendMessage(chat.id, messageText, mainMenu);
+    await renderDashboard(messageText);
   }
 }
 

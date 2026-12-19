@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
+import { readSettlement, sealSettlement } from './settlement-draft.mjs';
 import { replay, dayAt, BuildaError } from '../builda-engine.mjs';
 import { RETAIL_UNITS, quantityInNanograms, quotePrice } from '../builda-catalog.mjs';
 
@@ -66,6 +67,11 @@ export class OrderService {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL,
         idempotency_key TEXT NOT NULL, sale_event_ids UUID[] NOT NULL DEFAULT '{}',
         UNIQUE(owner_id,customer_id,idempotency_key)
+      );
+      CREATE TABLE IF NOT EXISTS builda_settlement_drafts (
+        owner_id TEXT NOT NULL, order_id UUID NOT NULL REFERENCES builda_orders(id) ON DELETE CASCADE,
+        token UUID NOT NULL UNIQUE, selection TEXT NOT NULL,
+        PRIMARY KEY(owner_id,order_id)
       );
       CREATE INDEX IF NOT EXISTS builda_orders_owner_status ON builda_orders(owner_id,status,created_at DESC);
       CREATE INDEX IF NOT EXISTS builda_orders_customer ON builda_orders(owner_id,customer_id,created_at DESC);
@@ -370,6 +376,70 @@ export class OrderService {
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4)',[String(ownerId),String(updateKey),orderId,'cancelled']);
       await client.query('COMMIT');return {duplicate:false};
     } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;} finally{client.release();}
+  }
+  async openSettlement(ownerId,orderId) {
+    const lookup=await this.pool.query(`SELECT d.* FROM builda_settlement_drafts d
+      JOIN builda_orders o ON o.id=d.order_id AND o.owner_id=d.owner_id
+      WHERE d.owner_id=$1 AND d.order_id=$2 AND o.status='ready' AND o.payment_status='unpaid'`,[String(ownerId),orderId]);
+    if(lookup.rowCount)return {...lookup.rows[0],selection:await readSettlement(this.secret,lookup.rows[0])};
+    const {order}=await this.detail(ownerId,orderId);
+    const total=Number(order.total_cents);
+    if(order.status!=='ready'||order.payment_status!=='unpaid'||!Number.isSafeInteger(total)||total<=0)
+      throw new BuildaError('This order is no longer ready for settlement.');
+    const {state}=await this.store.state(ownerId);
+    const accounts=state.accounts.filter(x=>x.domain==='business').map(x=>x.name);
+    const credits=(state.customerCredits??[]).filter(x=>x.customerId==='telegram:'+order.customer_id&&x.remaining>0)
+      .map(x=>({id:x.id,type:x.type,amount:Math.min(total,x.remaining)}));
+    if(!accounts.length)throw new BuildaError('Add a business cash account before completing this order.');
+    const token=randomUUID();
+    const selection=await sealSettlement(this.secret,ownerId,orderId,token,{total,accounts,credits});
+    const result=await this.pool.query(`INSERT INTO builda_settlement_drafts(owner_id,order_id,token,selection)
+      SELECT $1,$2,$3,$4 FROM builda_orders WHERE owner_id=$1 AND id=$2 AND status='ready' AND payment_status='unpaid' FOR UPDATE
+      ON CONFLICT(owner_id,order_id) DO UPDATE SET token=builda_settlement_drafts.token RETURNING *`,
+      [String(ownerId),orderId,token,selection]);
+    if(!result.rowCount)throw new BuildaError('This order is no longer ready for settlement.');
+    return {...result.rows[0],selection:await readSettlement(this.secret,result.rows[0])};
+  }
+  async changeSettlement(ownerId,token,action,index) {
+    const args=[String(ownerId),token];
+    const get=await this.pool.query(`SELECT * FROM builda_settlement_drafts WHERE owner_id=$1 AND token=$2`,args);
+    if(!get.rowCount)throw new BuildaError('This settlement screen is no longer current. Reopen the order.');
+    const draft=get.rows[0], s=await readSettlement(this.secret,draft);
+    if(action==='x'){
+      const removed=await this.pool.query('DELETE FROM builda_settlement_drafts WHERE owner_id=$1 AND token=$2',args);
+      if(!removed.rowCount)throw new BuildaError('This settlement screen is no longer current. Reopen the order.');
+      return null;
+    }
+    if(action==='p')return {...draft,selection:s};
+    if(action==='a'&&s.account===undefined&&Object.hasOwn(s.accounts,index)) s.account=s.accounts[index];
+    else if(action==='m'&&s.account&&s.method===undefined&&index<2) s.method=['pickup','delivery'][index];
+    else if(action==='c'&&s.method&&s.credit===undefined&&s.selectedCredit===undefined&&(index===0||Object.hasOwn(s.credits,index-1))) {
+      if(index===0)s.credit=null;
+      else {s.selectedCredit=s.credits[index-1];s.amountDigits='';}
+    }else if(['d','r','f','v'].includes(action)&&s.selectedCredit&&s.credit===undefined){
+      if(action==='d'&&index<10&&s.amountDigits.length<12)s.amountDigits=(s.amountDigits+index).replace(/^0+/,'');
+      else if(action==='r')s.amountDigits=s.amountDigits.slice(0,-1);
+      else if(action==='f')s.credit={...s.selectedCredit};
+      else if(action==='v'&&Number(s.amountDigits)>0&&Number(s.amountDigits)<=s.selectedCredit.amount)
+        s.credit={...s.selectedCredit,amount:Number(s.amountDigits)};
+      else throw new BuildaError('Enter a credit amount between one cent and the available amount.');
+    }else if(action==='b'){
+      if(s.credit!==undefined)delete s.credit;
+      else if(s.selectedCredit!==undefined){delete s.selectedCredit;delete s.amountDigits;}
+      else if(s.method!==undefined)delete s.method;
+      else delete s.account;
+    }else throw new BuildaError('This settlement choice is no longer available. Reopen the order.');
+    const nextToken=randomUUID();
+    const selection=await sealSettlement(this.secret,ownerId,draft.order_id,nextToken,s);
+    const result=await this.pool.query('UPDATE builda_settlement_drafts SET token=$3,selection=$4 WHERE owner_id=$1 AND token=$2 RETURNING *',
+      [...args,nextToken,selection]);
+    if(!result.rowCount)throw new BuildaError('This settlement screen is no longer current. Reopen the order.');
+    return {...result.rows[0],selection:s};
+  }
+  async confirmSettlement(ownerId,token) {
+    const result=await this.pool.query('SELECT order_id FROM builda_settlement_drafts WHERE owner_id=$1 AND token=$2',[String(ownerId),token]);
+    if(!result.rowCount)throw new BuildaError('This settlement screen is no longer current. Reopen the order to check its status.');
+    return {orderId:result.rows[0].order_id,...await this.store.fulfillOrder(ownerId,result.rows[0].order_id,{settlementToken:token})};
   }
   async fulfill(ownerId,orderId,details) { return this.store.fulfillOrder(ownerId,orderId,details); }
   async expire(ownerId) {

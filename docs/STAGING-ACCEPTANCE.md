@@ -37,7 +37,7 @@ This checklist is optional operational guidance, not a release gate. Builda does
 - Test confirmation prompts for irreversible or financially consequential actions. Declining a confirmation must leave records unchanged.
 - Test empty catalog, empty inventory, no customers, empty cart, no orders, no history, and no failed notifications.
 - Replay identical callback IDs and Telegram update IDs. Confirm the action is idempotent and the user receives a clear duplicate/already-processed response.
-- Interrupt a multi-step interaction, restart the process, and verify the user can return to the main menu without a stuck conversation.
+- In the private owner chat, open the main dashboard twice and restart the process. Refresh and verify the same dashboard message is reused. Delete that message, reopen the dashboard, and verify only one replacement becomes active.
 - Verify owner and customer keyboards expose only their permitted actions and that customer order history and credit remain isolated.
 - Verify navigation after editing a product returns to the correct product/category context and that archived products cannot be ordered.
 
@@ -72,7 +72,7 @@ Measure five routine tasks with a screen recording and stopwatch: open inventory
 - Confirm checkout revalidates all lines atomically.
 - Exercise owner acceptance, processing, ready, decline, cancellation, and customer cancellation.
 - Verify accepted/processing/ready orders retain reservations; cancellation, decline, and expiry release them.
-- Fulfill an order once; replay the same callback and restart the worker during processing. Inventory and ledger events must remain single-posted.
+- Settle a synthetic order entirely by buttons, first with cash, then with a $30 order using $10 eligible customer credit and $20 received. Review the method, receiving account and totals before confirming. Cancel once and verify no records change. Restart with a saved settlement before confirming, then replay confirmation. Check the ledger, credit balance and reservation were updated once.
 - Verify expired reservations, stale carts, order history, customer privacy, and immutable line snapshots.
 
 ## Notifications and recovery
@@ -98,7 +98,7 @@ Measure five routine tasks with a screen recording and stopwatch: open inventory
 2. Restore it into a separate empty PostgreSQL 16 recovery database.
 3. Verify manifest authentication, checksum, schema versions, ledger revision, inventory, reservations, order states, customer balances, loyalty liabilities, financial summary totals, and table counts.
 4. Verify carts, order-line snapshots, callback idempotency, and notification delivery state survive.
-5. Separately test Telegram `/backup` and `/restore` and confirm that they remain ledger-only.
+5. Separately test Telegram ledger backup and restore. Upload into the disposable environment and check that the preview alone changes nothing. Confirm once, then retry or cancel a later preview. Verify the ledger totals and confirm that the file does not restore operational order state.
 6. Confirm the backup and ledger keys are recoverable from escrow without putting either key in logs or documentation.
 
 ## Runtime and acceptance record

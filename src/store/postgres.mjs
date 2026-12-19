@@ -34,6 +34,15 @@ CREATE TABLE IF NOT EXISTS builda_restore_previews (
   archive TEXT
 );
 `;
+import { readSettlement } from '../settlement-draft.mjs';
+const OWNER_DASHBOARD_SCHEMA = `
+CREATE TABLE IF NOT EXISTS builda_owner_dashboard (
+  owner_id TEXT PRIMARY KEY,
+  message_id BIGINT CHECK (message_id > 0),
+  creation_ticket UUID,
+  creation_started_at TIMESTAMPTZ
+);
+`;
 import { ledgerKey, seal, unseal, unsealAuthenticated } from '../../builda-crypto.mjs';
 import { replay, dayAt, BuildaError, correctionEdits } from '../../builda-engine.mjs';
 import { rewardReview } from '../../builda-loyalty.mjs';
@@ -139,6 +148,7 @@ export class PostgresStore {
       await client.query('SELECT pg_advisory_xact_lock(746271, 1)');
       await client.query(INITIAL_SCHEMA);
       await client.query(RESTORE_PREVIEW_SCHEMA);
+      await client.query(OWNER_DASHBOARD_SCHEMA);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -146,6 +156,58 @@ export class PostgresStore {
     } finally {
       client.release();
     }
+  }
+
+  async ownerDashboard(ownerId) {
+    const { rows } = await this.pool.query(
+      `SELECT message_id,creation_ticket,(creation_started_at <= clock_timestamp()-interval '2 minutes') AS reset_ready
+         FROM builda_owner_dashboard WHERE owner_id=$1`,
+      [String(ownerId)],
+    );
+    return { messageId: rows[0]?.message_id == null ? null : Number(rows[0].message_id),
+      pending: rows[0]?.creation_ticket != null,
+      ...(rows[0]?.reset_ready && rows[0]?.creation_ticket ? { resetTicket: rows[0].creation_ticket } : {}) };
+  }
+
+  async adoptDashboard(ownerId, messageId) {
+    const result = await this.pool.query(
+      `INSERT INTO builda_owner_dashboard(owner_id,message_id) VALUES($1,$2)
+        ON CONFLICT(owner_id) DO UPDATE SET message_id=EXCLUDED.message_id
+        WHERE builda_owner_dashboard.message_id IS NULL AND builda_owner_dashboard.creation_ticket IS NULL`,
+      [String(ownerId), messageId],
+    );
+    return result.rowCount === 1;
+  }
+
+  async claimDashboard(ownerId, expectedMessageId, ticket) {
+    const owner = String(ownerId);
+    const result = expectedMessageId === null ? await this.pool.query(
+      `INSERT INTO builda_owner_dashboard(owner_id,creation_ticket,creation_started_at) VALUES($1,$2,clock_timestamp())
+        ON CONFLICT(owner_id) DO UPDATE SET creation_ticket=EXCLUDED.creation_ticket,creation_started_at=EXCLUDED.creation_started_at
+        WHERE builda_owner_dashboard.message_id IS NULL AND builda_owner_dashboard.creation_ticket IS NULL`,
+      [owner, ticket],
+    ) : await this.pool.query(
+      'UPDATE builda_owner_dashboard SET creation_ticket=$3,creation_started_at=clock_timestamp() WHERE owner_id=$1 AND message_id=$2 AND creation_ticket IS NULL',
+      [owner, expectedMessageId, ticket],
+    );
+    return result.rowCount === 1;
+  }
+
+  async finishDashboard(ownerId, ticket, messageId) {
+    const result = await this.pool.query(
+      'UPDATE builda_owner_dashboard SET message_id=$3,creation_ticket=NULL,creation_started_at=NULL WHERE owner_id=$1 AND creation_ticket=$2',
+      [String(ownerId), ticket, messageId],
+    );
+    return result.rowCount === 1;
+  }
+
+  async abandonDashboardClaim(ownerId, ticket) {
+    const result = await this.pool.query(
+      `UPDATE builda_owner_dashboard SET message_id=NULL,creation_ticket=NULL,creation_started_at=NULL
+       WHERE owner_id=$1 AND creation_ticket=$2 AND creation_started_at <= clock_timestamp()-interval '2 minutes'`,
+      [String(ownerId), ticket],
+    );
+    return result.rowCount === 1;
   }
 
   async events(ownerId, client = this.pool) {
@@ -261,8 +323,8 @@ export class PostgresStore {
     }
   }
 
-  async fulfillOrder(ownerId, orderId, { account, method, cashReceived, creditId = '', creditApplied = '0', requestKey = 'fulfill:' + orderId } = {}) {
-    if (!account || !['pickup','delivery'].includes(method)) throw new BuildaError('Choose a business cash account and pickup or delivery.');
+  async fulfillOrder(ownerId, orderId, { account, method, cashReceived, creditId = '', creditApplied = '0', requestKey = 'fulfill:' + orderId, settlementToken = null } = {}) {
+    if (!settlementToken && (!account || !['pickup','delivery'].includes(method))) throw new BuildaError('Choose a business cash account and pickup or delivery.');
     const owner=String(ownerId), client=await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -279,6 +341,16 @@ export class PostgresStore {
       }
       if(order.status!=='ready') throw new BuildaError('Only ready orders can be fulfilled.');
       if(order.payment_status==='paid') throw new BuildaError('This order is already paid.');
+      if(settlementToken){
+        const draft=await client.query('SELECT owner_id,order_id,token,selection FROM builda_settlement_drafts WHERE owner_id=$1 AND order_id=$2 AND token=$3 FOR UPDATE',[owner,orderId,settlementToken]);
+        const selection=await readSettlement(this.secret,draft.rows[0]);
+        if(!selection?.account||!['pickup','delivery'].includes(selection.method)||selection.credit===undefined||
+           selection.total!==Number(order.total_cents)) throw new BuildaError('This settlement screen is no longer current. Reopen the order.');
+        account=selection.account;method=selection.method;creditId=selection.credit?.id??'';
+        const applied=selection.credit?.amount??0;
+        creditApplied=(applied/100).toFixed(2);
+        cashReceived=((selection.total-applied)/100).toFixed(2);
+      }
       const lines=await client.query('SELECT * FROM builda_order_lines WHERE order_id=$1 ORDER BY line_no',[orderId]);
       if(!lines.rowCount) throw new BuildaError('Order has no line items.');
       const reservations=await client.query("SELECT product_id,quantity_nanograms::text FROM builda_inventory_reservations WHERE order_id=$1 AND status='active' FOR UPDATE",[orderId]);
@@ -346,6 +418,7 @@ export class PostgresStore {
       await client.query("UPDATE builda_inventory_reservations SET status='consumed',updated_at=NOW() WHERE order_id=$1 AND status='active'",[orderId]);
       await client.query("UPDATE builda_orders SET status='completed',payment_status='paid',sale_event_ids=$3,updated_at=NOW() WHERE owner_id=$1 AND id=$2",[owner,orderId,ids]);
       await client.query('INSERT INTO builda_order_actions(owner_id,update_key,order_id,action) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[owner,requestKey,orderId,'completed']);
+      await client.query('DELETE FROM builda_settlement_drafts WHERE owner_id=$1 AND order_id=$2',[owner,orderId]);
       await client.query('COMMIT');
       return {duplicate:false,sales:ids};
     } catch(error) { await client.query('ROLLBACK').catch(()=>{}); throw error; }

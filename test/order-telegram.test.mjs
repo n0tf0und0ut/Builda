@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleCustomerOrderUpdate } from '../src/order-telegram.mjs';
+import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from '../src/order-telegram.mjs';
 
 function harness(catalog, callbackData) {
   const sent = [];
@@ -224,4 +224,43 @@ test('changed order quote presents current cost and another confirmation', async
   const button=h.sent[0][2].inline_keyboard.flat().find(b=>b.text==='Confirm order · $22.00');
   assert.match(button.callback_data,/^ccheckout:[A-Za-z0-9_-]{43}$/);
   assert.notEqual(button.callback_data,h.update.callback_query.data);
+});
+
+test('owner settlement resumes with named account, verified split and confirmation',async()=>{
+  const owner=1001, orderId='11111111-1111-4111-8111-111111111111';
+  const h=harness([],'');
+  const draft={token:'22222222-2222-4222-8222-222222222222',
+    selection:{total:3000,accounts:['Bank account'],credits:[{type:'goodwill',amount:1000,id:'internal-credit-id'}]}};
+  let confirmed=0;
+  const orders={openSettlement:async()=>draft,changeSettlement:async(_owner,_token,step,index)=>{
+    const s=draft.selection;
+    if(step==='a')s.account=s.accounts[index];
+    if(step==='m')s.method='pickup';
+    if(step==='c'){if(index){s.selectedCredit=s.credits[index-1];s.amountDigits='';}else s.credit=null;}
+    if(step==='f')s.credit=s.selectedCredit;
+    return draft;
+  },confirmSettlement:async()=>{confirmed++;return {orderId}},detail:async()=>({order:{customer_id:2001}})};
+  const tap=async(data)=>handleOwnerOrderUpdate({callback_query:{id:'cb',data,from:{id:owner},message:{chat:{type:'private',id:owner}}}},{api:h.api,orders,ownerId:String(owner)});
+  const button=text=>h.sent.at(-1)[2].inline_keyboard.flat().find(b=>b.text===text).callback_data;
+  await tap('of:'+orderId);
+  await tap(button('Bank account'));await tap(button('Pickup'));await tap(button('Credit 1 · goodwill · $10.00'));
+  assert.ok(button('0'));await tap(button('Use full available · $10.00'));
+  await tap('of:'+orderId); // Opening the order again loads the same durable draft through the handler.
+  assert.match(h.sent.at(-1)[1],/Total: \$30\.00[\s\S]*Bank account[\s\S]*Customer credit: \$10\.00[\s\S]*Cash received: \$20\.00/);
+  assert.doesNotMatch(JSON.stringify(h.sent),/internal-credit-id/);
+  assert.equal(confirmed,0);
+  await tap(button('Confirm full settlement'));assert.equal(confirmed,1);
+  assert.match(h.sent.at(-1)[1],/Order fulfilled/);
+});
+
+test('no-credit settlement confirms exactly the full amount in the named account',async()=>{
+  const h=harness([],'');
+  const owner='1001', order='11111111-1111-4111-8111-111111111111';
+  const draft={token:'22222222-2222-4222-8222-222222222222',
+    selection:{total:3000,accounts:['Bank account'],credits:[],account:'Bank account',method:'delivery'}};
+  const orders={openSettlement:async()=>draft,changeSettlement:async()=>{draft.selection.credit=null;return draft;}};
+  const tap=data=>handleOwnerOrderUpdate({callback_query:{id:'cb',data,from:{id:owner},message:{chat:{type:'private',id:owner}}}},{api:h.api,orders,ownerId:owner});
+  await tap('of:'+order);
+  await tap(h.sent.at(-1)[2].inline_keyboard.flat().find(b=>b.text==='No credit').callback_data);
+  assert.match(h.sent.at(-1)[1],/Business account: Bank account[\s\S]*Method: delivery[\s\S]*Cash received: \$30\.00/);
 });

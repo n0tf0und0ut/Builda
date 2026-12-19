@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createPool, PostgresStore } from '../src/store/postgres.mjs';
 import { OrderService, checkoutFingerprint } from '../src/order-service.mjs';
 import { quotePrice } from '../builda-catalog.mjs';
+import { handleUpdate } from '../src/app.mjs';
 import { dayAt } from '../builda-engine.mjs';
 
 const enabled=Boolean(process.env.TEST_DATABASE_URL);
@@ -149,7 +150,17 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal((await restartedOrders.detail(owner,submitted.id)).order.status,'ready');
     reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
     assert.equal(reservationState.rows[0].status,'active','failed fulfillment must not consume stock reservations');
-    const fulfilled=await restartedOrders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',cashReceived:'40.00',creditId:customerCredit.id,creditApplied:'20.00',requestKey:'fulfill-101'});
+    let settlement=await restartedOrders.openSettlement(owner,submitted.id);
+    const initialToken=settlement.token;
+    settlement=await restartedOrders.changeSettlement(owner,settlement.token,'a',settlement.selection.accounts.indexOf('Business Cash'));
+    await assert.rejects(restartedOrders.changeSettlement(owner,initialToken,'a',0),/no longer current/);
+    settlement=await restartedOrders.changeSettlement(owner,settlement.token,'m',0);
+    settlement=await restartedOrders.changeSettlement(owner,settlement.token,'c',settlement.selection.credits.findIndex(x=>x.id===customerCredit.id)+1);
+    settlement=await restartedOrders.changeSettlement(owner,settlement.token,'f',0);
+    const resumed=new OrderService(store);
+    assert.equal((await resumed.openSettlement(owner,submitted.id)).token,settlement.token);
+    const fulfilled=await resumed.confirmSettlement(owner,settlement.token);
+    await assert.rejects(resumed.confirmSettlement(owner,settlement.token),/no longer current/);
     assert.equal(fulfilled.duplicate,false);
     assert.equal(fulfilled.sales.length,1);
     const duplicateFulfillment=await restartedOrders.fulfill(owner,submitted.id,{account:'Business Cash',method:'pickup',requestKey:'fulfill-101'});
@@ -260,7 +271,69 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await orders.add(owner,'jar-customer',jarId,'2','unit','jar-rebuild');
     assert.deepEqual(await orders.submit(owner,'jar-customer','Jar Customer','jar-stale-submit',jarToken),{needsReview:true});
     assert.equal((await orders.cart(owner,'jar-customer'))[0].quantity,'2');
+    await store.append(owner,{kind:'customer',date,customerId:'telegram:jar-customer',name:'Jar Customer'},{requestKey:'jar-buyer'});
+    await store.append(owner,{kind:'creditIssue',date,customerId:'telegram:jar-customer',customer:'Jar Customer',creditType:'goodwill',amount:'12.00',reason:'test'},{requestKey:'jar-credit'});
+    const mixed=await orders.submit(owner,'jar-customer','Jar Customer','jar-fresh-submit');
+    for(const state of ['accepted','processing','ready'])await orders.transition(owner,mixed.id,state,'mixed-'+state);
+    // Drive the actual Telegram update handler against PostgreSQL. These inputs,
+    // chat identity and outbound transport are all synthetic.
+    const chat={id:owner,type:'private'}, from={id:owner};
+    const messageId=901, screens=[], customerNotices=[];
+    let updateId=1000, runtime=orders, created=0;
+    const api={
+      async answerCallback(){},
+      async sendMessage(chatId,text,keyboard){
+        if(chatId!==owner){ customerNotices.push({chatId,text});return; }
+        created++;screens.push({text,keyboard});return {message_id:messageId};
+      },
+      async editMessage(chatId,id,text,keyboard){
+        assert.equal(chatId,owner);assert.equal(id,messageId);screens.push({text,keyboard});
+      },
+    };
+    const dispatch=input=>handleUpdate({update_id:++updateId,...input},{api,store,ownerId:owner,orders:runtime});
+    const callback=data=>dispatch({callback_query:{id:'cb-'+updateId,from,data,message:{chat,message_id:messageId}}});
+    const tap=async label=>{
+      const button=screens.at(-1).keyboard.inline_keyboard.flat().find(x=>label instanceof RegExp?label.test(x.text):x.text===label);
+      assert.ok(button,'Missing Telegram button '+label+' on '+screens.at(-1).text);
+      await callback(button.callback_data);
+    };
+    await dispatch({message:{chat,from,text:'/menu'}});
+    await callback('orders');
+    await tap(/Jar Customer/);
+    await tap('Settle or resume fulfillment');
+    const encrypted=await pool.query('SELECT selection FROM builda_settlement_drafts WHERE order_id=$1',[mixed.id]);
+    assert.match(encrypted.rows[0].selection,/^v1\./);
+    assert.doesNotMatch(encrypted.rows[0].selection,/Business Cash/);
+    await tap('Business Cash');
+    await tap('Pickup');
+    await tap(/^Credit 1/);
+    for(const digit of ['1','0','0','0'])await tap(digit);
+    await tap('Use $10.00 credit');
+    assert.match(screens.at(-1).text,/Cash received: \$20\.00/);
+    const before=(await store.events(owner)).length;
+    await tap('Orders · keep draft');
+    assert.equal((await store.events(owner)).length,before);
+    runtime=new OrderService(new PostgresStore(pool,'c'.repeat(64)));
+    await tap(/Jar Customer/);
+    await tap('Settle or resume fulfillment');
+    const confirm=screens.at(-1).keyboard.inline_keyboard.flat().find(x=>x.text==='Confirm full settlement');
+    assert.ok(confirm);
+    await Promise.all([callback(confirm.callback_data),callback(confirm.callback_data)]);
+    const settledHistory=await store.events(owner);
+    assert.equal(settledHistory.length,before+1);
+    const {event}=settledHistory.at(-1);
+    assert.equal(event.received,'20.00');
+    assert.equal(event.creditApplied,'10.00');
+    assert.equal((await store.state(owner)).state.customerCredits.find(x=>x.customerId==='telegram:jar-customer').remaining,200);
+    const settled=(await orders.detail(owner,mixed.id)).order;
+    assert.equal(settled.status,'completed');
+    assert.equal(settled.payment_status,'paid');
+    const reservations=await pool.query('SELECT status FROM builda_inventory_reservations WHERE order_id=$1',[mixed.id]);
+    assert.deepEqual(reservations.rows.map(x=>x.status),['consumed']);
+    assert.equal(customerNotices.length,1);
+    assert.equal(created,1);
   } finally {
+    await pool.query('DELETE FROM builda_owner_dashboard WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});
     await pool.query('DELETE FROM builda_carts WHERE owner_id=$1',[owner]).catch(()=>{});

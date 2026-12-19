@@ -36,9 +36,9 @@ Generate the ledger key locally with `openssl rand -hex 32`. Store it only in Et
 
 EthioDeploy documents its managed database as private-network accessible without additional SSL options. If the injected internal connection requires a non-TLS connection, set `PGSSLMODE=disable` in the project environment. Otherwise leave `PGSSLMODE` unset; the application defaults to certificate-verified TLS. Do not disable TLS for an internet-accessible database.
 
-## Staging before production
+## Optional live acceptance environment
 
-Use a separate EthioDeploy staging project with:
+A separate staging project is optional, not a release requirement. GitHub Actions with PostgreSQL is the code-verification baseline. If you choose to rehearse on a live Telegram bot after authorizing a deployment, isolate it with:
 - A separate PostgreSQL database.
 - A separate Telegram bot token.
 - The same owner Telegram ID only if the staging bot is private to that owner.
@@ -48,7 +48,7 @@ Use a separate EthioDeploy staging project with:
 Never run a preview worker against the production database or production bot token. The advisory lock prevents concurrent polling, but it does not make staging data safe to mix with production data.
 
 Acceptance sequence:
-1. Deploy staging and confirm the schema migration succeeds.
+1. Start the authorized test worker and confirm migrations succeed.
 2. Test owner-only/private-chat enforcement.
 3. Create a category with custom fields; add a product and confirm required/optional field validation.
 4. Record opening stock and purchases in g, eighth, quarter, half, retail oz, qp, hp and p; verify exact gram balances and package equivalents.
@@ -58,7 +58,7 @@ Acceptance sequence:
 8. Test $99.99/$100.00/$100.01 thresholds, multi-line orders, 10/11/20 stamps, reward approval, issuance, redemption and correction exceptions.
 9. Run `/backup` and restore it into a separate empty ledger; this command is ledger-only. Separately run the encrypted full PostgreSQL backup/restore procedure in [Backup and Restore](BACKUP-AND-RESTORE.md) and compare operational records and integrity metrics.
 10. Restart the worker and confirm the advisory lock is released/reacquired cleanly. Verify durable notification retries and owner-only failed-notification recovery, reports, customer profiles, credits, loyalty and reward review.
-11. Only then connect the production bot token and production database.
+11. Record the results and outstanding issues. This rehearsal does not authorize a production deployment.
 
 ## Hosting constraints
 
@@ -70,4 +70,4 @@ This repository contains the application-side configuration and instructions. Cr
 
 ## Deployment status clarification
 
-This is the legacy long-polling deployment path. The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md), using Telegram webhooks and the existing PostgreSQL ledger. Never run polling and webhook deployments against the same bot token concurrently. EthioDeploy setup is not required for the Cloudflare deployment path.
+This guide covers the standalone Node.js polling deployment. [Cloudflare Workers + Neon PostgreSQL](CLOUDFLARE.md) is an alternative webhook deployment, not a prerequisite. Never run polling and webhook deployments against the same bot token concurrently.
