@@ -49,7 +49,7 @@ export function takeHomeLeads(state, latestMonth){
     }
   }
   if((state.analytics?.returningCustomers??0)>0)hints.push('Test repeat sales or better margins on an existing product. Use documented demand and the extra cash left after stock, delivery and other costs, not sales revenue.');
-  if((state.summary?.businessDebt??0)>0)hints.push('Ask for a payoff quote and what monthly payment would actually disappear. Use the documented recurring cash reduction, not principal repaid.');
+  if((state.summary?.businessDebt??0)>0)hints.push('Review the debt balance and any actual due date. Paying principal down uses cash now; count recurring savings only if documented.');
   return hints.slice(0,2);
 }
 
@@ -65,6 +65,10 @@ export function takeHomeDashboard(state, rows, today){
     '',(m.period??'Last finished month')+' recorded owner cash'+(m.periodStatus==='verified'?' · verified':' · not verified'),
     'Withdrawals: '+amount(m.withdrawalsCents)+' | Contributions: '+amount(m.contributionsCents),
     'Net cash received by owner: '+amount(m.netOwnerCashCents)+' (not necessarily sustainable earnings).'];
+  if(whole(m.personalDebtPaidCents)&&m.personalDebtPaidCents>0)
+    lines.push('Recorded personal debt paid: '+amount(m.personalDebtPaidCents)+
+      ' · Net owner cash after those payments: '+amount(m.netOwnerCashAfterPersonalDebtCents)+
+      ' (before other personal spending; benchmark unchanged).');
   if(!whole(m.sustainableCents)){
     lines.push(`Verified closes in the last six months: ${m.verifiedCloseCount}/6. Review each missing month and the current cash protections.`);
     for(const blocker of (state.summary?.liquidity?.blockers??[]).slice(0,4))lines.push('Missing: '+clean(blocker));
@@ -93,7 +97,7 @@ export function takeHomeDashboard(state, rows, today){
     keyboard:{inline_keyboard:[
       [button('Plan action','gw:o:take-home-action'),button('Review result','gw:o:take-home-review')],
       [button('Action history','gw:o:take-home-action-log'),button('Business insights','gw:s:insights')],
-      [button('Home','menu')],
+      [button('Debt balance and payment preview','gw:o:debt-balance-preview'),button('Home','menu')],
     ]},
   };
 }

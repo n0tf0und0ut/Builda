@@ -96,6 +96,60 @@ function changedBalances(before,after){
 }
 
 const debtSelect=choice('debt','Debt',select('debts',undefined,x=>x.name+' · '+x.domain,'name'),{create:'finance-debt'});
+const reviewedDebtOptions=async ctx=>(await snapshot(ctx)).state.debts
+  .filter(d=>d.balance>0)
+  .map(d=>({value:{name:d.name,principal:d.balance,paymentReview:d.paymentReview?.id??null},
+    label:d.name+' · '+d.domain+' · '+usd(d.balance)}));
+const selectedDebt=choice('debt','Outstanding debt',reviewedDebtOptions,{create:'finance-debt'});
+
+function sameReviewedDebt(state,v){
+  const debt=state.debts.find(d=>d.name===v.debt.name);
+  if(!debt||debt.balance<=0||debt.balance!==v.debt.principal||(debt.paymentReview?.id??null)!==v.debt.paymentReview)
+    throw new BuildaError('The debt or its payment review changed. Select and recheck the debt.');
+  return debt;
+}
+function proposalCents(value){
+  if(value==null)return 0;
+  if(typeof value!=='string'||!/^\d{1,9}(?:\.\d{1,2})?$/.test(value))throw new BuildaError('Enter a valid principal amount.');
+  const [d,c='']=value.split('.');
+  return Number(d)*100+Number(c.padEnd(2,'0'));
+}
+function nextDueValidation(value,_ctx,v){
+  return (proposalCents(v.amount)===0?value>v.through:value<=v.through)||
+    'The next due date must agree with the amount due inside the reviewed dates.';
+}
+async function debtView(ctx,v){
+  const {state}=await snapshot(ctx);
+  const debt=sameReviewedDebt(state,v), review=debt.paymentReview;
+  const current=review?.through>=debtCoverageHorizon(ctx.today);
+  const proposed=proposalCents(v.extra);
+  if(proposed>debt.balance)throw new BuildaError('The proposed principal payment exceeds the debt balance.');
+  const lines=[debt.name+' · '+debt.domain, 'Outstanding principal: '+usd(debt.balance),
+    current?(review.amount===0?'Nothing due through '+review.through+'.':
+      'Unpaid amount through '+review.through+': '+usd(review.amount)+'.'):'Current amount due: not verified.',
+    ...(current&&review.nextDue?['Next recorded due date: '+review.nextDue]:[]),
+    'No monthly payment or savings inferred.'];
+  if(proposed>0){
+    const accounts=state.accounts.filter(a=>a.domain===debt.domain);
+    const cash=state.summary[debt.domain+'Cash'];
+    lines.push('', 'Optional extra principal: '+usd(proposed), 'Principal afterward: '+usd(debt.balance-proposed),
+      accounts.length?'Recorded '+debt.domain+' cash: '+usd(cash)+' → '+usd(cash-proposed):'Cash effect: not enough account data.');
+    if(debt.domain==='business'){
+      const headroom=state.summary.liquidity?.cashAfterProtections;
+      if(Number.isSafeInteger(headroom)){
+        const leftover=headroom-proposed;
+        lines.push('Cash after existing protections and extra payment: '+usd(leftover)+
+          (leftover<0?' · falls below recorded protections.':'.'));
+      }else lines.push('Protected cash: not verified. Affordability is unknown.');
+    }else lines.push('Personal cash shown before other obligations.');
+    lines.push('Extra payment only; scheduled amounts stay reserved. Quote any interest or fees separately. No payment is sent.');
+  }
+  return lines.join('\n');
+}
+const debtViewWorkflow={id:'debt-balance-preview',title:'Debt balance and payment preview',section:'finances',readOnly:true,
+  fields:[selectedDebt,money('extra','Optional extra principal payment',{optional:true,min:0,
+    validate:(v,_ctx,values)=>proposalCents(v)<=values.debt.principal||'Enter no more than the outstanding principal.'})],
+  preview:debtView,submit:debtView};
 const debtAccount=choice('account','Account that paid the interest',async(ctx,v)=>{
   const {state}=await snapshot(ctx);
   const debt=state.debts.find(d=>d.name===v.debt);
@@ -124,24 +178,26 @@ export const financeWorkflows=[
   debtInterest,
   entry('finance-account','Open cash account',[field('name','Account name'),domain,money('amount','Opening balance')],v=>({kind:'account',...v}),'setup'),
   entry('finance-debt','Record existing debt',[field('name','Debt name'),domain,money('amount','Outstanding principal')],v=>({kind:'debt',...v}),'setup'),
+  debtViewWorkflow,
   {id:'debt-payment-review',title:'Review near-term debt payments',section:'finances',
-    fields:[choice('debt','Outstanding business debt',async ctx=>(await snapshot(ctx)).state.debts
-      .filter(d=>d.domain==='business'&&d.balance>0)
-      .map(d=>({value:{name:d.name,principal:d.balance,paymentReview:d.paymentReview?.id??null},label:d.name+' · '+usd(d.balance)})),{create:'finance-debt'}),
+    fields:[selectedDebt,
       field('through','Statement coverage through','date',{future:true,validate:(value,ctx)=>value>=debtCoverageHorizon(ctx.today)||
         'Choose a date at least 30 calendar days from today.'}),
       money('amount','Still due through that date (principal and interest)',{min:0}),
-      field('note','Statement or schedule reference')],
-    preview(_ctx,v){return 'Protect $'+v.amount+' in business cash through '+v.through+
-      '. Include all unpaid statements and upcoming payments once; exclude balances already recorded as supplier payables. Confirm zero only if the statement shows nothing due.';},
+      field('note','Statement or schedule reference'),
+      field('nextDue','Next actual due date','date',{optional:true,future:true,validate:nextDueValidation})],
+    async preview(ctx,v){
+      const {state}=await snapshot(ctx), debt=sameReviewedDebt(state,v);
+      return 'Verified unpaid amount: $'+v.amount+' through '+v.through+' ('+debt.domain+'). '+
+        'Confirm zero only if there is nothing due in that period. This does not set a monthly payment.'+
+        (debt.domain==='business'?' Include unpaid statements and upcoming payments once; exclude supplier payables already recorded.':' Personal debt does not reduce business cash.');
+    },
     async submit(ctx,v){
-      const {state,version}=await snapshot(ctx);
-      const debt=state.debts.find(d=>d.name===v.debt.name&&d.domain==='business');
-      if(!debt||debt.balance!==v.debt.principal||(debt.paymentReview?.id??null)!==v.debt.paymentReview)
-        throw new BuildaError('The debt or its payment review changed. Select and recheck the debt statement.');
+      if(await ctx.store.findRecordedRequest?.(ctx.ownerId,ctx.requestKey))return 'Debt payment coverage was already recorded.';
+      const {state,version}=await snapshot(ctx), debt=sameReviewedDebt(state,v);
       await ctx.store.append(ctx.ownerId,{kind:'debtPaymentReview',date:ctx.today,name:debt.name,
-        reviewedPrincipal:(debt.balance/100).toFixed(2),amount:v.amount,through:v.through,note:v.note},
-        {expectedRevision:version,requestKey:ctx.requestKey});
+        reviewedPrincipal:(debt.balance/100).toFixed(2),amount:v.amount,through:v.through,note:v.note,
+        ...(v.nextDue?{nextDue:v.nextDue}:{})},{expectedRevision:version,requestKey:ctx.requestKey});
       return 'Debt payment coverage recorded. No payment was sent or ledger balance changed.';
     }},
   entry('finance-asset','Record noncash asset',[field('name','Asset name'),domain,money('amount','Opening value')],v=>({kind:'asset',...v}),'setup'),

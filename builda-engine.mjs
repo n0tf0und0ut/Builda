@@ -361,11 +361,15 @@ export function applyRow(books, { event: e, id, seq }, today) {
   }
   if (e.kind === 'debtPaymentReview') {
     const debt=entity(debts,e.name,'Debt');
-    check(debt.domain==='business'&&debt.balance>0,'Choose an outstanding business debt.');
+    check(debt.balance>0,'Choose an outstanding debt.');
     check(validDate(e.through)&&e.through>=debtCoverageHorizon(e.date),'Verify payments covering at least the next 30 days.');
+    const amount=money(e.amount,true);
+    const nextDue=e.nextDue??null;
+    check(nextDue===null||(validDate(nextDue)&&(amount===0?nextDue>e.through:nextDue<=e.through)),
+      'The next due date must agree with the amount due inside the reviewed dates.');
     // Stale forms and historical corrections cannot silently attach a review to a different balance.
     if (money(e.reviewedPrincipal,true)===debt.balance)
-      debt.paymentReview={id,amount:money(e.amount,true),through:e.through,source:name(e.note)};
+      debt.paymentReview={id,amount,through:e.through,source:name(e.note),...(nextDue?{nextDue}:{})};
     else debt.paymentReview=null;
     return;
   }

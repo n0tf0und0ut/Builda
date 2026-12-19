@@ -20,6 +20,12 @@ test('exact effective transfers distinguish gross draw, owner cash returned and 
  const voided=add('2026-07-10','transfer',{account:'Business',to:'Personal',amount:'450'});
  add('2026-07-11','inflow',{account:'Business',amount:'91'});
  add('2026-07-12','expense',{account:'Personal',category:'Rent',amount:'30'});
+ add('2026-07-13','debt',{name:'Personal debt',domain:'personal',amount:'1250'});
+ add('2026-07-14','repay',{name:'Personal debt',account:'Personal',amount:'225.10'});
+ add('2026-07-14','expense',{account:'Personal',category:'Debt interest',amount:'25.01'});
+ add('2026-07-15','debt',{name:'Business debt',domain:'business',amount:'900'});
+ add('2026-07-16','repay',{name:'Business debt',account:'Business',amount:'50'});
+ add('2026-07-16','expense',{account:'Business',category:'Debt interest',amount:'5'});
  add('2026-08-01','transfer',{account:'Business',to:'Personal',amount:'50'});
  add('2026-08-02','correct',{target:edited,reason:'Matched statement',replacement:{
   date:'2026-07-07',kind:'transfer',account:'Business',to:'Personal',amount:'902.36'}});
@@ -30,6 +36,10 @@ test('exact effective transfers distinguish gross draw, owner cash returned and 
  assert.equal(july.withdrawalsCents,90236);
  assert.equal(july.contributionsCents,10002);
  assert.equal(july.netOwnerCashCents,80234);
+ assert.equal(july.personalDebtPaidCents,25011);
+ assert.equal(july.netOwnerCashAfterPersonalDebtCents,55223);
+ assert.equal(july.targetCents,240000);
+ assert.equal(takeHomeMetrics({...state,summary:{...state.summary,sustainable:240000},verifiedMonths:six},{period:'2026-07',today}).gapCents,0);
  assert.equal(july.sustainableCents,null);
  const august=takeHomeMetrics(state,{today});
  assert.equal(august.periodStatus,'in-progress');

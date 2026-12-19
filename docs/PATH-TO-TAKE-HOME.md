@@ -44,3 +44,23 @@ inconclusive. Review compares actual with the originally recorded estimate.
 revised close is not equivalent to freshly verified evidence. Net monthly
 cash can change for other reasons; the change after an action is not itself proof
 that the action caused it.
+
+### Debt with no monthly payment
+
+Finances → **Review near-term debt payments** records what is actually unpaid
+through a verified date, including zero when confirmed, with an optional next
+due date. It does not create a payment schedule. No current review means
+unknown, not zero. Only business debt coverage affects business cash
+protections.
+
+Use **Debt balance and payment preview** from Finances or Path to $2,400
+to see recorded principal and the cash effect of an optional extra
+principal-only payment. It does not send a payment, assume savings, or
+release existing protections. If the business can't verify its protections,
+the preview doesn't say the payment is affordable. Actual interest and fees
+must be checked separately.
+
+For a finished month, owner cash after personal debt subtracts recorded
+personal principal and interest paid from net transfers to the owner. It
+does not subtract outstanding balances, project a monthly payment, or
+adjust the $2,400 benchmark. It is not the owner's total household surplus.

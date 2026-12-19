@@ -263,6 +263,8 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   for(const event of [
     {kind:'account',name:'Operating',amount:'3000',domain:'business'},
     {kind:'debt',name:'Loan',amount:'1500',domain:'business'},
+    {kind:'account',name:'Personal cash',amount:'500',domain:'personal'},
+    {kind:'debt',name:'Personal balance',amount:'2000',domain:'personal'},
     {kind:'settings',businessReserve:'500',monthlyTax:'120',monthlyWorkingCapital:'80',personalReserve:'0',
       monthlyBusinessExpenses:'0',monthlyPersonalExpenses:'0'},
   ])await store.append(owner,{...event,date:'2026-07-10'});
@@ -272,7 +274,7 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   await bot.click('Today');assert.match(bot.last().text,/30 calendar days/);
   await bot.click('Later');await bot.click('15');
   await bot.digits('420');await bot.click('Use amount');
-  await bot.click('Type Statement or schedule reference');await bot.say('Fixture lender statement');
+  await bot.click('Type Statement or schedule reference');await bot.say('Fixture lender statement');await bot.click('Skip');
   await store.append(owner,{kind:'debtPaymentReview',date:'2026-07-10',name:'Loan',reviewedPrincipal:'1500',
     through:'2026-08-15',amount:'550',note:'A newer reviewed statement'});
   await bot.click('Confirm');
@@ -281,7 +283,7 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   await bot.click('Cancel');await bot.callback('gw:o:debt-payment-review');await bot.click(/Loan/);
   await bot.click('Later');await bot.click('15');
   await bot.digits('420');await bot.click('Use amount');
-  await bot.click('Type Statement or schedule reference');await bot.say('Updated lender statement');
+  await bot.click('Type Statement or schedule reference');await bot.say('Updated lender statement');await bot.click('Skip');
   await bot.click('Confirm');
   assert.match(bot.last().text,/No payment was sent/);
   const {state}=await store.state(owner);
@@ -289,6 +291,26 @@ test('Telegram verifies a debt payment horizon without posting cash or principal
   assert.equal(state.summary.businessDebt,150000);
   assert.equal(state.summary.liquidity.protections.scheduledDebt,42000);
   assert.equal(state.summary.deployable,188000);
+  await bot.callback('gw:o:debt-payment-review');await bot.click(/Personal balance/);
+  await bot.click('Later');await bot.click('15');
+  await bot.digits('0');await bot.click('Use amount');
+  await bot.click('Type Statement or schedule reference');await bot.say('No payment due in reviewed period');
+  await bot.click('Later');await bot.click('16');await bot.click('Confirm');
+  assert.match(bot.last().text,/No payment was sent/);
+  const before=await store.state(owner,'2026-07-10');
+  assert.equal(before.state.debts.find(d=>d.name==='Personal balance').paymentReview.nextDue,'2026-08-16');
+  assert.equal(before.state.summary.deployable,188000);
+  await bot.callback('gw:o:debt-balance-preview');await bot.click(/Personal balance/);
+  await bot.digits('100');await bot.click('Use amount');
+  await bot.click('Show result');
+  assert.match(bot.last().text,/Nothing due through 2026-08-15/);
+  assert.match(bot.last().text,/Next recorded due date: 2026-08-16/);
+  assert.match(bot.last().text,/Principal afterward: \$1,900.00/);
+  assert.match(bot.last().text,/Recorded personal cash: \$500.00 → \$400.00/);
+  const after=await store.state(owner,'2026-07-10');
+  assert.equal(after.version,before.version);
+  assert.equal(after.state.summary.personalDebt,200000);
+  assert.equal(after.state.summary.personalCash,50000);
 });
 
 test('owner can plan, rank and review a take-home action in Telegram without moving money', {skip:!enabled},async t=>{

@@ -40,10 +40,18 @@ export function takeHomeMetrics(state, {period, today} = {}) {
   }));
   const periodVerified = selected < current && verified.has(selected);
   const journal = Array.isArray(state.journal) ? state.journal : null;
-  let hasPostings = false, withdrawals = 0n, contributions = 0n;
+  let hasPostings = false, withdrawals = 0n, contributions = 0n, personalDebtPaid = 0n;
   if (journal) for (const entry of journal) {
     if (typeof entry.date !== 'string' || entry.date.slice(0, 7) !== selected || entry.date > today) continue;
     hasPostings = true;
+    // Only personal cash actually paid, not balances, new debt, or accrued expense.
+    const personalDebtOutflow = entry.kind === 'repay' ||
+      (entry.kind === 'expense' && entry.lines.some(l =>
+        l.domain === 'personal' && l.group === 'Expense' && l.name === 'Debt interest' && l.debit > 0));
+    if (personalDebtOutflow) {
+      const paid = signedCash(entry.lines, 'personal');
+      if (paid < 0n) personalDebtPaid -= paid;
+    }
     if (entry.kind !== 'transfer') continue;
     const business = signedCash(entry.lines, 'business');
     const personal = signedCash(entry.lines, 'personal');
@@ -60,6 +68,8 @@ export function takeHomeMetrics(state, {period, today} = {}) {
     withdrawalsCents:available ? safeCents(withdrawals) : null,
     contributionsCents:available ? safeCents(contributions) : null,
     netOwnerCashCents:available ? safeCents(withdrawals - contributions) : null,
+    personalDebtPaidCents:available ? safeCents(personalDebtPaid) : null,
+    netOwnerCashAfterPersonalDebtCents:available ? safeCents(withdrawals - contributions - personalDebtPaid) : null,
     capacityAsOf:today, verifiedCloseCount, requiredVerifiedCloses:6,
     sustainableCents, capacityStatus:sustainableCents === null ? 'not-established' : 'ledger-estimate',
     targetCents:GOALS[0], gapCents:milestones[0].gapCents, milestones,
