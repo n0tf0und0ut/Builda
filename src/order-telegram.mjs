@@ -21,14 +21,14 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         if(['pending','accepted','processing','ready'].includes(o.status)) rows.push([{text:'Cancel this order',callback_data:'cocancelask:'+id}]);
         rows.push([{text:'Back to my orders',callback_data:'cmyorders'}]);
         await api.answerCallback(callback.id);
-        await api.sendMessage(chat.id,'ORDER '+o.id+'\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n\n'+lines,kb(rows));
+        await api.sendMessage(chat.id,'ORDER DETAILS\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n\n'+lines,kb(rows));
       } else if(data==='cmyorders'){
         await api.answerCallback(callback.id);
         await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cocancelask:')){
         const id=data.slice(12);
         await api.answerCallback(callback.id);
-        await api.sendMessage(chat.id,'Cancel order '+id+'? This releases its reserved inventory.',kb([
+        await api.sendMessage(chat.id,'Cancel this order? This releases its reserved inventory.',kb([
           [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
           [{text:'Keep order',callback_data:'corder:'+id}],
         ]));
@@ -48,7 +48,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         const result=await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
         await api.answerCallback(callback.id,result.duplicate?'Already cancelled.':'Order cancelled. Reserved stock released.');
         if(!result.duplicate) {
-          await api.sendMessage(chat.id,'Order '+id+' cancelled. Its inventory reservation has been released.');
+          await api.sendMessage(chat.id,'Order cancelled. Its inventory reservation has been released.');
           await api.sendMessage(ownerId,'CUSTOMER CANCELLED ORDER\n'+id).catch(()=>{});
         }
       } else if(data.startsWith('cadd:')){
@@ -57,7 +57,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         if(!item) throw new BuildaError('This product or price is no longer available.');
         await orders.add(ownerId,customerId,productId,'1',unit,String(update.update_id));
         await api.answerCallback(callback.id,'Added to cart.');
-        await api.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'. Use /cart to review.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
+        await api.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
       } else if(data==='cshop'||data.startsWith('cshop:')){
         await api.answerCallback(callback.id);
         if(data==='cshop') await showShop(api,chat.id,orders,ownerId);
@@ -84,11 +84,11 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
           return true;
         }
         await api.answerCallback(callback.id,result.duplicate?'Already submitted.':'Order submitted.');
+        const reply=kb([[{text:'My orders',callback_data:'cmyorders'}]]);
         if(result.duplicate) {
-          await api.sendMessage(chat.id,'That checkout was already submitted as order '+result.id+'. Use /myorders to check its status.');
+          await api.sendMessage(chat.id,'That checkout was already submitted.',reply);
         } else {
-          await api.sendMessage(chat.id,'Order '+result.id+' submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for '+orders.expiryMinutes+' minutes while the business reviews the order. Use /myorders to check status.');
-          await api.sendMessage(ownerId,'NEW CUSTOMER ORDER\n'+result.id+'\nCustomer: '+clean(name)+'\nTotal: '+dollars(result.totalCents??0),kb([[{text:'Review order',callback_data:'o:'+result.id}]]));
+          await api.sendMessage(chat.id,'Order submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for '+orders.expiryMinutes+' minutes while the business reviews the order.',reply);
         }
       } else if(data.startsWith('cremove:')){
         await orders.remove(ownerId,customerId,data.slice(8),String(update.update_id));
@@ -103,7 +103,7 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
     if(!text) return true;
     const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if(command==='/start'||command==='/shop'||command==='/menu'){
-      await api.sendMessage(chat.id,'Welcome. Browse the current catalog, add products to your cart, then submit your order for owner approval.',kb([[{text:'Browse products',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));
+      await api.sendMessage(chat.id,'Welcome. Browse the current catalog, add products to your cart, then submit your order for owner approval.',kb([[{text:'Browse products',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}],[{text:'My orders',callback_data:'cmyorders'}]]));
     } else if(command==='/cart') await showCart(api,chat.id,orders,ownerId,customerId);
     else if(command==='/myorders'){
       await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
@@ -179,7 +179,7 @@ async function showProduct(api,chatId,orders,ownerId,productId,productPage=1,cat
   const items=(await orders.catalog(ownerId)).filter(x=>x.id===productId);
   if(!items.length){await api.sendMessage(chatId,'This product is no longer available.');return;}
   const product=items[0];
-  const text='PRODUCT\n'+clean(product.name)+'\nCategory: '+clean(product.category)+'\n\nAvailable selling units and prices:';
+  const text='PRODUCT\n'+clean(product.name)+'\nCategory: '+clean(product.category)+(product.description?'\n'+clean(product.description):'')+'\n\nAvailable selling units and prices:';
   const rows=items.map(x=>[{text:'Add 1 '+x.unit+' · $'+x.price,callback_data:'cadd:'+x.id+':'+x.unit}]);
   await api.sendMessage(chatId,text,kb([...rows,[{text:'Back to products',callback_data:'cshop:c:'+product.categoryId+':'+productPage+':'+categoryPage}],[{text:'View cart',callback_data:'ccart'}]]));
 }

@@ -111,7 +111,7 @@ const sum = (rows, fn) => rows.reduce((a, r) => add(a, fn(r)), 0);
 const fraction = (c, q, total) => rounded(BigInt(c) * BigInt(q), BigInt(total));
 export const kinds = [
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','supplierTerms',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','productPresentation','categoryFieldRemove','categoryFieldRename','supplierTerms',
   'account',
   'inflow',
   'expense',
@@ -153,6 +153,7 @@ export const kinds = [
   'refund',
   'returnStock',
   'customerFeedback',
+  'customerProfile',
   'resolveFeedback',
   'strategyDecision',
   'strategyOutcome',
@@ -166,6 +167,7 @@ const nonfinancial = new Set([
   'strategyDecision',
   'strategyOutcome',
   'customerFeedback',
+  'customerProfile',
   'resolveFeedback',
   'loyaltyAdjustment',
   'monthClose',
@@ -174,7 +176,7 @@ const nonfinancial = new Set([
   'reconcile',
   'product',
   'categoryCreate', 'categoryRename', 'categoryFields', 'categoryArchive', 'categoryRestore',
-  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','supplierTerms',
+  'productUpdate', 'productArchive', 'productRestore', 'productPricing', 'productUnit','productPresentation','categoryFieldRemove','categoryFieldRename','supplierTerms',
 ]);
 export const financialMonth = (e) =>
   e && validDate(e.date) && (!nonfinancial.has(e.kind) ||
@@ -423,6 +425,14 @@ export function applyRow(books, { event: e, id, seq }, today) {
       books.customerIds.set(stableId, n);
       break;
     }
+    case 'customerProfile': {
+      const existing=books.customerIds.get(e.customerId);
+      check(existing&&customers.has(existing),'Choose an existing customer.');
+      const profile=customers.get(existing);
+      if(Object.hasOwn(e,'contact'))profile.contact=optional(e,'contact');
+      if(Object.hasOwn(e,'note'))profile.note=optional(e,'note');
+      break;
+    }
     case 'categoryCreate': {
       const n = name(e.name), key = n.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US');
       check(![...books.categories.values()].some((category) => category.name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en-US') === key),
@@ -476,6 +486,8 @@ export function applyRow(books, { event: e, id, seq }, today) {
         categoryId: category?.id ?? null,
         attributes: category ? validateProductAttributes(category.fields, e.attributes) : {},
         active: true,
+        ...(e.description!==undefined ? {description:record(e,'description')} : {}),
+        ...(e.published!==undefined ? {published:e.published===true} : {}),
         inventoryUnit: e.inventoryUnit === 'unit' ? 'unit' : 'g',
         pricing: { unitPrices: {}, quantityDiscounts: [] },
         weight: 0,
@@ -497,6 +509,28 @@ export function applyRow(books, { event: e, id, seq }, today) {
         'A product with this normalized name already exists.');
       p.categoryId = category.id;
       p.attributes = validateProductAttributes(category.fields, e.attributes);
+      break;
+    }
+    case 'productPresentation': {
+      const p = entity(products,e.product,'Product');
+      if(e.description!==undefined) p.description=record(e,'description');
+      if(e.published!==undefined) {check(typeof e.published==='boolean','Choose publish or unpublish.');p.published=e.published;}
+      break;
+    }
+    case 'categoryFieldRemove':
+    case 'categoryFieldRename': {
+      const category=entity(books.categories,e.categoryId,'Category');
+      const selected=category.fields.find(f=>f.name===e.field);
+      check(selected,'Category field is no longer available.');
+      const rename=e.kind==='categoryFieldRename';
+      const fields=parseCategoryFields(category.fields.flatMap(f=>f!==selected?[f]:rename?[{...f,name:e.name}]:[]));
+      for(const p of products.values())if(p.categoryId===category.id){
+        const attributes={...p.attributes};
+        const old=attributes[selected.name];delete attributes[selected.name];
+        if(rename&&old!==undefined) attributes[fields[category.fields.indexOf(selected)].name]=old;
+        p.attributes=validateProductAttributes(fields,attributes);
+      }
+      category.fields=fields;
       break;
     }
     case 'productArchive':

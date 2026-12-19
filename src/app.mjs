@@ -1,10 +1,39 @@
 import { executeText, executeCallback, mainMenu } from './commands.mjs';
-import { handleAccountingUpdate } from './accounting-telegram.mjs';
+import { handleAccountingUpdate, dismissAccountingText } from './accounting-telegram.mjs';
 import { handleMonthUpdate } from './month-telegram.mjs';
 import { recoverOwnerDashboard, showOwnerDashboard } from './owner-dashboard.mjs';
-import { dayAt } from '../builda-engine.mjs';
+import { createGuidedWorkflows, dismissGuidedFocus } from './guided-workflows.mjs';
+import { catalogWorkflows } from './catalog-workflows.mjs';
+import { financeWorkflows } from './finance-workflows.mjs';
+import { routineWorkflows } from './routine-workflows.mjs';
+import { operationsWorkflows } from './operations-workflows.mjs';
+import { handleOwnerSupport } from './owner-support.mjs';
+import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { handleCustomerOrderUpdate, handleOwnerOrderUpdate } from './order-telegram.mjs';
 
+const handleGuidedUpdate=createGuidedWorkflows([...catalogWorkflows,...financeWorkflows,...operationsWorkflows,...routineWorkflows]);
+const legacyGuides={
+  categoryaddhelp:'category-create',productaddhelp:'product-create',productcategory:'product-create',
+  categoryfieldshelp:'category-edit-field',categoryarchiveid:'category-archive',categoryrestoreid:'category-restore',
+  productedithelp:'product-classify',productarchiveid:'product-archive',productrestoreid:'product-restore',
+  pricehelp:'product-price',discounthelp:'discount-set',decisionhelp:'finance-decision',
+};
+function workflowRoute(raw){
+  const [key,seed]=String(raw??'').split(' ');
+  if(!Object.hasOwn(legacyGuides,key))return raw;
+  const route='gw:o:'+legacyGuides[key];
+  return /^[\da-f-]{36}$/i.test(seed??'')&&(route.length+1+seed.length)<=64?route+':'+seed:route;
+}
+function safeCallbackApi(api,callback){
+  if(!callback)return api;
+  const scoped=Object.create(api);
+  let done=false;
+  scoped.answerCallback=(id,text)=>{
+    if(!done){done=true;Promise.resolve().then(()=>api.answerCallback(id,text)).catch(()=>{});}
+    return Promise.resolve();
+  };
+  return scoped;
+}
 const ownerMessage = 'This bot is private and restricted to its configured owner.';
 const helpError = 'That action could not be verified. Check /history before retrying a financial entry.';
 
@@ -19,7 +48,19 @@ async function showRestoreResult(api, chat, callback, text) {
   }
 }
 
-export async function handleUpdate(update, { api, store, orders, ownerId }) {
+export async function handleUpdate(update, config) {
+  const api=safeCallbackApi(config.api,update.callback_query);
+  try { await dispatchUpdate(update,{...config,api}); }
+  catch(error) {
+    const actor=update.message?.from??update.callback_query?.from;
+    const chat=update.message?.chat??update.callback_query?.message?.chat;
+    if(chat?.type==='private'&&String(chat.id)===String(config.ownerId)&&String(actor?.id)===String(config.ownerId)){
+      if(update.callback_query)void api.answerCallback(update.callback_query.id,'Open Builda to try again.').catch(()=>{});
+      await api.sendMessage(chat.id,helpError,{inline_keyboard:[[{text:'Open Builda',callback_data:'owner:open'}]]}).catch(()=>{});
+    }
+  }
+}
+async function dispatchUpdate(update, { api, store, orders, ownerId }) {
   const message = update.message;
   const callback = update.callback_query;
   const actor = message?.from ?? callback?.from;
@@ -30,7 +71,16 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
     await handleCustomerOrderUpdate(update, { api, orders, ownerId });
     return;
   }
+  if(callback){
+    const raw=String(callback.data??'');
+    if(!raw.startsWith('aw:')&&!raw.startsWith('ac:')&&raw!=='acct')await dismissAccountingText(store,ownerId);
+    if(!raw.startsWith('gw:'))await dismissGuidedFocus(store,ownerId);
+  }else if(typeof message?.text==='string'&&message.text.trimStart().startsWith('/')){
+    await dismissAccountingText(store,ownerId);
+    await dismissGuidedFocus(store,ownerId);
+  }
   if (callback && await recoverOwnerDashboard({ api, store, ownerId, callback, mainMenu })) return;
+  if (callback && await handleOwnerSupport({api,store,orders,ownerId,callback,mainMenu})) return;
   const renderDashboard = (text, keyboard = mainMenu, source = null) =>
     showOwnerDashboard({ api, store, ownerId, chat, source, text, keyboard });
   const restore = callback && restoreAction.exec(String(callback.data ?? ''));
@@ -55,9 +105,14 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
     const dashboard = await store.ownerDashboard(ownerId);
     if (dashboard.pending || (dashboard.messageId !== null && dashboard.messageId !== Number(callback.message.message_id))) {
       await api.answerCallback(callback.id, 'This menu is no longer current. Open the owner menu again.').catch(() => {});
+      if(!dashboard.pending&&typeof api.editMessage==='function')
+        await api.editMessage(chat.id,callback.message.message_id,'This menu is out of date.',{inline_keyboard:[[{text:'Open Builda',callback_data:'owner:open'}]]}).catch(()=>{});
       return;
     }
   }
+  const renderWorkflow = (text, keyboard) => renderDashboard(text, keyboard, callback?.message);
+  const guided=callback?{...update,callback_query:{...callback,data:workflowRoute(callback.data)}}:update;
+  if(store.pool&&await handleGuidedUpdate(guided,{api,store,orders,ownerId,render:renderWorkflow}))return;
   const renderOrder = (text, keyboard) => {
     const rows = keyboard?.inline_keyboard ?? [];
     const orderMenu = { inline_keyboard: [...rows, [{text:'Main menu',callback_data:'menu'}]] };
@@ -67,19 +122,16 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
     renderOwner: typeof store.ownerDashboard === 'function' ? renderOrder : null,
   })) return;
 
-  const renderWorkflow = (text, keyboard) => renderDashboard(text, keyboard, callback?.message);
   if (await handleMonthUpdate(update, {api, store, ownerId, render:renderWorkflow})) return;
   if (await handleAccountingUpdate(update, {api, store, ownerId, render:renderWorkflow})) return;
 
   if (callback) {
-    // Catalog navigation is read-only; clear Telegram's spinner before replaying the ledger.
-    const acknowledgedEarly = callback.data === 'catalog';
-    if (acknowledgedEarly) await api.answerCallback(callback.id).catch(() => {});
+    // Telegram acknowledgement must not be a prerequisite for the update itself.
+    await api.answerCallback(callback.id);
     try {
       const result = await executeCallback(callback.data, {
         store, orders, ownerId, updateId: update.update_id, today: dayAt(Date.now()),
       });
-      if (!acknowledgedEarly) await api.answerCallback(callback.id);
       if (result.action === 'backup') {
         const backup = await store.backup(ownerId);
         await api.sendDocument(chat.id, `builda-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(backup));
@@ -87,8 +139,7 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
         await renderDashboard(result.text, result.keyboard ?? mainMenu, callback.message);
       }
     } catch (error) {
-      if (!acknowledgedEarly) await api.answerCallback(callback.id, 'Unable to complete.').catch(() => {});
-      await renderDashboard(error instanceof Error ? error.message : helpError, mainMenu, callback.message).catch(() => {});
+      await renderDashboard(error instanceof BuildaError ? error.message : helpError, mainMenu, callback.message).catch(() => {});
     }
     return;
   }
@@ -124,7 +175,7 @@ export async function handleUpdate(update, { api, store, orders, ownerId }) {
       await renderDashboard(result.text, result.keyboard ?? mainMenu);
     }
   } catch (error) {
-    const messageText = error instanceof Error ? error.message : helpError;
+    const messageText = error instanceof BuildaError ? error.message : helpError;
     await renderDashboard(messageText);
   }
 }
@@ -165,7 +216,8 @@ export async function runBot({ api, store, orders, ownerId, signal }) {
       try {
         await handleUpdate(update, { api, store, orders, ownerId });
       } catch {
-        // Never log message bodies, ledger data, tokens, or owner identifiers.
+        // Keep identifiers, message bodies, secrets and exceptions out of logs.
+        console.warn('Builda update could not be handled');
       }
     }
   }

@@ -97,7 +97,12 @@ function screen({token,data:d}) {
     if((page+1)*pages<options.length)paging.push(code('Next','p'+(page+1)));
     if(paging.length)rows.push(paging);
   } else if (current.kind==='text') {
-    text += '\n\nReply to this dashboard with ' + current.label.toLowerCase() + '.';
+    if(d.textUntil>Date.now()){
+      text += '\n\nType '+current.label.toLowerCase()+' and send it here. It stays in the draft until you confirm.';
+    }else{
+      text += '\n\nTap below or reply to this message to enter '+current.label.toLowerCase()+'.';
+      rows.push([code('Type '+current.label.toLowerCase(),'type')]);
+    }
   } else {
     const valid=(current.kind==='money'?moneyRe:qtyRe).test(d.digits||'');
     text += '\n\n' + current.label + ': ' + (current.kind==='money'?'$':'') + (d.digits || '0');
@@ -167,6 +172,15 @@ async function prepare(d, ownerId, store) {
   return event;
 }
 
+export async function dismissAccountingText(store,ownerId) {
+  if(!store.pool)return;
+  const db=accountingDrafts(store,ownerId),draft=await db.read();
+  if(!draft?.data.textUntil)return;
+  const data={...draft.data};delete data.textUntil;delete data.textArmedAt;
+  // De-arming does not invalidate the accounting screen's existing buttons.
+  await db.put(draft.token,draft.token,data);
+}
+
 export async function handleAccountingUpdate(update,{api,store,ownerId,render, drafts= () => accountingDrafts(store,ownerId)}) {
   const cb=update.callback_query, msg=update.message;
   const chat=cb?.message?.chat ?? msg?.chat, actor=cb?.from ?? msg?.from;
@@ -176,6 +190,8 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
   if(cb&&!isButton)return false;
   const typed=typeof msg?.text==='string'&&!msg.text.trimStart().startsWith('/');
   if(!isButton&&!typed)return false;
+  if(isButton)await api.answerCallback(cb.id).catch(()=>{});
+  try {
   const db=drafts();
   const draft=await db.read();
   const show=async d=>{const s=screen(d);await render(s.text,s.keyboard);};
@@ -187,17 +203,24 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
   if(typed){
     if(!draft||draft.data.processing||draft.data.dateMonth||forms[draft.data.kind].fields[draft.data.values.length]?.kind!=='text')return false;
     const dashboard=await store.ownerDashboard?.(ownerId);
-    if((dashboard?.messageId??null)!==Number(msg.reply_to_message?.message_id) ||
-       !msg.reply_to_message?.text?.startsWith(forms[draft.data.kind].label.toUpperCase()+'\n'))return false;
+    const directReply=dashboard?.messageId===Number(msg.reply_to_message?.message_id) &&
+      msg.reply_to_message?.text?.startsWith(forms[draft.data.kind].label.toUpperCase()+'\n');
+    const armed=!msg.reply_to_message&&draft.data.textUntil>Date.now()&&
+      Number.isSafeInteger(update.update_id)&&update.update_id>draft.data.textArmedAt;
+    if(!directReply&&!armed)return false;
     const value=msg.text.trim();
-    if(!freeText(value)){await show(draft);return true;}
+    if(!freeText(value)){
+      const next=screen(draft);
+      await render(next.text+'\n\nUse 1–100 characters without a pipe or line break.',next.keyboard);
+      return true;
+    }
     if(Number.isSafeInteger(update.update_id)&&update.update_id<=(draft.data.lastText??-1)){await show(draft);return true;}
     const data={...draft.data,values:[...draft.data.values,value],digits:'',page:0,lastText:update.update_id};
+    delete data.textUntil;delete data.textArmedAt;
     const token=crypto.randomUUID();
     if(await db.put(draft.token,token,data))await show({token,data});
     return true;
   }
-  await api.answerCallback(cb.id).catch(()=>{});
   if(input==='acct'){await home();return true;}
   if(input.startsWith('ac:')){
     const kind=input.slice(3);
@@ -209,7 +232,11 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
     return true;
   }
   const m=/^aw:([0-9a-f-]{36}):([a-z0-9]+)$/.exec(input);
-  if(!draft||m?.[1]!==draft.token){await home('That screen is no longer current.');return true;}
+  if(!draft||m?.[1]!==draft.token){
+    if(draft){const next=screen(draft);await render(next.text+'\n\nThat button was from an earlier step.',next.keyboard);}
+    else await home('That screen is no longer current.');
+    return true;
+  }
   const action=m[2], d=draft.data, f=forms[d.kind].fields[d.values.length];
   if(action==='resume'){await show(draft);return true;}
   if(action==='yes'&&!f){
@@ -252,7 +279,11 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
     return true;
   }
   let data={...d,values:[...d.values]};
-  if(action==='datepick'&&!data.values.length&&editableDate(d.kind))data.dateMonth=d.date.slice(0,7);
+  delete data.textUntil;delete data.textArmedAt;
+  if(action==='type'&&f?.kind==='text'&&!d.dateMonth&&Number.isSafeInteger(update.update_id)){
+    data.textUntil=Date.now()+120000;data.textArmedAt=update.update_id;
+  }
+  else if(action==='datepick'&&!data.values.length&&editableDate(d.kind))data.dateMonth=d.date.slice(0,7);
   else if(d.dateMonth) {
     const today=dayAt(Date.now());
     if(action==='datekeep')delete data.dateMonth;
@@ -286,4 +317,9 @@ export async function handleAccountingUpdate(update,{api,store,ownerId,render, d
   const token=crypto.randomUUID();
   if(await db.put(draft.token,token,data))await show({token,data});
   return true;
+  } catch {
+    if(!isButton)return false;
+    await render('Could not open this accounting step. Check the ledger for any confirmation already attempted, or open accounting to retry.',toKeyboard(nav));
+    return true;
+  }
 }

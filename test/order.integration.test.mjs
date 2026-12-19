@@ -89,6 +89,9 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const submitted=await orders.submit(owner,'customer-101','Customer One','submit-101');
     assert.equal(submitted.duplicate,false);
     assert.equal(submitted.totalCents,6000);
+    const receipt=await pool.query("SELECT recipient_role,status FROM builda_notification_outbox WHERE order_id=$1 AND kind='order_submitted'",[submitted.id]);
+    assert.deepEqual(receipt.rows,[{recipient_role:'owner',status:'pending'}]);
+
     // Old active orders remain visible even behind many more recent closed orders.
     await pool.query(`INSERT INTO builda_orders(id,owner_id,customer_id,customer_name,status,total_cents,expires_at,idempotency_key,created_at)
       SELECT gen_random_uuid(),$1,'closed-customer','Closed','cancelled',0,NOW()+INTERVAL '1 minute','closed-'||n,NOW()+INTERVAL '1 minute'

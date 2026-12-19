@@ -20,6 +20,8 @@ const REQUIRED_TABLES=[
   'builda_notification_outbox','builda_application_schema_migrations',
 ];
 
+const OPTIONAL_WORKFLOW_TABLES=['builda_owner_dashboard','builda_restore_previews','builda_accounting_drafts','builda_owner_forms','builda_settlement_drafts'];
+
 function required(name) {
   const value=process.env[name]?.trim();
   if(!value) throw new Error('Missing required environment variable: '+name);
@@ -166,10 +168,13 @@ async function databaseSchema(client) {
     throw new Error('Database schema migration versions are incomplete or unsupported by this application revision.');
   return {names,schemaVersions};
 }
-async function captureSnapshot(client,store,asOfDate) {
+async function captureSnapshot(client,store,asOfDate,{manifestTables=null}={}) {
   const {names,schemaVersions}=await databaseSchema(client);
   const tableCounts={};
-  for(const name of REQUIRED_TABLES) {
+  // Older authenticated manifests did not list workflow tables. Preserve compatibility.
+  const workflowTables=OPTIONAL_WORKFLOW_TABLES.filter(name=>manifestTables?manifestTables.includes(name):names.includes(name));
+  if(workflowTables.some(name=>!names.includes(name)))throw new Error('An expected workflow table is missing from the archive.');
+  for(const name of [...REQUIRED_TABLES,...workflowTables]) {
     const count=await client.query('SELECT COUNT(*)::text AS count FROM '+name);
     tableCounts[name]=Number(count.rows[0].count);
   }
@@ -359,7 +364,7 @@ async function restoreDatabaseBackup({databaseUrl=required('RESTORE_DATABASE_URL
     const client=await pool.connect();
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const restored=await captureSnapshot(client,store,manifest.asOfDate);
+      const restored=await captureSnapshot(client,store,manifest.asOfDate,{manifestTables:Object.keys(manifest.tableCounts)});
       await client.query('COMMIT');
       if(JSON.stringify(restored.schemaVersions)!==JSON.stringify(manifest.schemaVersions))
         throw new Error('Restored database schema versions do not match the backup manifest.');

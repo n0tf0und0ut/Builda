@@ -53,16 +53,11 @@ const inventoryQuantityLabel = (p) => (p.inventoryUnit??'g')==='unit' ? gramsStr
 
 
 const menu = [
-  [{ text: 'Record activity', callback_data: 'acct' }, { text: 'Monthly close', callback_data: 'monthly' }],
-  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Cash scenarios', callback_data: 'simulate' }],
-  [{ text: 'Products & categories', callback_data: 'catalog' }],
-  [{ text: 'Inventory', callback_data: 'stock' }],
-  [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Decisions', callback_data: 'decisions' }],
-  [{ text: 'Customers', callback_data: 'customers' }],
-  [{ text: 'Replenishment', callback_data: 'replenish' }, { text: 'Credits', callback_data: 'creditbalance' }],
-  [{ text: 'Orders', callback_data: 'orders' }, { text: 'Loyalty', callback_data: 'loyalty' }],
-  [{ text: 'Notifications', callback_data: 'notifications' }],
-  [{ text: 'Help', callback_data: 'help' }],
+  [{ text:'Record activity', callback_data:'gw:s:record' }, { text:'Orders', callback_data:'orders' }],
+  [{ text:'Products', callback_data:'gw:s:products' }, { text:'Inventory', callback_data:'gw:s:inventory' }],
+  [{ text:'Customers', callback_data:'gw:s:customers' }, { text:'Finances', callback_data:'gw:s:finances' }],
+  [{ text:'Business insights', callback_data:'gw:s:insights' }, { text:'Settings', callback_data:'gw:s:settings' }],
+  [{ text:'Help', callback_data:'help' }],
 ];
 
 export const mainMenu = { inline_keyboard: menu };

@@ -1,3 +1,4 @@
+import { ownerNotificationKeyboard } from './owner-support.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { readSettlement, sealSettlement } from './settlement-draft.mjs';
@@ -177,14 +178,14 @@ export class OrderService {
     const reserved=await this.pool.query("SELECT product_id,COALESCE(SUM(quantity_nanograms),0)::text AS quantity FROM builda_inventory_reservations WHERE owner_id=$1 AND status='active' GROUP BY product_id",[String(ownerId)]);
     const held=new Map(reserved.rows.map(x=>[x.product_id,BigInt(x.quantity)]));
     const factors=RETAIL_UNITS;
-    return state.products.filter(p=>p.active!==false).flatMap(p=>{
+    return state.products.filter(p=>p.active!==false&&p.published!==false).flatMap(p=>{
       const category=state.categories.find(x=>x.id===p.categoryId);
       if(!category||category.archived) return [];
       const available=BigInt(p.weight??0)-(held.get(p.id)??0n);
       if(available<=0n) return [];
       const pricing=p.pricing??{unitPrices:{}};
       return Object.entries(pricing.unitPrices??{}).filter(([unit,price])=>factors[unit]&&((p.inventoryUnit??'g')==='unit'?unit==='unit':unit!=='unit')&&available>=BigInt(factors[unit])&&Number(price)>0).map(([unit,price])=>({
-        id:p.id,name:p.name,categoryId:category.id,category:category.name,attributes:p.attributes??{},pricing,unit,price,
+        id:p.id,name:p.name,description:p.description??'',categoryId:category.id,category:category.name,attributes:p.attributes??{},pricing,unit,price,
       }));
     });
   }
@@ -205,7 +206,7 @@ export class OrderService {
       const state=await this.#lockedState(ownerId,client);
       const prior=await client.query('SELECT 1 FROM builda_cart_actions WHERE owner_id=$1 AND update_key=$2',[String(ownerId),String(updateKey)]);
       if(prior.rowCount){await client.query('COMMIT');return this.cart(ownerId,customerId);}
-      const p=state.products.find(x=>x.id===productId&&x.active!==false);
+      const p=state.products.find(x=>x.id===productId&&x.active!==false&&x.published!==false);
       const category=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
       if(!p||!category) throw new BuildaError('That product is no longer available.');
       if((p.inventoryUnit??'g')!==(unit==='unit'?'unit':'g'))throw new BuildaError((p.inventoryUnit??'g')==='unit'?'This product is sold by count. Choose unit.':'This product is sold by weight. Choose a weight unit.');
@@ -277,7 +278,7 @@ export class OrderService {
       if(!cart.rowCount) throw new BuildaError('Your cart is empty.');
       const lines=[];let total=0;
       for(const line of cart.rows){
-        const p=state.products.find(x=>x.id===line.product_id&&x.active!==false);
+        const p=state.products.find(x=>x.id===line.product_id&&x.active!==false&&x.published!==false);
         const c=p&&state.categories.find(x=>x.id===p.categoryId&&!x.archived);
         if(!p||!c) throw new BuildaError('A product in your cart is no longer published.');
         if((p.inventoryUnit??'g')!==(line.unit==='unit'?'unit':'g'))throw new BuildaError('Product inventory measure mismatch. Remove it and add it again.');
@@ -308,6 +309,11 @@ export class OrderService {
         await client.query(`INSERT INTO builda_inventory_reservations(owner_id,order_id,product_id,quantity_nanograms,status) VALUES($1,$2,$3,$4,'active')`,
           [owner,id,x.productId,x.nanograms]);
       }
+      await client.query(`INSERT INTO builda_notification_outbox
+        (id,owner_id,notification_key,order_id,recipient_id,recipient_role,kind,payload,status)
+        VALUES($1,$2,$3,$4,$2,'owner','order_submitted',$5::jsonb,'pending')
+        ON CONFLICT(owner_id,notification_key) DO NOTHING`,
+        [randomUUID(),owner,'order-submitted:'+id,id,JSON.stringify({text:'NEW ORDER\nCustomer: '+(safe(customerName)||'Telegram customer')+'\nOpen Orders to review.'})]);
       await client.query('DELETE FROM builda_cart_lines WHERE owner_id=$1 AND customer_id=$2',[owner,customer]);
       await this.#bumpCart(client,owner,customer);
       await client.query('COMMIT');
@@ -515,7 +521,12 @@ export class OrderService {
       if(!item) break;
       result.claimed++;
       try {
-        await api.sendMessage(item.recipient_id,String(item.payload?.text ?? 'Builda notification'));
+        const body=String(item.payload?.text ?? 'Builda notification');
+        if(item.recipient_role==='owner'&&String(item.recipient_id)===String(ownerId)) {
+          await api.sendMessage(item.recipient_id,body,ownerNotificationKeyboard);
+        } else {
+          await api.sendMessage(item.recipient_id,body);
+        }
         if(await this.markNotificationDelivered(item.id)) result.delivered++;
       } catch(error) {
         const state=await this.markNotificationFailed(item.id,error);

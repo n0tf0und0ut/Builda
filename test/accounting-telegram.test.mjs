@@ -53,8 +53,8 @@ test('cancel and stale buttons are nonmutating and private owner access is enfor
   await f.callback('acct');await f.tap('Open account');
   const old=f.screen().keyboard.inline_keyboard.flat().find(x=>x.text==='Cancel draft').callback_data;
   await f.reply('Operating');
-  await f.callback(old);assert.match(f.screen().text,/no longer current/);
-  await f.tap('Resume saved draft');await f.tap('Cancel draft');assert.equal(f.events.size,0);
+  await f.callback(old);assert.match(f.screen().text,/earlier step/);
+  await f.tap('Cancel draft');assert.equal(f.events.size,0);
 });
 
 test('guided amount correction preserves original date and fields and verifies revision',async()=>{
@@ -125,4 +125,34 @@ test('legacy sale receivables can be collected only into business accounts',asyn
   assert.ok(!f.screen().keyboard.inline_keyboard.flat().some(x=>x.text==='Personal cash'));
   await f.tap('Business cash');await f.tap('5');await f.tap('Use this value');await f.tap('Confirm and record');
   assert.deepEqual([...f.events.values()].map(x=>[x.kind,x.sale,x.account,x.amount]),[['collect',sale,'Business cash','5']]);
+});
+
+test('one tap enables plain text for the active field only and still requires confirmation',async()=>{
+  const f=fixture();
+  await f.callback('acct');await f.tap('Open account');
+  const send=text=>f.dispatch({message:{chat:privateChat,from,text}});
+  assert.equal(await send('Do not use this'),false);
+  await f.tap('Type account name');
+  await send('Operating');
+  assert.match(f.screen().text,/Type/);
+  assert.equal(await send('Do not use this either'),false);
+  await f.tap('business');await f.tap('0');await f.tap('Use this value');
+  assert.match(f.screen().text,/Operating/);
+  assert.equal(f.events.size,0);
+  await f.tap('Confirm and record');
+  assert.equal(f.events.size,1);
+});
+
+test('accounting callback acknowledges before a storage error and offers retry',async()=>{
+  const calls=[];
+  const result=await handleAccountingUpdate({
+    callback_query:{id:'cb',from,message:{chat:privateChat},data:'acct'}
+  },{
+    ownerId,store:{},api:{async answerCallback(){calls.push('ack');}},
+    drafts:()=>({async read(){calls.push('read');throw Error('offline');}}),
+    render:(text,markup)=>{calls.push(text);assert.ok(markup.inline_keyboard.flat().some(b=>b.callback_data==='acct'));},
+  });
+  assert.equal(result,true);
+  assert.deepEqual(calls.slice(0,2),['ack','read']);
+  assert.match(calls[2],/retry/);
 });
