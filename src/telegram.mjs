@@ -8,9 +8,20 @@ export class TelegramApi {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(25_000),
     });
     const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(`Telegram API error: ${method}`);
+    if (!response.ok || !data.ok) {
+      const error = new Error(`Telegram API error: ${method}`);
+      error.status = Number(data.error_code ?? response.status);
+      error.code = 'TELEGRAM_API_ERROR';
+      if (method === 'editMessageText' && error.status === 400) {
+        const description = String(data.description ?? '');
+        if (description.startsWith('Bad Request: message is not modified')) error.editOutcome = 'unchanged';
+        if (description === 'Bad Request: message to edit not found') error.editOutcome = 'missing-target';
+      }
+      throw error;
+    }
     return data.result;
   }
   getUpdates(offset, timeout = 25) {
@@ -50,11 +61,34 @@ export class TelegramApi {
     if (!response.ok) throw new Error('Unable to download backup file.');
     return response.text();
   }
-  setCommands() {
-    return this.call('setMyCommands', { commands: [
-      { command: 'menu', description: 'Open Builda menu' },
+  async setCommands(ownerId) {
+    const customerCommands = [
+      { command: 'start', description: 'Open the customer menu' },
+      { command: 'shop', description: 'Browse product categories' },
+      { command: 'cart', description: 'Review your cart' },
+      { command: 'myorders', description: 'Check your orders' },
+      { command: 'cancelorder', description: 'Cancel an active order' },
+      { command: 'help', description: 'Ordering help' },
+    ];
+    const ownerCommands = [
+      ...customerCommands,
+      { command: 'menu', description: 'Open Builda owner menu' },
+      { command: 'orders', description: 'Customer order inbox' },
+      { command: 'orderhistory', description: 'Prior customer orders' },
+      { command: 'orderfulfill', description: 'Record settled order fulfillment' },
       { command: 'report', description: 'Financial summary' },
       { command: 'stock', description: 'Inventory on hand' },
+      { command: 'catalog', description: 'Products and categories' },
+      { command: 'categories', description: 'Browse product categories' },
+      { command: 'products', description: 'Browse products' },
+      { command: 'pricing', description: 'Product prices and revenue options' },
+      { command: 'quote', description: 'Calculate a product price' },
+      { command: 'categoryadd', description: 'Create a product category' },
+      { command: 'categoryfields', description: 'Customize category fields' },
+      { command: 'product', description: 'Create a categorized product' },
+      { command: 'productedit', description: 'Edit product classification' },
+      { command: 'price', description: 'Set a product unit price' },
+      { command: 'discount', description: 'Set a quantity discount' },
       { command: 'recommend', description: 'Business recommendations' },
       { command: 'customers', description: 'Customer records' },
       { command: 'creditbalance', description: 'Customer credit balances' },
@@ -68,7 +102,9 @@ export class TelegramApi {
       { command: 'orderclose', description: 'Close a multi-line order' },
       { command: 'history', description: 'Recent ledger entries' },
       { command: 'backup', description: 'Encrypted ledger backup' },
-      { command: 'help', description: 'Command reference' },
-    ] });
+      { command: 'restore', description: 'Restore encrypted ledger backup' },
+    ];
+    await this.call('setMyCommands', { commands: customerCommands, scope: { type: 'default' } });
+    await this.call('setMyCommands', { commands: ownerCommands, scope: { type: 'chat', chat_id: ownerId } });
   }
 }
