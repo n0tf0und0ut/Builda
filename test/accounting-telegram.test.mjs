@@ -36,7 +36,7 @@ function fixture() {
 
 test('account setup does not write before explicit confirmation; retry is idempotent across requests',async()=>{
   const f=fixture();
-  await f.callback('acct');await f.tap('Open account');
+  await f.callback('acct');await f.tap('Cash and accounts');await f.tap('Open account');
   await f.reply('Operating');
   await f.tap('business');await f.tap('1');await f.tap('.');await f.tap('2');await f.tap('5');await f.tap('Use this value');
   assert.equal(f.events.size,0);
@@ -50,7 +50,7 @@ test('account setup does not write before explicit confirmation; retry is idempo
 test('cancel and stale buttons are nonmutating and private owner access is enforced',async()=>{
   const f=fixture();
   assert.equal(await f.dispatch({callback_query:{from:{id:5},message:{chat:{type:'private',id:5}},data:'acct'}}),false);
-  await f.callback('acct');await f.tap('Open account');
+  await f.callback('acct');await f.tap('Cash and accounts');await f.tap('Open account');
   const old=f.screen().keyboard.inline_keyboard.flat().find(x=>x.text==='Cancel draft').callback_data;
   await f.reply('Operating');
   await f.callback(old);assert.match(f.screen().text,/earlier step/);
@@ -64,7 +64,7 @@ test('guided amount correction preserves original date and fields and verifies r
   f.store.state=async()=>({version:7,state:{},rows:[{id:target,seq:1,event:original}]});
   const append=f.store.append.bind(f.store);
   f.store.append=(owner,event,options)=>{ assert.equal(options.expectedRevision,7); return append(owner,event,options); };
-  await f.callback('acct');await f.tap('Correct a recorded amount');
+  await f.callback('acct');await f.tap('Fix ledger entries');await f.tap('Correct a recorded amount');
   await f.tap('#1 2026-12-01 · expense · $25.00');
   await f.tap('2');await f.tap('4');await f.tap('Use this value');
   await f.reply('Statement total'); await f.tap('Confirm and record');
@@ -81,7 +81,7 @@ test('guided void offers ordinary ledger sales but not completed order settlemen
   f.store.protectedOrderSaleIds=async (owner,ids)=>{
     assert.equal(owner,ownerId);assert.deepEqual(ids,[sale2,sale1]);return new Set([sale2]);
   };
-  await f.callback('acct');await f.tap('Void a ledger entry');
+  await f.callback('acct');await f.tap('Fix ledger entries');await f.tap('Void a ledger entry');
   const labels=f.screen().keyboard.inline_keyboard.flat().map(b=>b.text);
   assert.ok(labels.some(b=>b.startsWith('#1 ')));
   assert.ok(!labels.some(b=>b.startsWith('#2 ')));
@@ -103,7 +103,7 @@ test('stale correction goes directly to a fresh ledger review without posting',a
     await f.tap('#1 2026-12-01 · expense · $25.00');
     await f.tap('2');await f.tap('4');await f.tap('Use this value');await f.reply('Corrected receipt');await f.tap('Confirm and record');
   };
-  await f.callback('acct');await f.tap('Correct a recorded amount');
+  await f.callback('acct');await f.tap('Fix ledger entries');await f.tap('Correct a recorded amount');
   version=8;
   await finish();
   assert.equal(f.events.size,0);
@@ -120,7 +120,7 @@ test('legacy sale receivables can be collected only into business accounts',asyn
     accounts:[{name:'Business cash',domain:'business'},{name:'Personal cash',domain:'personal'}],
     receivables:[{id:sale,customer:'Synthetic customer',balance:1000}],
   }});
-  await f.callback('acct');await f.tap('Collect receivable');
+  await f.callback('acct');await f.tap('Bills and receivables');await f.tap('Collect receivable');
   await f.tap('Synthetic customer · business · $10.00');
   assert.ok(!f.screen().keyboard.inline_keyboard.flat().some(x=>x.text==='Personal cash'));
   await f.tap('Business cash');await f.tap('5');await f.tap('Use this value');await f.tap('Confirm and record');
@@ -129,7 +129,7 @@ test('legacy sale receivables can be collected only into business accounts',asyn
 
 test('one tap enables plain text for the active field only and still requires confirmation',async()=>{
   const f=fixture();
-  await f.callback('acct');await f.tap('Open account');
+  await f.callback('acct');await f.tap('Cash and accounts');await f.tap('Open account');
   const send=text=>f.dispatch({message:{chat:privateChat,from,text}});
   assert.equal(await send('Do not use this'),false);
   await f.tap('Type account name');

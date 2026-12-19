@@ -9,14 +9,29 @@ import { dayAt } from '../builda-engine.mjs';
 
 const enabled=Boolean(process.env.TEST_DATABASE_URL);
 
-test('customer orders reserve stock atomically and fulfill through the existing sale ledger', {skip:!enabled}, async()=>{
-  const pool=await createPool(process.env.TEST_DATABASE_URL);
+test('customer orders reserve stock atomically and fulfill through the existing sale ledger', {skip:!enabled}, async t=>{
+  // Migrations take exclusive table locks. Don't run this fixture's migrations
+  // against tables another parallel integration suite is actively writing.
+  const admin=await createPool(process.env.TEST_DATABASE_URL);
+  const database='builda_orders_'+randomUUID().replaceAll('-','');
+  let createdDatabase=false, pool;
+  t.after(async()=>{
+    try{
+      if(pool)await pool.end();
+      if(createdDatabase)await admin.query('DROP DATABASE '+database);
+    }finally{await admin.end();}
+  });
+  await admin.query('CREATE DATABASE '+database);
+  createdDatabase=true;
+  const url=new URL(process.env.TEST_DATABASE_URL);
+  url.pathname='/'+database;
+  pool=await createPool(url.toString());
   const store=new PostgresStore(pool,'c'.repeat(64));
   const orders=new OrderService(store);
   const owner='order-test-'+randomUUID();
   const date=dayAt(Date.now());
   const categoryId=randomUUID(),productId=randomUUID(),product2Id=randomUUID(),product3Id=randomUUID();
-  try {
+  {
     await store.migrate();
     await orders.migrate();
     await store.append(owner,{kind:'account',date,name:'Business Cash',domain:'business',amount:'1000.00'},{requestKey:'account'});
@@ -136,6 +151,10 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     let reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
     assert.equal(reservationState.rows[0].status,'active');
     await orders.transition(owner,submitted.id,'processing','processing-101');
+    await assert.rejects(orders.transition(owner,submitted.id,'cancelled','cancel-stale',
+      {expectedStatus:'accepted'}),/changed after your review/);
+    assert.equal((await orders.detail(owner,submitted.id)).order.status,'processing');
+
     reservationState=await pool.query("SELECT status FROM builda_inventory_reservations WHERE order_id=$1",[submitted.id]);
     assert.equal(reservationState.rows[0].status,'active');
     const restartedOrders=new OrderService(store);
@@ -303,7 +322,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     await dispatch({message:{chat,from,text:'/menu'}});
     await callback('orders');
     await tap(/Jar Customer/);
-    await tap('Settle or resume fulfillment');
+    await tap('Settle or resume');
     const encrypted=await pool.query('SELECT selection FROM builda_settlement_drafts WHERE order_id=$1',[mixed.id]);
     assert.match(encrypted.rows[0].selection,/^v1\./);
     assert.doesNotMatch(encrypted.rows[0].selection,/Business Cash/);
@@ -318,7 +337,7 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     assert.equal((await store.events(owner)).length,before);
     runtime=new OrderService(new PostgresStore(pool,'c'.repeat(64)));
     await tap(/Jar Customer/);
-    await tap('Settle or resume fulfillment');
+    await tap('Settle or resume');
     const confirm=screens.at(-1).keyboard.inline_keyboard.flat().find(x=>x.text==='Confirm full settlement');
     assert.ok(confirm);
     await Promise.all([callback(confirm.callback_data),callback(confirm.callback_data)]);
@@ -347,13 +366,5 @@ test('customer orders reserve stock atomically and fulfill through the existing 
     const delivery=await pool.query("SELECT recipient_id,status FROM builda_notification_outbox WHERE order_id=$1 AND kind='order_fulfilled'",[mixed.id]);
     assert.deepEqual(delivery.rows,[{recipient_id:'jar-customer',status:'pending'}]);
     assert.equal(created,1);
-  } finally {
-    await pool.query('DELETE FROM builda_owner_dashboard WHERE owner_id=$1',[owner]).catch(()=>{});
-    await pool.query('DELETE FROM builda_ledger_heads WHERE owner_id=$1',[owner]).catch(()=>{});
-    await pool.query('DELETE FROM builda_orders WHERE owner_id=$1',[owner]).catch(()=>{});
-    await pool.query('DELETE FROM builda_carts WHERE owner_id=$1',[owner]).catch(()=>{});
-    await pool.query('DELETE FROM builda_cart_actions WHERE owner_id=$1',[owner]).catch(()=>{});
-    await pool.query('DELETE FROM builda_order_actions WHERE owner_id=$1',[owner]).catch(()=>{});
-    await pool.end();
   }
 });

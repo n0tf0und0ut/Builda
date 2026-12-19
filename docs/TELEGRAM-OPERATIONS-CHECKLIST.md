@@ -6,30 +6,39 @@ ledger is needed.
 
 ## Everyday navigation
 
-- **Settings → Set up Builda:** open business or personal cash accounts, record
-  existing debts/receivables/payables and assets, configure reserve assumptions,
-  and add categories, products, or opening stock. Unknown values are not
-  calculated or inferred. Consenting to a draft does not post it.
-- **Record activity:** guided opening entries, purchases, cash sales with up to eight product lines,
-  and transfers. Select a historical date using the calendar. For customer-order
-  settlement including credit, use **Orders**.
-- **Products:** categories, custom fields, classification, descriptions, selling
-  units, prices, discounts, and publication. New guided products are unpublished
-  until explicitly published; pre-existing product availability is preserved.
-  Archive and publication are independent. Existing event snapshots are immutable.
-- **Inventory / Customers:** quantity and carrying-cost views distinguish
-  reserved and available stock. Physical counts cannot consume reservations.
-  Increased counts require a documented valuation. Contacts and notes can be edited
-  without changing the customer identity or prior purchases. Use **Customer links**
-  for verified Telegram account binding or group duplicate profiles for private review.
-- **Finances / Business insights:** financial reports, reserves, debt, credits,
-  loyalty, decisions and reconciliation reuse the ledger. Check a statement before
-  confirming the month; only the latest managed close can be reopened.
-- **Settings → Saved drafts / System status:** use **Type** to arm the next
-  ordinary message for the named draft field. Search is also explicitly armed.
-  Navigating away disarms text. **Save draft** leaves the ledger unchanged.
-  Duplicate confirmations use the same request key. Read-only owner status
-  shortcuts do not authorize financial mutations.
+| Start here | What it does |
+|---|---|
+| **Record activity** | Record a settled sale, purchase, expense or transfer. Other entries holds multi-line sales, cash inflows and specialist accounting. |
+| **Orders** | Work the active queue or open history. Ready orders still require full settlement; decline or cancellation has a separate review. Customers have a separate Shop, Cart and My orders. |
+| **Check business** | Open a short financial summary, stock filters, monthly close or Path to $2,400. Profit, balances and cash protections have separate detail views. |
+| **Manage** | Manage Products (including pricing and categories), Inventory (stock, history and suppliers), Customers (profiles, links, credit and loyalty), Finances and Settings. |
+| **Saved drafts** | Resume work without posting it. Creating a missing prerequisite does not alter a separate draft of that task. |
+
+- **Manage → Settings → Set up Builda** separates opening finances from
+  catalog and opening stock. Add only records you can verify.
+- Everyday forms show the primary controls first; **More options** reveals
+  search, sorting and other secondary actions. Use **Choose date** for the
+  calendar. Selecting a payment amount fills a draft; only confirmation posts.
+- Ordinary chat text edits only a field you explicitly armed with **Type**
+  or **Search**. Navigating away disarms input.
+- In the private owner chat, Builda processes each new message before asking
+  Telegram to remove that message. This does not erase stored drafts, ledger
+  history, or bot receipts. Recovery files stay in the chat even if their
+  temporary restore previews expire.
+  Deletion of older or protected messages is subject to the
+  [Telegram Bot API limit](https://core.telegram.org/bots/api#deletemessage).
+- Dashboard navigation and **Refresh** update the existing message from the
+  current data. Refresh is manual; the bot does not replace an active form
+  when another order or background event arrives. The customer shop, cart and
+  order history update their own message. Customer texts, receipts and status
+  notifications are not removed.
+- Confirm a month only after checking its statements. Builda shows the first
+  unverified account and distinguishes a missing balance from a mismatch.
+- **Manage → Settings → Backups & status** keeps recovery instructions, worker
+  status and failed deliveries separate from daily work.
+
+The owner and customer interfaces use the existing accounting engine, order
+service, schema and data. No deployment is part of the GitHub review.
 
 ## Repository acceptance
 

@@ -56,6 +56,10 @@ const creditAmount=money('creditAmount','Credit applied',{when:v=>!!v.credit&&v.
 const creditTotal=v=>v.credit?.type==='reward'?BigInt(v.credit.original):v.credit&&v.creditAmount?cents(v.creditAmount):0n;
 const settlementError='Cash received plus customer credit must equal the sale total.';
 const cashReceived=money('received','Cash already received',{min:'0',
+  preset(v){
+    const expected=cents(v.amount)-creditTotal(v);
+    if(expected>=0n)return {label:'Received '+currency(expected),value:currency(expected).slice(1)};
+  },
   validate:(value,_c,v)=>cents(value)+creditTotal(v)===cents(v.amount)||settlementError});
 async function sale(c,v){
   const s=await state(c), customer=v.customer?s.customers.find(x=>x.id===v.customer):null;
@@ -83,7 +87,7 @@ const saleComposition=v=>({...v,amount:currency(lineTotal(v)).slice(1)});
 const multiCredit={...creditField,options:async(c,v)=>(await creditField.options(c,saleComposition(v))).filter(o=>o.value.type!=='reward'),
   label:'Customer credit (loyalty rewards require a single-line sale)'};
 const multiAmount={...creditAmount,validate:(value,c,v)=>creditAmount.validate(value,c,saleComposition(v))};
-const multiCash={...cashReceived,validate:(value,c,v)=>cashReceived.validate(value,c,saleComposition(v))};
+const multiCash={...cashReceived,preset:v=>cashReceived.preset(saleComposition(v)),validate:(value,c,v)=>cashReceived.validate(value,c,saleComposition(v))};
 function multiFields(v){
   if(!v.lines)return [lineCount];
   const lines=Array.from({length:Number(v.lines)},(_,i)=>[
@@ -141,7 +145,7 @@ const manualOrder={
 export const routineWorkflows=[
  manualOrder,
  routine('opening-stock','Record opening stock','inventory',[product,unit,qty,money('cost','Total acquisition cost'),day],async(c,v)=>({kind:'openingStock',...await stock(c,v),amount:v.cost})),
- routine('new-purchase','Record purchase','record',[product,unit,qty,money('cost','Total acquisition cost'),money('paid','Amount paid',{validate:(p,_c,v)=>cents(p)<=cents(v.cost)||'Paid amount cannot exceed total cost.'}),ac('account','Business account','business'),
+ routine('new-purchase','Record purchase','record',[product,unit,qty,money('cost','Total acquisition cost'),money('paid','Amount paid',{preset:v=>({label:'Paid in full',value:v.cost}),validate:(p,_c,v)=>cents(p)<=cents(v.cost)||'Paid amount cannot exceed total cost.'}),ac('account','Business account','business'),
    choose('supplier','Supplier',async c=>(await state(c)).suppliers.map(x=>({label:x.name,value:x.name})),{optional:true,create:'supplier-terms'}),day],
    async(c,v)=>({kind:'purchase',...await stock(c,v),amount:v.cost,paid:v.paid,account:v.account,supplier:v.supplier??''})),
  routine('new-cash-sale','Record settled sale','record',[product,unit,qty,money('amount','Full sale total',{min:'0.01'}),member,creditField,creditAmount,cashReceived,method,ac('account','Receiving account','business'),day],sale,reviewSale),

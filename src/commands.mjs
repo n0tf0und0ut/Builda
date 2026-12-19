@@ -1,3 +1,5 @@
+import { mainMenu, ownerHomeText } from './owner-navigation.mjs';
+export { mainMenu } from './owner-navigation.mjs';
 import { TAKE_HOME_ACTION_METRIC } from './take-home-tracking.mjs';
 import { quantityInNanograms, inventoryUnitsAvailable, gramsStringFromNanograms, RETAIL_UNITS, RETAIL_UNIT_LABELS, parseCategoryFields, validateProductAttributes, validatePricing, quotePrice, projectedRevenueByUnit } from '../builda-catalog.mjs';
 import { randomUUID } from 'node:crypto';
@@ -53,15 +55,6 @@ const ledgerUnit = (unit) => unit === 'unit' ? 'unit' : 'g';
 const inventoryQuantityLabel = (p) => (p.inventoryUnit??'g')==='unit' ? gramsStringFromNanograms(p.weight)+' unit(s)' : gramsStringFromNanograms(p.weight)+' g';
 
 
-const menu = [
-  [{ text:'Record activity', callback_data:'gw:s:record' }, { text:'Orders', callback_data:'orders' }],
-  [{ text:'Products', callback_data:'gw:s:products' }, { text:'Inventory', callback_data:'gw:s:inventory' }],
-  [{ text:'Customers', callback_data:'gw:s:customers' }, { text:'Finances', callback_data:'gw:s:finances' }],
-  [{ text:'Business insights', callback_data:'gw:s:insights' }, { text:'Settings', callback_data:'gw:s:settings' }],
-  [{ text:'Help', callback_data:'help' }],
-];
-
-export const mainMenu = { inline_keyboard: menu };
 export const commandHelp = `BUILDA
 
 Choose a section below. Use the buttons to open each part of Builda.`;
@@ -81,7 +74,7 @@ Manage product categories, products, and their configured prices. Choose an acti
 
 Review stock, carrying cost, replenishment needs, and supplier planning. Choose an action below.`,
     buttons: [
-      [{ text: 'Current inventory', callback_data: 'stock' }],
+      [{ text: 'Current inventory', callback_data: 'gw:o:inventory-filter' }],
       [{ text: 'Replenishment', callback_data: 'replenish' }],
     ],
   },
@@ -90,7 +83,7 @@ Review stock, carrying cost, replenishment needs, and supplier planning. Choose 
 
 Review customer activity and manage incoming customer orders. Choose an action below.`,
     buttons: [
-      [{ text: 'Customers', callback_data: 'customers' }, { text: 'Orders', callback_data: 'orders' }],
+      [{ text: 'Customers', callback_data: 'gw:s:customers' }, { text: 'Orders', callback_data: 'orders' }],
     ],
   },
   helpfinance: {
@@ -98,7 +91,7 @@ Review customer activity and manage incoming customer orders. Choose an action b
 
 Review business performance, customer credit, loyalty activity, and owner-defined cash stress scenarios. Choose an action below.`,
     buttons: [
-      [{ text: 'Financial summary', callback_data: 'report' }],
+      [{ text: 'Financial summary', callback_data: 'owner:money:overview' }],
       [{ text: 'Customer credits', callback_data: 'creditbalance' }, { text: 'Loyalty', callback_data: 'loyalty' }],
       [{ text: 'Reward review', callback_data: 'rewardreview' }],
       [{ text: 'Decision history', callback_data: 'decisions' }],
@@ -110,34 +103,21 @@ Review business performance, customer credit, loyalty activity, and owner-define
 
 Review the ledger or access backup and recovery actions. The encrypted ledger backup does not include operational order and reservation tables; complete recovery requires a full PostgreSQL backup.`,
     buttons: [
-      [{ text: 'Ledger history', callback_data: 'history' }, { text: 'Notifications', callback_data: 'notifications' }],
+      [{ text: 'Ledger history', callback_data: 'gw:o:finance-ledger-history' }, { text: 'Notifications', callback_data: 'owner:notifications' }],
       [{ text: 'Create ledger backup', callback_data: 'backup' }, { text: 'Restore ledger', callback_data: 'restore' }],
     ],
   },
 };
 
 const helpHomeKeyboard = { inline_keyboard: [
-  [{ text: 'Financial summary', callback_data: 'report' }, { text: 'Inventory', callback_data: 'stock' }],
-  [{ text: 'Recommendations', callback_data: 'recommend' }, { text: 'Replenishment', callback_data: 'replenish' }],
-  [{ text: 'Decision history', callback_data: 'decisions' }],
-  [{ text: 'Customers', callback_data: 'customers' }, { text: 'Order inbox', callback_data: 'orders' }],
-  [{ text: 'Ledger history', callback_data: 'history' }],
-  [{ text: 'Cash scenarios', callback_data: 'simulate' }],
-  [{ text: 'Catalog & pricing', callback_data: 'helpcatalog' }, { text: 'Inventory help', callback_data: 'helpinventory' }],
-  [{ text: 'Customers & orders help', callback_data: 'helporders' }, { text: 'Finance & loyalty help', callback_data: 'helpfinance' }],
-  [{ text: 'System & records help', callback_data: 'helpsystem' }],
-  [{ text: 'Main menu', callback_data: 'menu' }],
+  [{ text: 'Products & pricing', callback_data: 'helpcatalog' }, { text: 'Stock & purchasing', callback_data: 'helpinventory' }],
+  [{ text: 'Customers & orders', callback_data: 'helporders' }, { text: 'Finances & loyalty', callback_data: 'helpfinance' }],
+  [{ text: 'Backups & records', callback_data: 'helpsystem' }],
+  [{ text: 'Home', callback_data: 'menu' }],
 ] };
 const helpSectionKeyboard = (section) => ({ inline_keyboard: [
   ...helpSections[section].buttons,
-  [{ text: 'Help home', callback_data: 'help' }, { text: 'Main menu', callback_data: 'menu' }],
-  ...Object.keys(helpSections).filter((key) => key !== section).reduce((rows, key, index, keys) => {
-    if (index % 2 === 0) rows.push(keys.slice(index, index + 2).map((item) => ({
-      text: ({ helpcatalog: 'Catalog', helpinventory: 'Inventory', helporders: 'Orders', helpfinance: 'Finance', helpsystem: 'System' })[item],
-      callback_data: item,
-    })));
-    return rows;
-  }, []),
+  [{ text: 'Back to Help', callback_data: 'help' }, { text: 'Home', callback_data: 'menu' }],
 ] });
 
 function parseCommand(text) {
@@ -164,7 +144,7 @@ export async function executeText(text, { store, ownerId, updateId, orders, toda
   switch (command) {
     case 'start':
     case 'menu':
-      return { text: 'Builda is ready. Select an option below.', keyboard: mainMenu };
+      return { text: ownerHomeText, keyboard: mainMenu };
     case 'help':
       return { text: commandHelp, keyboard: helpHomeKeyboard };
     case 'helpcatalog':

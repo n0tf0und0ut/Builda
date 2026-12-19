@@ -32,7 +32,7 @@ test('Telegram consent and owner verification link only future orders, preservin
     await add({kind:'customer',customerId:other,name:'Other Client'},'other');
     const credit=await add({kind:'creditIssue',customerId:customer,customer:'Manual Client',creditType:'goodwill',amount:'30.00',reason:'Synthetic credit'},'credit');
     await msg(owner,'/start');
-    await click(owner,'Customers'); await click(owner,'Customer links');
+    await click(owner,'Manage'); await click(owner,'Customers'); await click(owner,'Customer links');
     await click(owner,'Create link invitation'); await click(owner,'Manual Client'); await click(owner,'Confirm');
     const token=/\?start=link_([-_\w]{32})/.exec(latest.text)?.[1];
     assert.ok(token,latest.text);

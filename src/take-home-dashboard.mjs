@@ -55,9 +55,10 @@ export function takeHomeLeads(state, latestMonth){
 
 export function takeHomeDashboard(state, rows, today){
   const m=takeHomeMetrics(state,{today,period:priorMonth(today.slice(0,7))});
-  const lines=['PATH TO $2,400 TAKE-HOME','Benchmark: $2,400.00/month in your pocket.',
+  const lines=['PATH TO $2,400 TAKE-HOME',
     'Ledger-estimated monthly owner cash: '+amount(m.sustainableCents),
     'Gap to $2,400: '+(m.gapCents===null?'Not established':amount(m.gapCents)+'/month on recorded assumptions'),
+    'Verified closes: '+m.verifiedCloseCount+'/6',
     'Uses recorded taxes and cash protections only. Any unrecorded owner taxes or costs can reduce take-home.',
     ...(whole(m.sustainableCents)&&m.sustainableCents>=240000?
       [m.nextTargetCents===null?'The current estimate is above all three goals. Keep checking actual take-home at every close.':
@@ -70,7 +71,6 @@ export function takeHomeDashboard(state, rows, today){
       ' · Net owner cash after those payments: '+amount(m.netOwnerCashAfterPersonalDebtCents)+
       ' (before other personal spending; benchmark unchanged).');
   if(!whole(m.sustainableCents)){
-    lines.push(`Verified closes in the last six months: ${m.verifiedCloseCount}/6. Review each missing month and the current cash protections.`);
     for(const blocker of (state.summary?.liquidity?.blockers??[]).slice(0,4))lines.push('Missing: '+clean(blocker));
   }
   const plans=takeHomePlans(state,rows,today);
@@ -80,24 +80,35 @@ export function takeHomeDashboard(state, rows, today){
     deployableCents:state.summary?.deployable,gapCents:comparisonGap,
   },{today});
   lines.push('', 'RECURRING CASH ACTIONS');
-  if(!ranked.length)lines.push('No documented recurring estimate with verified funding yet. Plan an action using records or a current quote.');
+  if(!ranked.length)lines.push('None with documented estimates and verified funding.');
   for(const [i,p] of ranked.entries())lines.push(
     (i+1)+'. '+clean(p.title,75)+' · est. '+usd(p.monthlyImpactCents)+'/month',
     'Cash up front: '+usd(p.upfrontCents)+(p.gapLeftCents===null?'':' · If realized, gap left: '+usd(p.gapLeftCents)+'/month toward '+usd(comparisonTarget)),
     'Basis: '+clean(p.basis,95)+' | Risk: '+clean(p.risk,95));
-  if(ranked.length)lines.push('Compare alternatives separately. Do not add the estimates together or treat them as earned cash.');
+  if(ranked.length)lines.push('Estimates are alternatives, not earned cash. Do not add them.');
   const reviewCount=plans.filter(p=>p.status==='overdue'||p.status==='needs-recheck').length;
   if(reviewCount)lines.push(reviewCount+' action(s) need review or renewed closing evidence.');
   if(fundingOrEvidenceBlocked)lines.push(fundingOrEvidenceBlocked+' candidate(s) withheld: cash up front is not covered by verified deployable cash.');
   const leads=takeHomeLeads(state,m.period);
   if(leads.length)lines.push('', 'VERIFY NEXT', ...leads);
   if((state.summary?.businessReceivables??0)>0)lines.push('Collecting old invoices can release cash once; it does not close a recurring gap.');
+  const plan=button('Plan action','gw:o:take-home-action');
+  const review=button('Review result','gw:o:take-home-review');
+  const close=button('Monthly close','monthly');
+  const needsCloses=!whole(m.sustainableCents)&&m.verifiedCloseCount<6;
+  const insights=button('Business insights','gw:s:insights');
+  const needsProtections=!whole(m.sustainableCents)&&!needsCloses;
+  const next=needsCloses?close:needsProtections?insights:reviewCount?review:plan;
+  const nextText=needsCloses?'Verify the missing monthly closes.':needsProtections?'Check current cash protections.':reviewCount?'Review overdue actions or ones needing new evidence.':'Plan an action using records or a current quote.';
+  lines.splice(4,0,'Next: '+nextText);
   return {
     text:lines.join('\n'),
     keyboard:{inline_keyboard:[
-      [button('Plan action','gw:o:take-home-action'),button('Review result','gw:o:take-home-review')],
-      [button('Action history','gw:o:take-home-action-log'),button('Business insights','gw:s:insights')],
-      [button('Debt balance and payment preview','gw:o:debt-balance-preview'),button('Home','menu')],
+      [next],
+      [plan,review,close].filter(b=>b!==next),
+      [button('Action history','gw:o:take-home-action-log'),insights].filter(b=>b!==next),
+      [button('Debt balance and payment preview','gw:o:debt-balance-preview')],
+      [button('Refresh','take-home:path'),button('Home','menu')],
     ]},
   };
 }

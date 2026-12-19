@@ -1,3 +1,4 @@
+import { ownerSectionScreen } from './owner-navigation.mjs';
 import { dayAt, BuildaError } from '../builda-engine.mjs';
 import { executeText } from './commands.mjs';
 import { beginOwnerForm, changeOwnerForm, readOwnerForm } from './owner-form-store.mjs';
@@ -16,16 +17,6 @@ const grouped=(rows,n)=>Array.from({length:Math.ceil(rows.length/n)},(_,i)=>rows
 const clean=x=>String(x??'').replace(/[\u0000-\u001F\u007F]/g,' ').trim();
 const chapters={setup:'Set up Builda',record:'Record activity',products:'Products',inventory:'Inventory',customers:'Customers',finances:'Finances',insights:'Business insights',settings:'Settings'};
 const readOnly=new Set(['finance-summary','finance-insights','finance-replenish','finance-reward-review','finance-loyalty','finance-credit-history','product-quote','inventory-summary','customer-summary']);
-const fixed={
-  setup:[['Opening inventory','gw:o:opening-stock'],['Create category','gw:o:category-create'],['Create product','gw:o:product-create'],['Reserve settings','gw:o:finance-assumptions'],['Monthly close','monthly']],
-  record:[['Quick accounting','acct'],['Transactions and corrections','gw:o:finance-ledger-history']],
-  products:[['Browse catalog','catalog'],['Price previews','pricing']],
-  inventory:[['Record opening stock','gw:o:opening-stock'],['Stock and carrying cost','stock'],['Replenishment','replenish']],
-  customers:[['Customer links','il:list:0'],['Customer history','customers'],['Credits','creditbalance'],['Loyalty','loyalty']],
-  finances:[['Financial summary','report'],['Monthly close','monthly'],['Quick accounting','acct']],
-  insights:[['Path to $2,400','take-home:path'],['Recommendations','recommend'],['Cash scenarios','simulate'],['Decision history','decisions']],
-  settings:[['Set up Builda','gw:s:setup'],['Saved drafts','gw:drafts'],['System status','owner:diagnostics'],['Backups','owner:backup-help']],
-};
 const ack=(api,id)=>{Promise.resolve().then(()=>api.answerCallback(id)).catch(()=>{});};
 function monthMove(month,delta){const d=new Date(month+'-01T12:00:00.000Z');d.setUTCMonth(d.getUTCMonth()+delta);return d.toISOString().slice(0,7);}
 const daysIn=month=>new Date(Date.parse(monthMove(month,1)+'-01T12:00:00.000Z')-86400000).getUTCDate();
@@ -111,19 +102,10 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       api,store,orders,ownerId,today,requestKey:'guided:'+data?.requestId,
       execute:command=>executeText(command,{store,orders,ownerId,today,updateId:'guided:'+data?.requestId}),
     });
-    const showSection=(id,n=0)=>{
-      if(!Object.hasOwn(chapters,id))return present('Choose a section.',grouped(Object.entries(chapters).map(([k,v])=>btn(v,'gw:s:'+k)),2));
-      const list=(fixed[id]??[]).map(([l,k])=>btn(l,k)).concat([...index.values()].filter(w=>w.section===id).map(w=>btn(w.title,'gw:o:'+w.id)));
-      const all=[...new Map(list.map(b=>[b.callback_data,b])).values()];
-      const pages=Math.max(1,Math.ceil(all.length/9));
-      n=Math.max(0,Math.min(n,pages-1));
-      const rows=all.slice(n*9,n*9+9).map(b=>[b]);
-      const nav=[];
-      if(n>0)nav.push(btn('Back','gw:s:'+id+':'+(n-1)));
-      if(n+1<pages)nav.push(btn('Next','gw:s:'+id+':'+(n+1)));
-      if(nav.length)rows.push(nav);
-      if(id!=='settings')rows.push([btn('Saved drafts','gw:drafts')]);
-      return present(chapters[id]+(pages>1?' · '+(n+1)+'/'+pages:''),rows);
+    const showSection=id=>{
+      const screen=ownerSectionScreen(id==='all'?'manage':id);
+      if(screen)return present(screen.text,screen.rows);
+      return present('This section is no longer available. Open Home to continue.');
     };
     const fresh=(w,parent,slot=w.id)=>({id:w.id,slot,parent:parent??null,values:{},labels:{},requestId:crypto.randomUUID(),digits:'',page:0,sort:false,search:'',step:0});
     async function focus(record,kind){
@@ -178,22 +160,24 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
             return screen(next,notice);
           }
           const choices=filtered(d);const page=Math.min(d.page??0,Math.max(0,Math.ceil(choices.length/7)-1));
-          if(!choices.length)text+=d.search?'\nNo results. Clear the search or add a record.':'\nNo eligible records yet.';
+          const prerequisite=f.create&&index.get(f.create);
+          if(!choices.length)text+=d.search?'\nNo matches. Clear search to see all options.':prerequisite?'\nNo eligible records. Choose '+prerequisite.title+' to continue.':'\nNo eligible records yet.';
           rows.push(...choices.slice(page*7,page*7+7).map((x,i)=>[b(x.label,'p'+(page*7+i))]));
           const paging=[];
           if(page>0)paging.push(b('Previous','prev'));
           if((page+1)*7<choices.length)paging.push(b('Next','next'));
           if(paging.length)rows.push(paging);
-          if(d.options.length){
-            rows.push([b(d.search?'Change search':'Search','search'),b(d.sort?'Original order':'Sort A–Z','sort'),...(d.search?[b('Clear','clear')]:[])]);
-          }
-          if(f.create&&index.has(f.create))rows.push([b('Create a record','create')]);
+          if(d.search)rows.push([b('Clear search','clear')]);
+          if(d.more&&d.options.length>1)rows.push([b(d.search?'Change search':'Search','search'),b(d.sort?'Original order':'Sort A–Z','sort')]);
+          if(prerequisite&&(!d.options.length||d.more))rows.push([b(prerequisite.title,'create')]);
         }else if(f.kind==='text') {
           text+='\nTap Type, then send only this field.';
           if(Object.hasOwn(d.values,f.key)&&d.values[f.key]!==null)text+='\nSaved: '+clean(d.values[f.key]).slice(0,230);
           rows.push([b('Type '+f.label,'type')]);
         }else if(f.kind==='date'){
           const month=d.month??today.slice(0,7);
+          rows.push([b('Today','today'),b(d.month?'Hide calendar':'Choose date','calendar')]);
+          if(d.month){
           text+='\n'+month;
           for(let i=1;i<=daysIn(month);i+=7) {
             const cells=Array.from({length:Math.min(7,daysIn(month)-i+1)},(_,j)=>i+j)
@@ -202,19 +186,26 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
           }
           const calendarNav=[b('Earlier','prevmonth')];
           if(f.future||month<today.slice(0,7))calendarNav.push(b('Later','nextmonth'));
-          rows.push(calendarNav);if(!f.future||month===today.slice(0,7))rows.push([b('Today','today')]);
+          rows.push(calendarNav);
+          }
         }else{
           text+='\n'+(d.digits||'0');
           for(const row of grouped(Array.from({length:9},(_,i)=>b(i+1,'n'+(i+1))),3))rows.push(row);
           rows.push([b('0','n0'),...(f.kind!=='integer'?[b('.','point')]:[]),b('Delete','del')]);
           rows.push([...(f.signed?[b('+ / −','sign')]:[]),b('Use amount','value')]);
+          const preset=f.preset?.(d.values);
+          if(preset)rows.push([b(preset.label,'preset')]);
         }
         if(f.optional)rows.push([b('Skip','skip')]);
         if(Object.hasOwn(d.values,f.key))rows.push([b('Keep saved value','keep')]);
       }
       if(step>0||d.parent)rows.push([b('Back','back')]);
-      rows.push([b('Save draft','save'),b('Cancel','cancel')]);
-      if(!d.parent)rows.push([btn('Start another','gw:n:'+w.id)]);
+      rows.push([b('Save draft','save'),b(d.more?'Fewer options':'More options','more')]);
+      if(d.more){
+        const extras=[b('Cancel draft','cancel')];
+        if(!d.parent)extras.push(btn('Start another','gw:n:'+w.id));
+        rows.push(extras);
+      }
       return present(text,rows);
     }
     async function sendReceipt(r,page=0){
@@ -243,7 +234,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       const nextFields=await resolveFields(index.get(d.id),values,ctx);
       let step=nextFields.findIndex(x=>x.key===f.key)+1;
       if(step<=0)step=Math.min(d.step,nextFields.length);
-      const next=await swap(record,{...d,values,labels,step,digits:'',options:[],optionKey:null,page:0,search:'',month:null});
+      const next=await swap(record,{...d,values,labels,step,digits:'',options:[],optionKey:null,page:0,search:'',month:null,more:false});
       return screen(next);
     }
     if(typed){
@@ -281,7 +272,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       await present(list.length?'Saved drafts'+(count>1?' · '+(p+1)+'/'+count:''):'No drafts yet. Choose a section to start.',[...rows,[btn('Sections','gw:s:all')]]);return true;
     }
     const [,kind,id,page]=route.split(':');
-    if(kind==='s'){await showSection(id,Number(page)||0);return true;}
+    if(kind==='s'){await showSection(id);return true;}
     if(kind==='r'&&idOk.test(id)){const r=await db.read(receiptKey);await sendReceipt(r?.token===id?r:null,Number(page)||0);return true;}
     if(kind==='n'&&index.has(id)){
       const slot=id+'~'+crypto.randomUUID().slice(0,8);
@@ -341,6 +332,7 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
         }else await screen(record,'Builda could not verify the result.');
       }
     }else if(d.posting)await screen(record);
+    else if(action==='more')await screen(await swap(record,{...d,more:!d.more}));
     else if(action==='save')await present('Draft saved. Nothing has been posted.',[[btn('Saved drafts','gw:drafts'),btn(chapters[w.section]??'Sections','gw:s:'+w.section)]]);
     else if(action==='cancel'){
       if(await db.update(storageFor(d),record.token,null)){
@@ -356,7 +348,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
     else if(action==='type'&&f?.kind==='text'||action==='search'&&f?.kind==='choice'){
       await focus(record,action==='type'?'text':'search');
       await present(action==='type'?'Type '+f.label.toLowerCase()+' and send it now. This only edits your draft.':'Type a search term and send it now.',[[btn('Back to form','gw:u:'+slotOf(d))]]);
-    }else if(action==='create'&&f?.create&&index.has(f.create))await screen(await recordFor(index.get(f.create),slotOf(d)));
+    }else if(action==='create'&&f?.create&&index.has(f.create)){
+      // Keep prerequisite drafts independent of a standalone form of the same type.
+      const slot=f.create+'~'+d.requestId.replaceAll('-','').slice(0,8);
+      await screen(await recordFor(index.get(f.create),slotOf(d),slot));
+    }
     else if(f?.kind==='choice'){
       if(/^p\d+$/.test(action)){
         const chosen=filtered(d)[Number(action.slice(1))];
@@ -367,7 +363,8 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       }else await screen(record);
     }else if(f?.kind==='date'){
       const month=d.month??today.slice(0,7);
-      if(action==='prevmonth'||action==='nextmonth'){
+      if(action==='calendar')await screen(await swap(record,{...d,month:d.month?null:today.slice(0,7)}));
+      else if(action==='prevmonth'||action==='nextmonth'){
         const next=monthMove(month,action==='prevmonth'?-1:1);
         if(next>='1900-01'&&(f.future?next<='2100-12':next<=today.slice(0,7)))await screen(await swap(record,{...d,month:next}));
         else await screen(record);
@@ -379,6 +376,11 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       }else await screen(record);
     }else if(f&&['money','decimal','integer','percent'].includes(f.kind)){
       if(action==='value')await assign(record,fields,f,d.digits);
+      else if(action==='preset'){
+        const preset=f.preset?.(d.values);
+        if(preset)await assign(record,fields,f,preset.value);
+        else await screen(record);
+      }
       else{
         let digits=d.digits;
         if(/^n[0-9]$/.test(action)&&digits.length<20)digits+=action[1];

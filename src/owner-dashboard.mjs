@@ -1,3 +1,4 @@
+import { ownerHomeText } from './owner-navigation.mjs';
 const messageIdOf = (message) => {
   const id = Number(message?.message_id);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
@@ -7,13 +8,15 @@ const resetPrefix = 'owner-dashboard-reset:';
 const recovery = /^owner-dashboard-(resume|reset):([0-9a-f-]{36})$/i;
 const pendingText = 'Telegram did not confirm delivery of the owner dashboard. If a dashboard did arrive, use its Resume dashboard button. Otherwise open the menu again after two minutes for recovery options.';
 
-export async function recoverOwnerDashboard({ api, store, ownerId, callback, mainMenu }) {
-  const match = recovery.exec(String(callback?.data ?? ''));
+const shopRecovery = /^shop-dashboard-(resume|reset):([0-9a-f-]{36})$/i;
+export async function recoverOwnerDashboard({ api, store, ownerId, callback, mainMenu, kind = 'owner' }) {
+  const shop=kind==='shop';
+  const match = (shop?shopRecovery:recovery).exec(String(callback?.data ?? ''));
   if (!match) return false;
   const [, action, ticket] = match;
   if (action === 'reset') {
     const reset = typeof store.abandonDashboardClaim === 'function' && await store.abandonDashboardClaim(ownerId, ticket);
-    await api.answerCallback(callback.id, reset ? 'Recovery cleared. Open the owner menu again.' : 'This recovery request is no longer current.').catch(() => {});
+    await api.answerCallback(callback.id, reset ? shop?'Recovery cleared. Open the shop again.':'Recovery cleared. Open the owner menu again.' : 'This recovery request is no longer current.').catch(() => {});
     return true;
   }
   const id = messageIdOf(callback.message);
@@ -21,11 +24,12 @@ export async function recoverOwnerDashboard({ api, store, ownerId, callback, mai
     await store.finishDashboard(ownerId, ticket, id);
   await api.answerCallback(callback.id, restored ? 'Dashboard recovered.' : 'This dashboard recovery is no longer current.').catch(() => {});
   if (restored) await api.editMessage(callback.message.chat.id, id,
-    'Builda is ready. Select an option below.', mainMenu).catch(() => {});
+    shop?'Shop\nChoose where to go.':ownerHomeText, mainMenu).catch(() => {});
   return true;
 }
 
-export async function showOwnerDashboard({ api, store, ownerId, chat, source, text, keyboard }) {
+export async function showOwnerDashboard({ api, store, ownerId, chat, source, text, keyboard, kind = 'owner' }) {
+  const shop=kind==='shop';
   const sourceId = messageIdOf(source);
   // Lightweight adapters predating the PostgreSQL dashboard state retain legacy behavior.
   if (typeof store.ownerDashboard !== 'function') {
@@ -46,11 +50,11 @@ export async function showOwnerDashboard({ api, store, ownerId, chat, source, te
     if (sourceId === null) {
       const reset = dashboard.resetTicket;
       const markup = reset ? { inline_keyboard: [[{
-        text: 'I checked; no dashboard arrived', callback_data: resetPrefix + reset,
+        text: 'I checked; no dashboard arrived', callback_data: (shop?'shop-dashboard-reset:':resetPrefix) + reset,
       }]] } : undefined;
       const guidance = reset
         ? 'Check this private chat first. If a new dashboard arrived, tap Resume dashboard there. Only use the button below if no dashboard arrived. It clears the stalled attempt without sending a new dashboard.'
-        : pendingText;
+        : shop?'Telegram did not confirm delivery of the shop screen. If it arrived, tap Resume dashboard there. Otherwise open the shop again after two minutes.':pendingText;
       await api.sendMessage(chat.id, String(text).slice(0, 3000) + '\n\n' + guidance, markup);
     }
     return;
@@ -62,7 +66,7 @@ export async function showOwnerDashboard({ api, store, ownerId, chat, source, te
 
   const ticket = crypto.randomUUID();
   if (!await store.claimDashboard(ownerId, dashboard.messageId, ticket)) return;
-  const recoverableKeyboard = { inline_keyboard: [[{ text: 'Resume dashboard', callback_data: recoveryPrefix + ticket }]] };
+  const recoverableKeyboard = { inline_keyboard: [[{ text: 'Resume dashboard', callback_data: (shop?'shop-dashboard-resume:':recoveryPrefix) + ticket }]] };
   let sent;
   try { sent = await api.sendMessage(chat.id, text, recoverableKeyboard); }
   catch (error) {

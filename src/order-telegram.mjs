@@ -1,3 +1,4 @@
+import { recoverOwnerDashboard, showOwnerDashboard } from './owner-dashboard.mjs';
 import { BuildaError } from '../builda-engine.mjs';
 import { checkoutFingerprint } from './order-service.mjs';
 import { quotePrice } from '../builda-catalog.mjs';
@@ -5,30 +6,66 @@ import { quotePrice } from '../builda-catalog.mjs';
 const dollars = (c) => '$' + (Number(c) / 100).toFixed(2);
 const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,100);
 const kb = (rows) => ({inline_keyboard:rows});
+const ownerHome=[{text:'Home',callback_data:'menu'}];
+const customerHome=[{text:'Shop home',callback_data:'chome'}];
+const statusTitle=Object.freeze({pending:'Awaiting review',accepted:'Accepted',processing:'In progress',ready:'Ready',completed:'Completed',declined:'Declined',cancelled:'Cancelled',expired:'Expired'});
+const statusLabel=value=>statusTitle[value]??'Status unavailable';
+const when=value=>{const date=new Date(value);return value&&Number.isFinite(date.getTime())?date.toISOString().slice(0,10):'';};
+const linePageSize=12;
+function detailPage(lines,callback,pageValue=1) {
+  const count=Math.max(1,Math.ceil(lines.length/linePageSize));
+  const current=pageNumber(pageValue,count);
+  const body=lines.slice((current-1)*linePageSize,current*linePageSize)
+    .map(x=>clean(x.product_name)+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
+  const nav=[];
+  if(current>1)nav.push({text:'Previous items',callback_data:callback+':'+(current-1)});
+  if(current<count)nav.push({text:'Next items',callback_data:callback+':'+(current+1)});
+  return {text:(count>1?'Items · '+current+' of '+count+'\n':'')+(body||'No items recorded.'),rows:nav.length?[nav]:[]};
+}
 
 export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
   const message=update.message, callback=update.callback_query;
   const actor=message?.from??callback?.from, chat=message?.chat??callback?.message?.chat;
   if(!actor||!chat||chat.type!=='private'||String(chat.id)!==String(actor.id)||String(actor.id)===String(ownerId)) return false;
   const customerId=String(actor.id), name=[actor.first_name,actor.last_name].filter(Boolean).join(' ')||'Telegram customer';
+  const store=orders?.store;
+  const tracked=typeof store?.ownerDashboard==='function';
+  const dashboardKey='shop:'+JSON.stringify([String(ownerId),customerId]);
+  // A receipt/legacy callback opens the canonical screen; it is never adopted as the screen.
+  const view=tracked?{sendMessage:(_id,text,keyboard)=>showOwnerDashboard({
+    api,store,ownerId:dashboardKey,chat,source:null,text,keyboard,kind:'shop',
+  })}:api;
   try {
+    if(tracked&&callback&&await recoverOwnerDashboard({api,store,ownerId:dashboardKey,callback,mainMenu:customerNav(),kind:'shop'}))return true;
     if(callback){
       const data=String(callback.data??'');
-      if(data.startsWith('corder:')){
-        const id=data.slice(7), detail=await orders.customerDetail(ownerId,id,customerId), o=detail.order;
-        const lines=detail.lines.map(x=>clean(x.product_name)+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
-        const rows=[];
+      const editsCartOrOrder=/^(?:cadd:|cinc:|cdec:|cremove:|cocancel:|ccheckout:)/.test(data);
+      if(tracked&&editsCartOrOrder){
+        const active=await store.ownerDashboard(dashboardKey);
+        if(active.pending||active.messageId===null||active.messageId!==Number(callback.message?.message_id)){
+          await api.answerCallback(callback.id,'This shop screen is out of date. Try the current shop screen.').catch(()=>{});
+          await view.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
+          return true;
+        }
+      }
+      if(data==='chome'){
+        await api.answerCallback(callback.id);
+        await view.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
+      }else if(data.startsWith('corder:')){
+        const [,id,page]=data.split(':'), detail=await orders.customerDetail(ownerId,id,customerId), o=detail.order;
+        const lines=detailPage(detail.lines,'corder:'+id,page);
+        const rows=[...lines.rows];
         if(['pending','accepted','processing','ready'].includes(o.status)) rows.push([{text:'Cancel this order',callback_data:'cocancelask:'+id}]);
-        rows.push([{text:'Back to my orders',callback_data:'cmyorders'}]);
+        rows.push([{text:'Back to my orders',callback_data:'cmyorders'}],customerHome);
         await api.answerCallback(callback.id);
-        await api.sendMessage(chat.id,'ORDER DETAILS\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n\n'+lines,kb(rows));
-      } else if(data==='cmyorders'){
+        await view.sendMessage(chat.id,'ORDER DETAILS\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n\n'+lines.text,kb(rows));
+      } else if(data==='cmyorders'||data.startsWith('cmyorders:')){
         await api.answerCallback(callback.id);
-        await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
+        await showCustomerOrders(view,chat.id,orders,ownerId,customerId,data.startsWith('cmyorders:')?data.slice(10):null);
       } else if(data.startsWith('cocancelask:')){
         const id=data.slice(12);
         await api.answerCallback(callback.id);
-        await api.sendMessage(chat.id,'Cancel this order? This releases its reserved inventory.',kb([
+        await view.sendMessage(chat.id,'Cancel this order? This releases its reserved inventory.',kb([
           [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
           [{text:'Keep order',callback_data:'corder:'+id}],
         ]));
@@ -38,49 +75,51 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         if(!item) throw new BuildaError('That unit is no longer available.');
         await orders.add(ownerId,customerId,productId,'1',unit,String(update.update_id));
         await api.answerCallback(callback.id,'Quantity increased.');
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cdec:')){
         await orders.decrease(ownerId,customerId,data.slice(5),String(update.update_id));
         await api.answerCallback(callback.id,'Quantity decreased.');
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cocancel:')){
         const id=data.slice(9);
         const result=await orders.cancelCustomer(ownerId,id,customerId,String(update.update_id));
         await api.answerCallback(callback.id,result.duplicate?'Already cancelled.':'Order cancelled. Reserved stock released.');
         if(!result.duplicate) {
-          await api.sendMessage(chat.id,'Order cancelled. Its inventory reservation has been released.');
+          await api.sendMessage(chat.id,'Order cancelled. Its inventory reservation has been released.',kb([[{text:'My orders',callback_data:'cmyorders'}],customerHome]));
 
         }
+        if(tracked)await showCustomerOrders(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cadd:')){
         const [,productId,unit]=data.split(':');
         const catalog=await orders.catalog(ownerId), item=catalog.find(x=>x.id===productId&&x.unit===unit);
         if(!item) throw new BuildaError('This product or price is no longer available.');
         await orders.add(ownerId,customerId,productId,'1',unit,String(update.update_id));
         await api.answerCallback(callback.id,'Added to cart.');
-        await api.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
+        if(tracked)await showCart(view,chat.id,orders,ownerId,customerId);
+        else await view.sendMessage(chat.id,'Added: '+item.name+' — 1 '+unit+'.',kb([[{text:'View cart',callback_data:'ccart'}],[{text:'Continue shopping',callback_data:'cshop'}]]));
       } else if(data==='cshop'||data.startsWith('cshop:')){
         await api.answerCallback(callback.id);
-        if(data==='cshop') await showShop(api,chat.id,orders,ownerId);
-        else if(data.startsWith('cshop:p:')) await showShop(api,chat.id,orders,ownerId,null,Number(data.split(':')[2]));
+        if(data==='cshop') await showShop(view,chat.id,orders,ownerId);
+        else if(data.startsWith('cshop:p:')) await showShop(view,chat.id,orders,ownerId,null,Number(data.split(':')[2]));
         else if(data.startsWith('cshop:c:')) {
           const [, , categoryId, page, categoryPage] = data.split(':');
-          await showShop(api,chat.id,orders,ownerId,categoryId,Number(page||1),Number(categoryPage||1));
-        } else await showShop(api,chat.id,orders,ownerId,data.slice(6),1);
+          await showShop(view,chat.id,orders,ownerId,categoryId,Number(page||1),Number(categoryPage||1));
+        } else await showShop(view,chat.id,orders,ownerId,data.slice(6),1);
       } else if(data.startsWith('cview:')){
         const [, productId, productPage, categoryPage] = data.split(':');
         await api.answerCallback(callback.id);
-        await showProduct(api,chat.id,orders,ownerId,productId,Number(productPage||1),Number(categoryPage||1));
-      } else if(data==='ccart'){
+        await showProduct(view,chat.id,orders,ownerId,productId,Number(productPage||1),Number(categoryPage||1));
+      } else if(data==='ccart'||/^ccart:[1-9]\d{0,5}$/.test(data)){
         await api.answerCallback(callback.id);
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId,Number(data.split(':')[1]??1));
       } else if(data==='ccheckout'){
         await api.answerCallback(callback.id);
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else if(/^ccheckout:[A-Za-z0-9_-]{43}$/.test(data)){
         const result=await orders.submit(ownerId,customerId,name,String(update.update_id),data.slice(10));
         if(result.needsReview){
           await api.answerCallback(callback.id,'Cart or prices changed. Review the current total.');
-          await showCart(api,chat.id,orders,ownerId,customerId);
+          await showCart(view,chat.id,orders,ownerId,customerId);
           return true;
         }
         await api.answerCallback(callback.id,result.duplicate?'Already submitted.':'Order submitted.');
@@ -90,10 +129,11 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
         } else {
           await api.sendMessage(chat.id,'Order submitted. Total '+dollars(result.totalCents??0)+'. Your items are reserved for '+orders.expiryMinutes+' minutes while the business reviews the order.',reply);
         }
+        if(tracked)await showCustomerOrders(view,chat.id,orders,ownerId,customerId);
       } else if(data.startsWith('cremove:')){
         await orders.remove(ownerId,customerId,data.slice(8),String(update.update_id));
         await api.answerCallback(callback.id,'Removed.');
-        await showCart(api,chat.id,orders,ownerId,customerId);
+        await showCart(view,chat.id,orders,ownerId,customerId);
       } else {
         await api.answerCallback(callback.id,'Unknown action.');
       }
@@ -103,26 +143,26 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
     if(!text) return true;
     const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
     if(command==='/start'||command==='/shop'||command==='/menu'){
-      await api.sendMessage(chat.id,'Welcome. Browse the current catalog, add products to your cart, then submit your order for owner approval.',kb([[{text:'Browse products',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}],[{text:'My orders',callback_data:'cmyorders'}]]));
-    } else if(command==='/cart') await showCart(api,chat.id,orders,ownerId,customerId);
+      await view.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
+    } else if(command==='/cart') await showCart(view,chat.id,orders,ownerId,customerId);
     else if(command==='/myorders'){
-      await showCustomerOrders(api,chat.id,orders,ownerId,customerId);
+      await showCustomerOrders(view,chat.id,orders,ownerId,customerId);
     } else if(command==='/cancelorder'){
       const id=text.slice(command.length).trim();
-      if(!id){await showCustomerOrders(api,chat.id,orders,ownerId,customerId);return true;}
-      await api.sendMessage(chat.id,'Confirm cancellation? This will release the reserved inventory.',kb([
+      if(!id){await showCustomerOrders(view,chat.id,orders,ownerId,customerId);return true;}
+      await view.sendMessage(chat.id,'Confirm cancellation? This will release the reserved inventory.',kb([
         [{text:'Confirm cancellation',callback_data:'cocancel:'+id}],
         [{text:'Keep order',callback_data:'corder:'+id}],
       ]));
     } else if(command==='/help'){
-      await api.sendMessage(chat.id,'Choose what you need below.',customerNav());
+      await view.sendMessage(chat.id,'Choose what you need below.',customerNav());
     }else {
-      await api.sendMessage(chat.id,'Choose an action below.',customerNav());
+      await view.sendMessage(chat.id,'Choose an action below.',customerNav());
     }
     return true;
   } catch(error) {
     if(callback) await api.answerCallback(callback.id,'Unable to complete.').catch(()=>{});
-    await api.sendMessage(chat.id,error instanceof BuildaError?error.message:'Couldn’t finish that action. Try again from your cart or orders.',customerNav()).catch(()=>{});
+    await view.sendMessage(chat.id,error instanceof BuildaError?error.message:'Couldn’t finish that action. Try again from your cart or orders.',customerNav()).catch(()=>{});
     return true;
   }
 }
@@ -139,10 +179,13 @@ function pageNumber(value, totalPages) {
   return page;
 }
 
-async function showCustomerOrders(api,chatId,orders,ownerId,customerId){
-  const rows=await orders.list(ownerId,customerId);
-  const buttons=rows.map(x=>[{text:(x.created_at?String(x.created_at).slice(0,10)+' · ':'')+x.status+' · '+dollars(x.total_cents),callback_data:'corder:'+x.id}]);
-  await api.sendMessage(chatId,rows.length?'YOUR ORDERS\nSelect an order to inspect its status and items.':'No orders yet.',kb([...buttons,[{text:'Browse products',callback_data:'cshop'}]]));
+async function showCustomerOrders(api,chatId,orders,ownerId,customerId,after=null){
+  const rows=await orders.list(ownerId,customerId,{paged:true,after});
+  const page=rows.slice(0,30);
+  const buttons=page.map(x=>[{text:[when(x.created_at),statusLabel(x.status),dollars(x.total_cents)].filter(Boolean).join(' · '),callback_data:'corder:'+x.id}]);
+  if(rows.length>30)buttons.push([{text:'Next orders',callback_data:'cmyorders:'+page.at(-1).id}]);
+  if(after)buttons.push([{text:'First page',callback_data:'cmyorders'}]);
+  await api.sendMessage(chatId,page.length?'My orders\nChoose an order to check its progress.':after?'My orders\nNo more orders.':'My orders\nNo orders yet.',kb([...buttons,[{text:'Browse products',callback_data:'cshop'}],customerHome]));
 }
 
 async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categoryPage=1){
@@ -158,12 +201,12 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categor
     if(currentPage>1) navigation.push({text:'Previous',callback_data:'cshop:p:'+(currentPage-1)});
     if(currentPage<totalPages) navigation.push({text:'Next',callback_data:'cshop:p:'+(currentPage+1)});
     if(navigation.length) rows.push(navigation);
-    rows.push([{text:'View cart',callback_data:'ccart'}]);
-    await api.sendMessage(chatId,categories.length?'PRODUCT CATEGORIES'+(totalPages>1?'\nPage '+currentPage+' of '+totalPages:'')+'\nChoose a category to browse.':'No products are currently published for ordering.',kb(rows));
+    rows.push([{text:'View cart',callback_data:'ccart'}],customerHome);
+    await api.sendMessage(chatId,categories.length?'Browse products'+(totalPages>1?'\nPage '+currentPage+' of '+totalPages:'')+'\nChoose a category to browse.':'No products are currently published for ordering.',kb(rows));
     return;
   }
   const shown=items.filter(x=>x.categoryId===categoryId);
-  if(!shown.length){await api.sendMessage(chatId,'No available products in this category.',kb([[{text:'Back to categories',callback_data:'cshop'}],[{text:'View cart',callback_data:'ccart'}]]));return;}
+  if(!shown.length){await api.sendMessage(chatId,'No available products in this category.',kb([[{text:'Back to categories',callback_data:categoryPage>1?'cshop:p:'+categoryPage:'cshop'}],[{text:'View cart',callback_data:'ccart'}],customerHome]));return;}
   const products=[...new Map(shown.map(x=>[x.id,{id:x.id,name:x.name}])).values()]
     .sort((a,b)=>a.name.localeCompare(b.name));
   const totalPages=Math.max(1,Math.ceil(products.length/SHOP_PAGE_SIZE));
@@ -175,19 +218,19 @@ async function showShop(api,chatId,orders,ownerId,categoryId=null,page=1,categor
   if(currentPage<totalPages) navigation.push({text:'Next',callback_data:'cshop:c:'+categoryId+':'+(currentPage+1)+':'+categoryPage});
   if(navigation.length) rows.push(navigation);
   rows.push([{text:'Back to categories',callback_data:categoryPage>1?'cshop:p:'+categoryPage:'cshop'}],[{text:'View cart',callback_data:'ccart'}]);
-  await api.sendMessage(chatId,'AVAILABLE PRODUCTS — '+clean(shown[0].category)+(totalPages>1?'\nPage '+currentPage+' of '+totalPages:'')+'\nSelect a product to view its details and selling units.',kb(rows));
+  await api.sendMessage(chatId,'Browse · '+clean(shown[0].category)+(totalPages>1?'\nPage '+currentPage+' of '+totalPages:'')+'\nSelect a product to view its details and selling units.',kb(rows));
 }
 async function showProduct(api,chatId,orders,ownerId,productId,productPage=1,categoryPage=1){
   const items=(await orders.catalog(ownerId)).filter(x=>x.id===productId);
-  if(!items.length){await api.sendMessage(chatId,'This product is no longer available.');return;}
+  if(!items.length){await api.sendMessage(chatId,'This product is no longer available.',customerNav());return;}
   const product=items[0];
-  const text='PRODUCT\n'+clean(product.name)+'\nCategory: '+clean(product.category)+(product.description?'\n'+clean(product.description):'')+'\n\nAvailable selling units and prices:';
+  const text=clean(product.name)+'\nCategory: '+clean(product.category)+(product.description?'\n'+clean(product.description):'')+'\n\nAvailable selling units and prices:';
   const rows=items.map(x=>[{text:'Add 1 '+x.unit+' · $'+x.price,callback_data:'cadd:'+x.id+':'+x.unit}]);
   await api.sendMessage(chatId,text,kb([...rows,[{text:'Back to products',callback_data:'cshop:c:'+product.categoryId+':'+productPage+':'+categoryPage}],[{text:'View cart',callback_data:'ccart'}]]));
 }
-async function showCart(api,chatId,orders,ownerId,customerId){
+async function showCart(api,chatId,orders,ownerId,customerId,page=1){
   const cart=await orders.cart(ownerId,customerId);
-  if(!cart.length){await api.sendMessage(chatId,'Your cart is empty.',kb([[{text:'Browse products',callback_data:'cshop'}]]));return;}
+  if(!cart.length){await api.sendMessage(chatId,'Your cart is empty.',kb([[{text:'Browse products',callback_data:'cshop'}],customerHome]));return;}
   const catalog=await orders.catalog(ownerId);
   const lines=cart.map(x=>{
     const p=catalog.find(y=>y.id===x.product_id&&y.unit===x.unit);
@@ -199,21 +242,27 @@ async function showCart(api,chatId,orders,ownerId,customerId){
   });
   const totalCents=lines.reduce((sum,line)=>sum+(line.quote?.totalCents??0),0);
   const hasUnavailable=lines.some(line=>!line.p||!line.quote);
-  const text='YOUR CART\n'+lines.map(({x,p,quote})=>{
+  const perPage=8, pages=Math.ceil(lines.length/perPage);
+  const current=Math.min(pages,Math.max(1,page));
+  const shown=lines.slice((current-1)*perPage,current*perPage);
+  const text='YOUR CART\n'+(pages>1?'Items · '+current+' of '+pages+'\n':'')+shown.map(({x,p,quote})=>{
     if(!p||!quote) return clean(p?.name??'Unavailable product')+' — '+x.quantity+' '+x.unit+' — price or availability changed';
     return clean(p.name)+' — '+x.quantity+' '+x.unit+' — '+dollars(quote.totalCents)+
       (quote.discountPercent>0?' ('+quote.discountPercent+'% quantity discount)':'');
   }).join('\n')+'\n\n'+(hasUnavailable?'Review unavailable items before submitting.':'Estimated total: '+dollars(totalCents))+'\nPrices and availability are revalidated at checkout.';
-  const rows=lines.flatMap(({x,p})=>[
-    [{text:'−',callback_data:'cdec:'+x.product_id},{text:'+',callback_data:'cinc:'+x.product_id+':'+x.unit},{text:'Remove '+clean(p?.name??x.product_id).slice(0,35),callback_data:'cremove:'+x.product_id}],
-  ]);
+  const rows=shown.map(({x,p})=>
+    [{text:'−',callback_data:'cdec:'+x.product_id},{text:'+',callback_data:'cinc:'+x.product_id+':'+x.unit},{text:'Remove '+clean(p?.name??'Unavailable item').slice(0,35),callback_data:'cremove:'+x.product_id}]);
+  const nav=[];
+  if(current>1)nav.push({text:'Previous items',callback_data:'ccart:'+(current-1)});
+  if(current<pages)nav.push({text:'Next items',callback_data:'ccart:'+(current+1)});
+  if(nav.length)rows.push(nav);
   if(!hasUnavailable && totalCents>0){
     const token=checkoutFingerprint(ownerId,customerId,lines.map(({x,quote})=>({
       productId:x.product_id,unit:x.unit,quantity:x.quantity,pricing:quote,
     })),cart[0].generation??'legacy');
     rows.push([{text:'Confirm order · '+dollars(totalCents),callback_data:'ccheckout:'+token}]);
   }
-  rows.push([{text:'Continue shopping',callback_data:'cshop'}]);
+  rows.push([{text:'Continue shopping',callback_data:'cshop'}],customerHome);
   await api.sendMessage(chatId,text,kb(rows));
 }
 
@@ -231,21 +280,48 @@ export async function handleOwnerOrderUpdate(update,{api,orders,ownerId,renderOw
       await showOwnerHistory(ownerView,callback.message.chat.id,orders,ownerId,data.startsWith('orderhistory:')?data.slice(13):null);return true;
     }
     if(data.startsWith('o:')){
-      const id=data.slice(2),detail=await orders.detail(ownerId,id),o=detail.order;
-      const text='ORDER DETAILS\nCustomer: '+clean(o.customer_name)+'\nStatus: '+o.status+'\nPayment: '+o.payment_status+'\nTotal: '+dollars(o.total_cents)+'\n'+detail.lines.map(x=>x.product_name+' — '+x.quantity+' '+x.unit+' — '+dollars(x.line_total_cents)).join('\n');
-      const rows=[];
-      if(o.status==='pending') rows.push([{text:'Accept',callback_data:'oa:'+id+':accepted'},{text:'Decline',callback_data:'oa:'+id+':declined'}]);
-      if(o.status==='accepted') rows.push([{text:'Start processing',callback_data:'oa:'+id+':processing'},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
-      if(o.status==='processing') rows.push([{text:'Mark ready',callback_data:'oa:'+id+':ready'},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
-      if(o.status==='ready') rows.push([{text:'Settle or resume fulfillment',callback_data:'of:'+id},{text:'Cancel',callback_data:'oa:'+id+':cancelled'}]);
-      rows.push([{text:'Back to orders',callback_data:'orders'}]);
+      const [,id,page]=data.split(':'),detail=await orders.detail(ownerId,id),o=detail.order;
+      const lines=detailPage(detail.lines,'o:'+id,page);
+      const text='Order · '+clean(o.customer_name)+'\n'+statusLabel(o.status)+' · '+dollars(o.total_cents)+'\nPayment: '+o.payment_status+'\n\n'+lines.text;
+      const rows=[...lines.rows];
+      if(o.status==='pending') rows.push([{text:'Accept order',callback_data:'oa:'+id+':accepted'},{text:'Decline order',callback_data:'oask:'+id+':declined'}]);
+      if(o.status==='accepted') rows.push([{text:'Start work',callback_data:'oa:'+id+':processing'},{text:'Cancel order',callback_data:'oask:'+id+':cancelled'}]);
+      if(o.status==='processing') rows.push([{text:'Mark ready',callback_data:'oa:'+id+':ready'},{text:'Cancel order',callback_data:'oask:'+id+':cancelled'}]);
+      if(o.status==='ready') rows.push([{text:'Settle or resume',callback_data:'of:'+id},{text:'Cancel order',callback_data:'oask:'+id+':cancelled'}]);
+      rows.push([{text:'Back to '+(['pending','accepted','processing','ready'].includes(o.status)?'orders':'history'),callback_data:['pending','accepted','processing','ready'].includes(o.status)?'orders':'orderhistory'}],ownerHome);
       await api.answerCallback(callback.id);
       await ownerView.sendMessage(callback.message.chat.id,text,kb(rows));return true;
     }
-    if(data.startsWith('oa:')){
+    if(data.startsWith('oask:')||data.startsWith('oconfirm:')||(data.startsWith('oa:')&&/:(declined|cancelled)$/.test(data))){
       const [,id,next]=data.split(':');
-      const result=await orders.transition(ownerId,id,next,String(update.update_id));
-      await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+next);
+      const {order}=await orders.detail(ownerId,id);
+      const action=next==='declined'&&order.status==='pending'?'Decline':
+        next==='cancelled'&&['accepted','processing','ready'].includes(order.status)?'Cancel':null;
+      await api.answerCallback(callback.id);
+      if(!action){
+        await ownerView.sendMessage(callback.message.chat.id,'This action is no longer available. Open the order to check its status.',
+          kb([[{text:'Open order',callback_data:'o:'+id}],ownerHome]));return true;
+      }
+      await ownerView.sendMessage(callback.message.chat.id,action+' this order?\n'+clean(order.customer_name)+' · '+
+        statusLabel(order.status)+' · '+dollars(order.total_cents)+'\nReserved stock will be released.',kb([
+        [{text:'Confirm '+action.toLowerCase(),callback_data:'ocf:'+id+':'+next+':'+order.status}],
+        [{text:'Keep order',callback_data:'o:'+id}],ownerHome,
+      ]));return true;
+    }
+    const confirmation=/^ocf:([0-9a-f-]{36}):(declined|cancelled):(pending|accepted|processing|ready)$/i.exec(data);
+    if(confirmation||data.startsWith('oa:')){
+      const [,id,next,expectedStatus]=confirmation??data.split(':');
+      let result;
+      try{
+        result=await orders.transition(ownerId,id,next,String(update.update_id),{expectedStatus});
+      }catch(error){
+        if(!confirmation||!(error instanceof BuildaError))throw error;
+        await api.answerCallback(callback.id);
+        await ownerView.sendMessage(callback.message.chat.id,error.message,
+          kb([[{text:'Open order',callback_data:'o:'+id}],ownerHome]));
+        return true;
+      }
+      await api.answerCallback(callback.id,result.duplicate?'Already processed.':'Order updated: '+statusLabel(next));
       await showOwnerOrders(ownerView,callback.message.chat.id,orders,ownerId);return true;
     }
     if(data.startsWith('of:')||data.startsWith('os:')){
@@ -345,16 +421,16 @@ async function showSettlement(api,chatId,draft,page=0,messageId){
 async function showOwnerHistory(api,chatId,orders,ownerId,after=null){
   const rows=await orders.list(ownerId,null,{paged:true,after});
   const page=rows.slice(0,30);
-  const buttons=page.map(x=>[{text:clean(x.customer_name).slice(0,24)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
+  const buttons=page.map(x=>[{text:clean(x.customer_name).slice(0,24)+' · '+statusLabel(x.status)+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
   if(rows.length>30)buttons.push([{text:'Next',callback_data:'orderhistory:'+page.at(-1).id}]);
   if(after)buttons.push([{text:'First page',callback_data:'orderhistory'}]);
-  await api.sendMessage(chatId,page.length?'ORDER HISTORY\nSelect an order to inspect its saved lines and payment status.':'No orders on this page.',kb([...buttons,[{text:'Back to inbox',callback_data:'orders'}]]));
+  await api.sendMessage(chatId,page.length?'Order history\nChoose an order to view details.':'Order history\nNo orders on this page.',kb([...buttons,[{text:'Back to orders',callback_data:'orders'}],ownerHome]));
 }
 async function showOwnerOrders(api,chatId,orders,ownerId,after=null){
   await orders.expire(ownerId);
   const rows=await orders.list(ownerId,null,{activeOnly:true,after});
   const page=rows.slice(0,30);
-  const buttons=page.map(x=>[{text:clean(x.customer_name).slice(0,24)+' · '+x.status+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
+  const buttons=page.map(x=>[{text:clean(x.customer_name).slice(0,24)+' · '+statusLabel(x.status)+' · '+dollars(x.total_cents),callback_data:'o:'+x.id}]);
   if(rows.length>30)buttons.push([{text:'Next',callback_data:'orders:'+page.at(-1).id}]);
-  await api.sendMessage(chatId,page.length?'ORDER INBOX\nSelect an active order to review.':'No active orders on this page.',kb([...buttons,[{text:after?'First page':'Refresh',callback_data:'orders'},{text:'Order history',callback_data:'orderhistory'}]]));
+  await api.sendMessage(chatId,page.length?'Orders\nChoose an active order.':'Orders\nNo active orders.',kb([...buttons,[{text:after?'First page':'Refresh',callback_data:'orders'},{text:'Order history',callback_data:'orderhistory'}],ownerHome]));
 }
