@@ -154,3 +154,20 @@ test('two drafts of the same form stay independent and navigate by their opaque 
   assert.deepEqual(writes.map(x=>x[1]),['First','Second']);
   assert.notEqual(writes[0][0],writes[1][0]);
 });
+
+test('a stale preview leaves an editable draft and cannot be confirmed',async()=>{
+  const db=fakeForms();let writes=0, available=true;
+  const h=createGuidedWorkflows([{id:'preview-form',title:'Review item',section:'products',
+    fields:[{key:'item',label:'Item',kind:'choice',options:['Sample']}],
+    preview(){if(!available)throw new Error('The backing snapshot changed.');return 'Valid preview';},
+    async submit(){writes++;return 'Saved.';}}],
+    {formsFor:()=>db,clock:()=>Date.parse('2026-12-10T17:00Z')});
+  const s=session((u,c)=>h(u,{...c,ownerId:'71',store:{}}));
+  await s.callback('gw:o:preview-form');await s.click('Sample');
+  const confirm=s.image.keyboard.inline_keyboard.flat().find(x=>x.text==='Confirm').callback_data;
+  available=false;await s.callback(confirm);
+  assert.equal(writes,0);
+  assert.ok(!s.image.keyboard.inline_keyboard.flat().some(x=>x.text==='Confirm'));
+  await s.click('Edit');
+  assert.match(s.image.text,/Item/);
+});

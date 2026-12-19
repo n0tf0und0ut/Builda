@@ -16,7 +16,7 @@ Builda keeps a replayable, encrypted business ledger and turns recorded activity
 - Category-first product catalog with flat customizable categories, per-category product fields, stable identities, linked/paginated category and product detail screens, transaction history with immutable category/attribute snapshots, product archive/restore, legacy-product compatibility and immutable ledger history.
 - Retail selling units (g, eighth, quarter, half, 28g retail oz, qp, hp and p) for weight products, plus a separate whole-number `unit` dimension for countable products; per-product unit pricing, quantity discounts, replay-verified automatic sale snapshots, package-equivalent stock views and non-additive projected sell-through revenue.
 - PostgreSQL event ledger with per-owner sequencing, transaction locking, Telegram update idempotency, encrypted event payloads and atomic validation.
-- Private Telegram bot with strict owner ID checks, button-driven navigation, customer profiles, sales, purchases, expenses, reports, history, customer carts and atomic order reservations; supports legacy long polling and the Cloudflare webhook runtime. Durable PostgreSQL notifications are shared by both runtimes, retried with bounded backoff, and expose owner-only failure recovery.
+- Private Telegram bot with strict owner ID checks, button-driven navigation, customer profiles, sales, purchases, expenses, reports, history, customer carts and atomic order reservations; supports production long polling and a compatibility webhook runtime. Durable PostgreSQL notifications are shared by both runtimes, retried with bounded backoff, and expose owner-only failure recovery.
 - Separate encrypted Telegram ledger-only export/restore and encrypted complete PostgreSQL custom-format backup/restore, with manifest authentication, consistent snapshots, schema compatibility checks, and post-restore integrity comparison.
 - Customer purchase history, immutable customer IDs, repeat-customer analysis, outstanding balances and concentration metrics.
 - Replayable customer-credit issuance and redemption with sale-related/goodwill accounting, per-customer balances, one-credit-per-order tender rules, explicit unused-credit adjustments and liability reconciliation.
@@ -45,7 +45,7 @@ Key decisions:
 
 ## Product catalog
 
-The category-first catalog, configurable product fields, weight and countable inventory units, per-product pricing, quantity discounts, lot traceability and revenue projections are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). The consolidated implementation is under review in PR #14; merge and release authorization remain pending.
+The category-first catalog, configurable product fields, weight and countable inventory units, per-product pricing, quantity discounts, lot traceability and revenue projections are documented in [Product Catalog, Inventory Units and Pricing](docs/PRODUCT-CATALOG-AND-PRICING.md). See the [fork operations checklist](docs/TELEGRAM-OPERATIONS-CHECKLIST.md) for the current guided scope and release status.
 
 ## Product boundaries
 
@@ -102,7 +102,7 @@ The domain engine was extracted from `n0tf0und0ut/daily-bulletin` PR #50 at sour
 
 <badge>PostgreSQL CI required</badge>
 
-The customer-credit and loyalty runtime is merged to main. The consolidated catalog, inventory, ordering and stock-intelligence work remains under PR #14. Passing PostgreSQL CI does not verify behavior on live Telegram. A separate staging environment is not required. Live smoke checks follow explicit deployment authorization; see the [optional acceptance checklist](docs/STAGING-ACCEPTANCE.md). The current preferred deployment specification is [Cloudflare Workers + Neon PostgreSQL](docs/CLOUDFLARE.md); [EthioDeploy](docs/ETHIODEPLOY.md) is the legacy polling path.
+The customer-credit and loyalty runtime is merged to main. The guided Telegram changes are collected in the authoritative fork. Passing PostgreSQL CI does not verify behavior on live Telegram. A separate staging environment is not required. Live smoke checks follow explicit deployment authorization; see the [optional acceptance checklist](docs/STAGING-ACCEPTANCE.md). [EthioDeploy](docs/ETHIODEPLOY.md) is the production PostgreSQL background worker; [Cloudflare](docs/CLOUDFLARE.md) is a compatibility webhook path.
 
 ## Deployment
 

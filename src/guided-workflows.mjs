@@ -160,9 +160,15 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
       if(!f){
         text+=(w.readOnly||readOnly.has(w.id))?'\n\nReview the selection.':'\n\nReview before confirming.';
         for(const a of fields)text+='\n'+a.label+': '+clean(d.labels[a.key]??labelFor(a,null,d.values[a.key]));
-        if(w.preview)text+='\n\n'+clean(await w.preview(ctx,d.values)).slice(0,1000);
+        let previewReady=true;
+        if(w.preview)try {text+='\n\n'+clean(await w.preview(ctx,d.values)).slice(0,1000);}
+        catch(error){
+          previewReady=false;
+          text+='\n\n'+(error instanceof BuildaError?clean(error.message).split(' Use /')[0]:'The preview could not be verified. Edit the draft or come back later.');
+        }
         if(text.length>3400)text=text.slice(0,3380)+'\nUse Edit to review individual fields.';
-        rows.push([b((w.readOnly||readOnly.has(w.id))?'Show result':'Confirm','yes'),...(fields.length?[b('Edit','edit')]:[])]);
+        const reviewActions=[...(previewReady?[b((w.readOnly||readOnly.has(w.id))?'Show result':'Confirm','yes')]:[]),...(fields.length?[b('Edit','edit')]:[])];
+        if(reviewActions.length)rows.push(reviewActions);
       }else{
         text+='\n'+(step+1)+' of '+fields.length+' · '+f.label;
         if(f.kind==='choice'){
@@ -306,6 +312,8 @@ export function createGuidedWorkflows(workflows,{formsFor=persistence,clock=()=>
     const d=record.data,w=index.get(d.id),ctx=context(d),fields=await resolveFields(w,d.values,ctx),f=fields[d.step], action=page;
     if(action==='yes'&&!f){
       if(!d.posting){
+        if(w.preview)try {await w.preview(ctx,d.values);}
+        catch {await screen(record,'The preview must be verified before confirmation.');return true;}
         for(const [i,field] of fields.entries()){
           if(!Object.hasOwn(d.values,field.key)){await screen(await swap(record,{...d,step:i}),'Complete this field before confirming.');return true;}
           const err=await validateField(field,d.values[field.key],ctx,d.values);
