@@ -142,7 +142,11 @@ export async function handleCustomerOrderUpdate(update,{api,orders,ownerId}) {
     const text=String(message?.text??'').trim();
     if(!text) return true;
     const command=text.split(/\s+/)[0].split('@')[0].toLowerCase();
-    if(command==='/start'||command==='/shop'||command==='/menu'){
+    if(command==='/recover'&&tracked){
+      // An edit can succeed even if this customer hid the old screen locally.
+      await showOwnerDashboard({api,store,ownerId:dashboardKey,chat,source:null,
+        text:'Shop\nChoose where to go.',keyboard:customerNav(),kind:'shop',replace:true});
+    }else if(command==='/start'||command==='/shop'||command==='/menu'){
       await view.sendMessage(chat.id,'Shop\nChoose where to go.',customerNav());
     } else if(command==='/cart') await showCart(view,chat.id,orders,ownerId,customerId);
     else if(command==='/myorders'){
@@ -250,8 +254,11 @@ async function showCart(api,chatId,orders,ownerId,customerId,page=1){
     return clean(p.name)+' — '+x.quantity+' '+x.unit+' — '+dollars(quote.totalCents)+
       (quote.discountPercent>0?' ('+quote.discountPercent+'% quantity discount)':'');
   }).join('\n')+'\n\n'+(hasUnavailable?'Review unavailable items before submitting.':'Estimated total: '+dollars(totalCents))+'\nPrices and availability are revalidated at checkout.';
-  const rows=shown.map(({x,p})=>
-    [{text:'−',callback_data:'cdec:'+x.product_id},{text:'+',callback_data:'cinc:'+x.product_id+':'+x.unit},{text:'Remove '+clean(p?.name??'Unavailable item').slice(0,35),callback_data:'cremove:'+x.product_id}]);
+  const rows=shown.map(({x,p,quote})=>[
+    {text:'−',callback_data:'cdec:'+x.product_id},
+    ...(p && quote && quote.totalCents>0 ? [{text:'+',callback_data:'cinc:'+x.product_id+':'+x.unit}] : []),
+    {text:'Remove '+clean(p?.name??'Unavailable item').slice(0,35),callback_data:'cremove:'+x.product_id},
+  ]);
   const nav=[];
   if(current>1)nav.push({text:'Previous items',callback_data:'ccart:'+(current-1)});
   if(current<pages)nav.push({text:'Next items',callback_data:'ccart:'+(current+1)});

@@ -21,7 +21,7 @@ export async function recoverOwnerDashboard({ api, store, ownerId, callback, mai
   const [, action, ticket] = match;
   if (action === 'reset') {
     const reset = typeof store.abandonDashboardClaim === 'function' && await store.abandonDashboardClaim(ownerId, ticket);
-    await api.answerCallback(callback.id, reset ? shop?'Recovery cleared. Open the shop again.':'Recovery cleared. Send /recover to recreate the dashboard.' : 'This recovery request is no longer current.').catch(() => {});
+    await api.answerCallback(callback.id, reset ? shop?'Recovery cleared. Send /recover to recreate the shop screen.':'Recovery cleared. Send /recover to recreate the dashboard.' : 'This recovery request is no longer current.').catch(() => {});
     return true;
   }
   const id = messageIdOf(callback.message);
@@ -65,7 +65,7 @@ export async function showOwnerDashboard({ api, store, ownerId, chat, source, te
       }]] } : undefined;
       const guidance = reset
         ? 'Check this private chat first. If a new dashboard arrived, tap Resume dashboard there. Only use the button below if no dashboard arrived. It clears the stalled attempt without sending a new dashboard.'
-        : shop?'Telegram did not confirm delivery of the shop screen. If it arrived, tap Resume dashboard there. Otherwise open the shop again after two minutes.':pendingText;
+        : shop?'Telegram did not confirm delivery of the shop screen. If it arrived, tap Resume dashboard there. Otherwise send /recover again after two minutes.':pendingText;
       await api.sendMessage(chat.id, String(text).slice(0, 3000) + '\n\n' + guidance, markup);
     }
     return;

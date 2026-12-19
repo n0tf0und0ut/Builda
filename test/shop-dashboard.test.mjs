@@ -87,3 +87,41 @@ test('ambiguous delivery is recovered only from the correctly scoped shop ticket
   assert.equal(h.edits[0].chatId,2001);
   assert.match(h.edits[0].text,/^Shop/);
 });
+
+test('unavailable and unquotable cart items can be removed but not incremented',async()=>{
+  const h=fixture();
+  h.orders.cart=async()=>['gone','bad','valid'].map(product_id=>({product_id,quantity:'1',unit:'unit'}));
+  h.orders.catalog=async()=>[
+    {id:'bad',unit:'unit',name:'No price',pricing:{unitPrices:{}}},
+    {id:'valid',unit:'unit',name:'Available',pricing:{unitPrices:{unit:'12.00'}}},
+  ];
+  await h.open(2001);
+  await h.tap(2001,h.messages[0].id,'ccart');
+  const routes=h.edits.at(-1).keys.inline_keyboard.flat().map(button=>button.callback_data);
+  assert.deepEqual(routes.filter(route=>route.startsWith('cinc:')),['cinc:valid:unit']);
+  assert.deepEqual(routes.filter(route=>route.startsWith('cremove:')),['cremove:gone','cremove:bad','cremove:valid']);
+  assert.ok(!routes.some(route=>route.startsWith('ccheckout:')));
+});
+test('explicit shop recovery replaces only that customer dashboard and keeps receipts separate',async()=>{
+  const h=fixture(), retired=[];
+  h.api.deleteMessage=async (chatId,id)=>retired.push({chatId,id});
+  await h.open(2001);
+  const old=h.messages[0].id, receipt=(await h.api.sendMessage(2001,'Order submitted.',{})).message_id;
+  await h.open(2002);
+  const other=h.messages.at(-1).id;
+  const incoming={text:'/recover',message_id:777,from:{id:2001},chat:{id:2001,type:'private'}};
+  await handleCustomerOrderUpdate({message:incoming},{api:h.api,orders:h.orders,ownerId:'1001'});
+  const replacement=h.messages.at(-1).id;
+  assert.notEqual(replacement,old);
+  assert.deepEqual(retired,[{chatId:2001,id:old}]);
+  assert.ok(!retired.some(entry=>[other,777,receipt].includes(entry.id)));
+  let adds=0;
+  h.orders.catalog=async()=>[{id:'catalog',unit:'unit',name:'Catalog item'}];
+  h.orders.add=async()=>{adds++;};
+  await h.tap(2001,old,'cadd:catalog:unit');
+  assert.equal(adds,0);
+  await h.tap(2001,receipt,'cmyorders');
+  assert.equal(h.edits.at(-1).id,replacement);
+  await h.tap(2002,other,'ccart');
+  assert.equal(h.edits.at(-1).id,other);
+});

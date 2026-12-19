@@ -35,9 +35,10 @@ function renderPeriod(render,status,page=0,latest) {
   if(page>0)pagers.push(button('Previous accounts','mp:p:'+month+':'+(page-1)));
   if(page<maxPage)pagers.push(button('More accounts','mp:p:'+month+':'+(page+1)));
   if(pagers.length)rows.push(pagers);
-  const months=[button('Earlier month','mp:o:'+nav(month,-1))];
+  const months=[];
+  if(month>'1900-01') months.push(button('Earlier month','mp:o:'+nav(month,-1)));
   if(!latest||month<latest) months.push(button('Later month','mp:o:'+nav(month,1)));
-  rows.push(months);
+  if(months.length)rows.push(months);
   const summary=accounts.length?verified+' of '+accounts.length+' accounts verified.':'No eligible accounts for this month.';
   const next=lockedBy?'Reopen '+lockedBy+' before changing this period.':
     closed?'Statements and ledger are locked. Reopen only to make a correction.':
